@@ -13,8 +13,31 @@
   );
 }
 
-/* Clears the traffic lights. */
-:global(html[data-platform="mac"]:not([data-full-screen])) .shell {
+/*
+ * A visiting browser has no macOS window material behind the page, so the tint
+ * would only darken the page's black. Stand in for the sidebar material with an
+ * opaque neutral from the theme and keep the Tint setting mixed over it.
+ */
+:global(html[data-runtime="browser"][data-translucent]) .shell {
+  --window-material: color-mix(
+    in oklab,
+    var(--ds-background-elevated),
+    var(--ds-foreground-tertiary) 20%
+  );
+  --window-background: color-mix(
+    in oklab,
+    var(--ds-background-secondary) var(--window-tint, 60%),
+    var(--window-material)
+  );
+}
+
+/* Clears the traffic lights; a visiting browser has none. */
+:global(
+    html[data-platform="mac"]:not([data-full-screen]):not(
+        [data-runtime="browser"]
+      )
+  )
+  .shell {
   --window-chrome-start: 86px;
 }
 
