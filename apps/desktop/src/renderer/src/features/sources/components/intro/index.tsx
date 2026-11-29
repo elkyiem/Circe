@@ -11,9 +11,9 @@ import { isBrowserRuntime } from "@/shared/lib/platform";
 import { FEATURES, INTRO } from "./content";
 import { SourcesPreview } from "./preview";
 
-/** A visiting browser connects through an isolated sign-in window on the host, not the extension. */
+/** A visiting browser shares a Source session through the Circé extension paired with the host. */
 const BROWSER_CONNECT_DESCRIPTION =
-  "Sign in through an isolated window on the host computer to sync the posts you save there.";
+  "Sign in through the Circé browser extension to sync the posts you save there.";
 
 /** Owns the New Source menu while the toolbar is gone, so openSources() still opens it. */
 export function SourcesIntro() {

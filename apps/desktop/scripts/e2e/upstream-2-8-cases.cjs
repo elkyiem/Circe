@@ -628,7 +628,7 @@ exports.upstream28Cases = [
           "document.body.innerText.includes('Storage')",
         );
         await snapshot(`${mode}-settings-storage`);
-        // A visiting browser connects Sources through the host, so it offers no extension.
+        // A visiting browser shares Source sessions through the Circé extension, not Pond's store build.
         await navigate(
           "/sources",
           "document.body.innerText.includes('New Source')",
@@ -639,7 +639,7 @@ exports.upstream28Cases = [
         assert.equal(extensionOffered, mode !== "web");
         if (mode === "web")
           await waitFor(
-            "document.body.innerText.includes('isolated window on the host computer')",
+            "document.body.innerText.includes('Sign in through the Circé browser extension')",
           );
         await snapshot(`${mode}-sources-intro`);
         await navigate("/", "document.querySelector('[data-library-search]')");

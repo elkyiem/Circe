@@ -95,7 +95,8 @@ starting another host. No dev or watch command belongs in E2E verification.
   (`newSave` on the Watch), asserted after the Save settles. A UI tour screenshots
   a folder's own route (`/folders/<id>` in the browser), an old Circé browser link
   (`/?folder=<id>`) moving to that route, Settings › Rules and › Storage, and the
-  Sources intro (no Get Extension in the browser, which connects through the host).
+  Sources intro (the browser names the paired Circé extension instead of linking
+  Pond's store build).
   The harness answers only the "Export Share Page" folder prompt, records Finder
   reveals, and runs main with the development host's app path (`apps/desktop`) so
   it finds `packages/share-page/dist`. Library Transfers are checked as rows in the
