@@ -6,6 +6,7 @@ import {
   FolderPresentationSchema,
 } from "./folder-presentation";
 import { FolderRulesSchema } from "./folder-rules";
+import { FolderTemplatePrefsSchema } from "./folder-templates";
 import { DEFAULT_INBOX_CHANNELS } from "./inbox";
 import {
   DEFAULT_APP_ICON,
@@ -15,11 +16,13 @@ import {
   DEFAULT_LIGHT_THEME,
   DEFAULT_SOURCE_METRICS,
   DEFAULT_SYNC_CRON,
-  type SourceMetricDisplay,
-  type SyncAccounts,
-  type SyncWatches,
-  type ThemeAppearance,
-  type WindowBounds,
+} from "./prefs.types";
+import type {
+  SourceMetricDisplay,
+  SyncAccounts,
+  SyncWatches,
+  ThemeAppearance,
+  WindowBounds,
 } from "./prefs.types";
 import { SavedViewPresentationSchema } from "./saved-view-presentation";
 import { isSource } from "./sources";
@@ -27,23 +30,27 @@ import { ViewerPrefsSchema } from "./viewer-prefs";
 
 export * from "./prefs.types";
 
-const lightThemeDefSchema = z
-  .object({
-    accent: z.string(),
-    background: z.string(),
-    foreground: z.string(),
-    contrast: z.number(),
-  })
-  .catch(DEFAULT_LIGHT_THEME);
+/** The default accent before #0090FF. Nobody could pick it apart from the default, so a theme still holding it moves to the new one. */
+export const LEGACY_DEFAULT_ACCENT = "#5e6ad2";
 
-const darkThemeDefSchema = z
-  .object({
-    accent: z.string(),
-    background: z.string(),
-    foreground: z.string(),
-    contrast: z.number(),
-  })
-  .catch(DEFAULT_DARK_THEME);
+const themeDefSchema = (fallback: typeof DEFAULT_LIGHT_THEME) =>
+  z
+    .object({
+      accent: z.string(),
+      background: z.string(),
+      foreground: z.string(),
+      contrast: z.number(),
+    })
+    .transform((def) =>
+      def.accent.trim().toLowerCase() === LEGACY_DEFAULT_ACCENT
+        ? { ...def, accent: fallback.accent }
+        : def,
+    )
+    .catch(fallback);
+
+const lightThemeDefSchema = themeDefSchema(DEFAULT_LIGHT_THEME);
+
+const darkThemeDefSchema = themeDefSchema(DEFAULT_DARK_THEME);
 
 const preferences = z.object({
   appearance: z
@@ -54,12 +61,16 @@ const preferences = z.object({
   light: lightThemeDefSchema.catch(DEFAULT_LIGHT_THEME),
   dark: darkThemeDefSchema.catch(DEFAULT_DARK_THEME),
   reduceMotion: z.enum(["system", "always", "never"]).catch("system"),
+  fontRoundness: z.number().min(0).max(100).catch(25),
+  fontOpticalSizeAuto: z.boolean().catch(true),
+  fontOpticalSize: z.number().min(14).max(32).catch(14),
   tweetCover: z.enum(["media", "screenshot"]).catch("media"),
   soundsEnabled: z.boolean().catch(true),
 });
 
 export const SIDEBAR_DESTINATIONS = [
   "all",
+  "inbox",
   "uncategorized",
   "untagged",
   "recentlyAdded",
@@ -77,7 +88,7 @@ export type SidebarDestination = (typeof SIDEBAR_DESTINATIONS)[number];
 export const LOCKED_SIDEBAR_DESTINATIONS = [
   "all",
   "trash",
-] as const satisfies readonly SidebarDestination[];
+] as const satisfies ReadonlyArray<SidebarDestination>;
 
 export function isLockedSidebarDestination(
   destination: SidebarDestination,
@@ -105,8 +116,8 @@ function isSidebarDestination(value: string): value is SidebarDestination {
 }
 
 export function normalizeSidebarDestinationOrder(
-  order: readonly SidebarDestination[],
-): SidebarDestination[] {
+  order: ReadonlyArray<SidebarDestination>,
+): Array<SidebarDestination> {
   const unique = [...new Set(order)];
   for (const [defaultIndex, destination] of SIDEBAR_DESTINATIONS.entries()) {
     if (unique.includes(destination)) continue;
@@ -153,6 +164,7 @@ const sidebar = z.object({
   destinations: z
     .object({
       all: z.boolean().catch(true),
+      inbox: z.boolean().catch(true),
       uncategorized: z.boolean().catch(true),
       untagged: z.boolean().catch(true),
       recentlyAdded: z.boolean().catch(true),
@@ -166,6 +178,7 @@ const sidebar = z.object({
     })
     .catch({
       all: true,
+      inbox: true,
       uncategorized: true,
       untagged: true,
       recentlyAdded: true,
@@ -230,6 +243,26 @@ const inbox = z.object({
     .catch({ ...DEFAULT_INBOX_CHANNELS }),
 });
 
+export const INBOX_ORDERINGS = ["newest", "priority"] as const;
+export const INBOX_GROUPINGS = ["none", "type", "source", "date"] as const;
+
+const inboxDisplay = z.object({
+  ordering: z.enum(INBOX_ORDERINGS).catch("newest"),
+  groupBy: z.enum(INBOX_GROUPINGS).catch("none"),
+  unreadFirst: z.boolean().catch(false),
+  unreadOnly: z.boolean().catch(false),
+});
+
+export const WINDOW_MATERIALS = [
+  "sidebar",
+  "under-window",
+  "hud",
+  "popover",
+  "menu",
+] as const;
+
+export type WindowMaterial = (typeof WINDOW_MATERIALS)[number];
+
 export const WindowPrefsSchema = z.object({
   closeToTray: z.boolean().catch(false),
   launchHidden: z.boolean().catch(false),
@@ -241,6 +274,9 @@ export const WindowPrefsSchema = z.object({
   appIcon: z.string().min(1).catch(DEFAULT_APP_ICON),
   appIconMatchesLibrary: z.boolean().catch(false),
   interfaceZoom: z.number().int().min(50).max(200).catch(100),
+  translucent: z.boolean().catch(true),
+  translucentMaterial: z.enum(WINDOW_MATERIALS).catch("sidebar"),
+  translucentTint: z.number().int().min(0).max(100).catch(60),
 });
 
 const system = z.object({
@@ -308,13 +344,13 @@ const allTags = z.object({
 });
 
 const sourcesView = z.object({
-  metrics: z.custom<string[]>().default(DEFAULT_SOURCE_METRICS),
+  metrics: z.custom<Array<string>>().default(DEFAULT_SOURCE_METRICS),
   metricDisplay: z.custom<Record<string, SourceMetricDisplay>>().default({}),
   days: z.number().catch(7),
 });
 
 const api = z.object({
-  port: z.number().catch(41610),
+  port: z.number().catch(41_610),
   bindAddress: z.enum(["loopback", "lan"]).catch("loopback"),
   allowedOrigins: z.array(z.string()).catch([]),
 });
@@ -407,7 +443,7 @@ export type AgentReasoning = z.infer<typeof AgentReasoningSchema>;
 
 export const AgentContextChoiceSchema = z.union([
   z.literal("auto"),
-  z.number().int().min(4_096).max(2_000_000),
+  z.number().int().min(4096).max(2_000_000),
 ]);
 export type AgentContextChoice = z.infer<typeof AgentContextChoiceSchema>;
 
@@ -420,7 +456,7 @@ export type AgentModelOptions = z.infer<typeof AgentModelOptionsSchema>;
 
 export const AgentRunControlsSchema = z.object({
   fast: z.boolean(),
-  contextTokens: z.number().int().min(4_096).max(2_000_000),
+  contextTokens: z.number().int().min(4096).max(2_000_000),
   reasoning: AgentReasoningSchema,
 });
 export type AgentRunControls = z.infer<typeof AgentRunControlsSchema>;
@@ -493,6 +529,9 @@ const PrefsObject = z.object({
   folderAppearance: FolderAppearancePrefsSchema.catch(
     FolderAppearancePrefsSchema.parse({}),
   ),
+  folderTemplates: FolderTemplatePrefsSchema.catch(
+    FolderTemplatePrefsSchema.parse({}),
+  ),
   fileRing: FileRingPrefsSchema.catch(FileRingPrefsSchema.parse({})),
   savedViewViews: z.record(z.string(), SavedViewPresentationSchema).catch({}),
   viewer: ViewerPrefsSchema.catch(ViewerPrefsSchema.parse({})),
@@ -502,6 +541,7 @@ const PrefsObject = z.object({
   feedback: feedback.catch(feedback.parse({})),
   trash: trash.catch(trash.parse({})),
   inbox: inbox.catch(inbox.parse({})),
+  inboxDisplay: inboxDisplay.catch(inboxDisplay.parse({})),
   window: WindowPrefsSchema.catch(WindowPrefsSchema.parse({})),
   system: system.catch(system.parse({})),
   quickCapture: quickCapture.catch(quickCapture.parse({})),

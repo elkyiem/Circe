@@ -1,6 +1,13 @@
+import { IconNodes3 } from "@pond/icons";
 import { createFileRoute } from "@tanstack/react-router";
-import { SourcesPage } from "@/features/sources/components/page";
 
 export const Route = createFileRoute("/_library/sources")({
-  component: SourcesPage,
+  staticData: {
+    surface: "rail",
+    railPage: "sources",
+    details: null,
+    nav: () => ({ kind: "sources" }),
+    crumb: { label: "Sources", icon: IconNodes3 },
+  },
+  component: () => null,
 });

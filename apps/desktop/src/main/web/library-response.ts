@@ -1,5 +1,8 @@
 import { libraryAccess } from "../core/library-access";
 
+/** Abort only needs the pending read unblocked; settlement follows either way. */
+function ignoreAbortCancelFailure(): void {}
+
 /** A streamed response keeps its Library lease until bytes settle or the caller disconnects. */
 export function libraryResponse(
   request: Request,
@@ -24,10 +27,7 @@ export function libraryResponse(
           finished.resolve();
         };
         const abort = () => {
-          void reader
-            .cancel()
-            .catch(() => {})
-            .finally(finish);
+          void reader.cancel().catch(ignoreAbortCancelFailure).finally(finish);
         };
         const body = new ReadableStream<Uint8Array>({
           async pull(controller) {

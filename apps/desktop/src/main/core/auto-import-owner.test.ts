@@ -4,7 +4,7 @@ import { LibraryTransitionError, libraryAccess } from "./library-access";
 
 const owners: Array<ReturnType<typeof createAutoImportOwner>> = [];
 const releases: Array<() => void> = [];
-const transitions: Promise<void>[] = [];
+const transitions: Array<Promise<void>> = [];
 
 function gate() {
   const deferred = Promise.withResolvers<void>();
@@ -39,7 +39,7 @@ function watchedWorker(work: (scan: number) => Promise<void> = async () => {}) {
 }
 
 function own(create: () => Promise<ReturnType<typeof watchedWorker> | null>) {
-  const warnings: Error[] = [];
+  const warnings: Array<Error> = [];
   const owner = createAutoImportOwner({
     create,
     warn: (error) => warnings.push(error),
@@ -178,7 +178,7 @@ it("holds a Library lease for the full periodic scan and resumes after a drained
   const entered = gate();
   const finish = gate();
   const prepared = gate();
-  const events: string[] = [];
+  const events: Array<string> = [];
   const worker = watchedWorker(async (scan) => {
     if (scan === 2) {
       entered.resolve();

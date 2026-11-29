@@ -1,16 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { CIRCE_EXTENSION_ID } from "@pond/schema/extension-connection";
 import type { NativeRequest } from "@pond/schema/native";
 import { afterEach, describe, expect, it } from "vitest";
-import { createWebApp, type WebHost } from "./app";
+import { z } from "zod";
+import { createWebApp } from "./app";
+import type { WebHost } from "./app";
 import { openExtensionAuth } from "./extension-auth";
 
-const cleanups: (() => Promise<void>)[] = [];
+const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
@@ -22,7 +22,7 @@ async function fixture() {
     key: "test-key",
   });
   let library = "library-a";
-  const calls: NativeRequest[] = [];
+  const calls: Array<NativeRequest> = [];
   const config: WebHost = {
     origin: "",
     key: "test-key",
@@ -43,12 +43,16 @@ async function fixture() {
   };
   const app = createWebApp(config);
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-  await new Promise<void>((resolve) => server.once("listening", resolve));
-  /** SAFETY: the listening TCP server has an AddressInfo address. */
-  config.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await new Promise<void>((resolve) => {
+    server.once("listening", resolve);
+  });
+  const address = z.object({ port: z.number() }).parse(server.address());
+  config.origin = `http://127.0.0.1:${address.port}`;
   cleanups.push(async () => {
-    if (server instanceof Server) server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if ("closeAllConnections" in server) server.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
     await rm(directory, { recursive: true, force: true });
   });
   const request = (path: string, init: RequestInit = {}) =>

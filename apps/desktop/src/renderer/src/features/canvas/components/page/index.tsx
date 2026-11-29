@@ -1,5 +1,4 @@
-import { IconCanvas } from "@pond/icons";
-import { Empty } from "@pond/ui";
+import { Empty, EmptyPreview, Loader } from "@pond/ui";
 import type { Canvas } from "@shared/canvas-contracts";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useState } from "react";
@@ -54,12 +53,20 @@ export function CanvasPage({
       ) : current ? (
         <Empty.Root className={styles.empty}>
           <Empty.Media>
-            <IconCanvas size={32} />
+            <EmptyPreview.Root kind="board" layout="single">
+              <EmptyPreview.Column>
+                <EmptyPreview.Row>
+                  <EmptyPreview.Thumb />
+                  <EmptyPreview.Line width={40} />
+                </EmptyPreview.Row>
+                <EmptyPreview.Block />
+              </EmptyPreview.Column>
+            </EmptyPreview.Root>
           </Empty.Media>
           <Empty.Title>
             {current.status === "missing"
-              ? "Canvas not found"
-              : "Canvas could not be opened"}
+              ? "Canvas Not Found"
+              : "Canvas Could Not Be Opened"}
           </Empty.Title>
           <Empty.Description>
             {current.status === "missing"
@@ -74,7 +81,10 @@ export function CanvasPage({
         </Empty.Root>
       ) : (
         <Empty.Root className={styles.empty} aria-busy="true">
-          <Empty.Title>Loading canvas</Empty.Title>
+          <Empty.Media>
+            <Loader.Spinner />
+          </Empty.Media>
+          <Empty.Title>Loading Canvas</Empty.Title>
         </Empty.Root>
       )}
     </div>

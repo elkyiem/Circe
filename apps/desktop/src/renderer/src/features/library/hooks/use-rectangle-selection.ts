@@ -1,4 +1,5 @@
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { isElement } from "@pond/ui/dom";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   clearSaveSelection,
   isLibraryBackgroundTarget,
@@ -17,27 +18,63 @@ interface Rectangle {
   height: number;
 }
 
+const EDGE_SCROLL_ZONE = 36;
+const EDGE_SCROLL_SPEED_PER_PIXEL = 36;
+const MAX_EDGE_SCROLL_SPEED = 1800;
+/** A hitched frame is animation catch-up, not extra drag distance. */
+const MAX_SCROLL_FRAME_MS = 50;
+
+function edgeScrollSpeed(distance: number): number {
+  return Math.min(
+    MAX_EDGE_SCROLL_SPEED,
+    distance * EDGE_SCROLL_SPEED_PER_PIXEL,
+  );
+}
+
+export function edgeScrollStep({
+  pointerY,
+  viewport,
+  elapsedMs,
+}: {
+  pointerY: number;
+  viewport: { top: number; bottom: number };
+  elapsedMs: number;
+}): number {
+  const topDistance = viewport.top + EDGE_SCROLL_ZONE - pointerY;
+  const bottomDistance = pointerY - (viewport.bottom - EDGE_SCROLL_ZONE);
+  const velocity =
+    topDistance > 0
+      ? -edgeScrollSpeed(topDistance)
+      : bottomDistance > 0
+        ? edgeScrollSpeed(bottomDistance)
+        : 0;
+  const frameMs = Math.min(MAX_SCROLL_FRAME_MS, Math.max(0, elapsedMs));
+  return (velocity * frameMs) / 1000;
+}
+
 export function useRectangleSelection() {
   const [rectangle, setRectangle] = useState<Rectangle | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelRef.current?.(), []);
 
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !isLibraryBackgroundTarget(event.target)) return;
-    const grid = event.currentTarget.querySelector<HTMLElement>(
-      "[data-save-collection]",
+  const onPointerDown = useCallback((event: globalThis.PointerEvent) => {
+    if (event.button !== 0 || !isElement(event.target)) return;
+    const viewport = event.target.closest<HTMLElement>(
+      "[data-library-grid-viewport]",
     );
-    if (!grid) return;
-    const bounds = grid.getBoundingClientRect();
-    const parent = findScrollParent(grid);
-    if (!parent || event.clientY < bounds.top || event.clientY > bounds.bottom)
-      return;
+    if (!viewport || !isLibraryBackgroundTarget(event.target)) return;
     cancelRef.current?.();
     const original = [...selection.snapshot()];
     const originalCursor = selection.getCursor();
     const originalAnchor = selection.getAnchor();
     const originalPrimary = primarySelection.get();
     const additive = event.metaKey || event.ctrlKey || event.shiftKey;
+    if (!additive) clearSaveSelection();
+    const grid = viewport.querySelector<HTMLElement>("[data-save-collection]");
+    if (!grid) return;
+    const bounds = grid.getBoundingClientRect();
+    const parent = findScrollParent(grid);
+    if (!parent) return;
     const key = resultNavigation.key();
     const start = {
       x: event.clientX - bounds.left,
@@ -47,9 +84,9 @@ export function useRectangleSelection() {
     let dragging = false;
     let stopped = false;
     let frame = 0;
+    let lastFrame = performance.now();
     const pointerId = event.pointerId;
     grid.focus({ preventScroll: true });
-    if (!additive) clearSaveSelection();
 
     const update = () => {
       if (stopped) return;
@@ -73,10 +110,10 @@ export function useRectangleSelection() {
       selection.setCursor(cursor);
       primarySelection.set(cursor);
       if (hits[0]) selection.setAnchor(hits[0]);
-      const viewport = parent.getBoundingClientRect();
-      const top = Math.max(viewport.top, area.top + rect.top);
+      const viewportBounds = parent.getBoundingClientRect();
+      const top = Math.max(viewportBounds.top, area.top + rect.top);
       const bottom = Math.min(
-        viewport.bottom,
+        viewportBounds.bottom,
         area.top + rect.top + area.height,
       );
       setRectangle({
@@ -86,19 +123,20 @@ export function useRectangleSelection() {
         height: Math.max(0, bottom - top),
       });
     };
-    const tick = () => {
+    const tick = (now: number) => {
       if (stopped) return;
+      const elapsedMs = now - lastFrame;
+      lastFrame = now;
       if (dragging) {
-        const viewport = parent.getBoundingClientRect();
-        const edge = 36;
-        const velocity =
-          pointer.y < viewport.top + edge
-            ? -Math.min(24, (viewport.top + edge - pointer.y) / 3)
-            : pointer.y > viewport.bottom - edge
-              ? Math.min(24, (pointer.y - viewport.bottom + edge) / 3)
-              : 0;
-        if (velocity) {
-          parent.scrollTop += velocity;
+        const viewportBounds = parent.getBoundingClientRect();
+        const scrollBy = edgeScrollStep({
+          pointerY: pointer.y,
+          viewport: viewportBounds,
+          elapsedMs,
+        });
+        if (scrollBy) {
+          /** Global CSS makes auto scrolls smooth; instant keeps each frame's calculated step from restarting that animation. */
+          parent.scrollBy({ top: scrollBy, behavior: "instant" });
           update();
         }
       }
@@ -146,6 +184,14 @@ export function useRectangleSelection() {
     window.addEventListener("keydown", keydown, true);
     frame = requestAnimationFrame(tick);
     event.preventDefault();
-  };
-  return { rectangle, onPointerDown };
+  }, []);
+
+  /** Viewport padding never reaches the grid's React handler, so marquee initiation delegates from the window. */
+  useEffect(() => {
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [onPointerDown]);
+  return { rectangle };
 }

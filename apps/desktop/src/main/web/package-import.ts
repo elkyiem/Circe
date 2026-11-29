@@ -79,12 +79,11 @@ export function createWebPackageImports(options: {
   async function prepare(request: TransferRequest, expected: string) {
     const directory = await owned(request, expected);
     if (!directory) return false;
-    const expanded = await lstat(directory.expanded).catch(
-      (cause: NodeJS.ErrnoException) => {
-        if (cause.code === "ENOENT") return null;
-        throw cause;
-      },
-    );
+    const expanded = await lstat(directory.expanded).catch((cause: unknown) => {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        return null;
+      throw cause;
+    });
     if (expanded && (!expanded.isDirectory() || expanded.isSymbolicLink()))
       throw new WebRequestError(
         "This import source changed. Choose the package again.",
@@ -93,8 +92,13 @@ export function createWebPackageImports(options: {
     const readyPath = join(directory.path, "expanded-ready.json");
     const ready = await readFile(readyPath, "utf8")
       .then((text) => Ready.parse(JSON.parse(text)))
-      .catch((cause: NodeJS.ErrnoException) => {
-        if (cause.code === "ENOENT") return null;
+      .catch((cause: unknown) => {
+        if (
+          cause instanceof Error &&
+          "code" in cause &&
+          cause.code === "ENOENT"
+        )
+          return null;
         throw cause;
       });
     if (

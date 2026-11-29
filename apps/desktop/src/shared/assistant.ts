@@ -336,10 +336,21 @@ const assistantLibraryAction = z.enum([
   "purgeTrash",
 ]);
 
-export const assistantQuestion = z.object({
-  question: z.string().trim().min(1).max(300),
-  options: z.array(z.string().trim().min(1).max(160)).min(2).max(4),
-});
+export const assistantQuestion = z
+  .object({
+    question: z.string().trim().min(1).max(300),
+    options: z.array(z.string().trim().min(1).max(160)).min(2).max(4),
+    recommended: z.number().int().min(0).max(3).optional(),
+  })
+  .refine(
+    (value) =>
+      value.recommended === undefined ||
+      value.recommended < value.options.length,
+    {
+      message: "recommended must index one of the options",
+      path: ["recommended"],
+    },
+  );
 export type AssistantQuestion = z.infer<typeof assistantQuestion>;
 
 const assistantChangeProposal = z.discriminatedUnion("field", [
@@ -463,7 +474,7 @@ export type AssistantRoutineEvent = z.infer<typeof assistantRoutineEvent>;
 export const assistantSend = z.object({
   chatId: z.string().min(1),
   requestId: z.string().min(1).max(100),
-  content: z.string().trim().min(1).max(32000),
+  content: z.string().trim().min(1).max(32_000),
   attachmentIds: z
     .array(z.string().min(1))
     .max(ASSISTANT_ATTACH_CAP)
@@ -602,9 +613,9 @@ export const ASSISTANT_ACTIVITY_LABELS = {
 } satisfies Record<AssistantActivity, string>;
 export type AssistantEvent =
   | { type: "activity"; activity: AssistantActivity }
-  | { type: "sources"; sources: AssistantSource[] }
-  | { type: "results"; results: AssistantResultSet[] }
-  | { type: "steps"; steps: AssistantToolStep[] }
+  | { type: "sources"; sources: Array<AssistantSource> }
+  | { type: "results"; results: Array<AssistantResultSet> }
+  | { type: "steps"; steps: Array<AssistantToolStep> }
   | { type: "text"; text: string };
 
 export const agentStreamRequest = assistantSend.omit({ content: true }).extend({

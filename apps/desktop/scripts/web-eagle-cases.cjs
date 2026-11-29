@@ -9,9 +9,11 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
-const { basename, join, relative, sep } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
+
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const quote = JSON.stringify;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -21,12 +23,12 @@ const entries = (directory) =>
 
 function manifest(directory, root = directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name);
+    const path = nodePath.join(directory, entry.name);
     if (entry.isDirectory()) return manifest(path, root);
     assert(entry.isFile(), "The visiting-device fixture contains files only.");
     return [
       {
-        path: relative(root, path).split(sep).join("/"),
+        path: nodePath.relative(root, path).split(nodePath.sep).join("/"),
         size: statSync(path).size,
         sha256: digest(readFileSync(path)),
       },
@@ -39,7 +41,7 @@ async function makeLibrary(directory, prefix) {
   const parent = { id: `${prefix}-parent`, name: `${prefix} parent` };
   const child = { id: `${prefix}-child`, name: `${prefix} child` };
   writeFileSync(
-    join(directory, "metadata.json"),
+    nodePath.join(directory, "metadata.json"),
     JSON.stringify({
       folders: [
         {
@@ -56,17 +58,21 @@ async function makeLibrary(directory, prefix) {
   );
   // This is ordinary Eagle input, deliberately unrelated to the host's work-owner marker.
   writeFileSync(
-    join(directory, "owner.json"),
+    nodePath.join(directory, "owner.json"),
     JSON.stringify({ owner: `${prefix} visiting-device fixture` }),
     { mode: 0o600 },
   );
-  writeFileSync(join(directory, "zero-byte.sidecar"), Buffer.alloc(0), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    nodePath.join(directory, "zero-byte.sidecar"),
+    Buffer.alloc(0),
+    {
+      mode: 0o600,
+    },
+  );
   const fixtures = [];
   for (const [index, color] of ["#cc3026", "#2f42c4"].entries()) {
     const itemId = `${prefix}-item-${index}`;
-    const itemDirectory = join(directory, "images", `${itemId}.info`);
+    const itemDirectory = nodePath.join(directory, "images", `${itemId}.info`);
     mkdirSync(itemDirectory, { recursive: true, mode: 0o700 });
     const filename = `original ${index} # café 水.png`;
     const bytes = await sharp({
@@ -79,14 +85,16 @@ async function makeLibrary(directory, prefix) {
     })
       .png()
       .toBuffer();
-    writeFileSync(join(itemDirectory, filename), bytes, { mode: 0o600 });
+    writeFileSync(nodePath.join(itemDirectory, filename), bytes, {
+      mode: 0o600,
+    });
     const thumbnailName = `chosen ${index}_thumbnail.png`;
     const thumbnailBytes = await sharp({
       create: { width: 48, height: 32, channels: 3, background: "#28bd61" },
     })
       .png()
       .toBuffer();
-    writeFileSync(join(itemDirectory, thumbnailName), thumbnailBytes, {
+    writeFileSync(nodePath.join(itemDirectory, thumbnailName), thumbnailBytes, {
       mode: 0o600,
     });
     const metadata = {
@@ -110,7 +118,7 @@ async function makeLibrary(directory, prefix) {
       isDeleted: false,
     };
     writeFileSync(
-      join(itemDirectory, "metadata.json"),
+      nodePath.join(itemDirectory, "metadata.json"),
       JSON.stringify(metadata),
       {
         mode: 0o600,
@@ -141,33 +149,33 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
   sandbox,
 }) {
   const startedAt = Date.now();
-  const deadline = startedAt + 240000;
+  const deadline = startedAt + 240_000;
   assert.match(
     win.webContents.session.getStoragePath() ?? "",
     /iris-browser-smoke-/,
     "Eagle acceptance requires the harness's disposable browser profile.",
   );
   const prefix = `Circe Eagle ${randomUUID()}`;
-  const directory = join(evidence, `eagle-${startedAt}`);
+  const directory = nodePath.join(evidence, `eagle-${startedAt}`);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const source = join(directory, `${prefix}.library`);
+  const source = nodePath.join(directory, `${prefix}.library`);
   const fixture = await makeLibrary(source, prefix);
-  const recordPath = join(directory, "ownership-and-results.json");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const initial = await query("library.info");
-  const libraryId = readJson(join(initial.path, "metadata.json")).id;
+  const libraryId = readJson(nodePath.join(initial.path, "metadata.json")).id;
   const initialPrefs = await query("settings.getPrefs");
   const originalFolders = await query("folders.list");
   const originalTags = await query("tags.list");
   const originalMarker = await run("localStorage.getItem('pond:importedFrom')");
   const pointers = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
-  ]
-    .filter(existsSync)
-    .map((path) => ({ path, content: readFileSync(path, "utf8") }));
-  const staging = join(sandbox, "app-data", "web-files");
-  const uploadRoot = join(staging, "uploads");
-  const importRoot = join(staging, "eagle-imports");
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+  ].flatMap((path) =>
+    existsSync(path) ? [{ path, content: readFileSync(path, "utf8") }] : [],
+  );
+  const staging = nodePath.join(sandbox, "app-data", "web-files");
+  const uploadRoot = nodePath.join(staging, "uploads");
+  const importRoot = nodePath.join(staging, "eagle-imports");
   const initialUploads = entries(uploadRoot);
   const initialImports = entries(importRoot);
   const record = {
@@ -197,7 +205,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     chmodSync(recordPath, 0o600);
   };
   saveRecord();
-  const waitUntil = async (read, label, timeout = 20000) => {
+  const waitUntil = async (read, label, timeout = 20_000) => {
     const end = Math.min(deadline, Date.now() + timeout);
     while (Date.now() < end) {
       const value = await read();
@@ -222,7 +230,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     fetch(`${origin}${path}`, {
       ...options,
       headers: { ...(await headers()), ...options.headers },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(12_000),
     });
   const ownSave = (save) =>
     record.fixtures.find(
@@ -250,7 +258,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
       }
       cursor = page.nextCursor;
     } while (cursor);
-    return ids.sort();
+    return ids.sort(byCodeUnit);
   };
   const originalSaveIds = await discover();
   const assertOwned = async (value) => {
@@ -311,23 +319,30 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
           try {
             for (const file of input.params.files) {
               const expected = fixture.manifest.find(
-                (value) => `${basename(source)}/${value.path}` === file.path,
+                (value) =>
+                  `${nodePath.basename(source)}/${value.path}` === file.path,
               );
               assert(
                 expected,
                 "Only an exact visiting-device fixture path can authorize staging reads.",
               );
               assert.match(file.token, /^iris-upload:[a-f0-9-]{36}$/);
-              const tokenDirectory = join(
+              const tokenDirectory = nodePath.join(
                 uploadRoot,
                 file.token.slice("iris-upload:".length),
               );
-              const metadata = readJson(join(tokenDirectory, "upload.json"));
+              const metadata = readJson(
+                nodePath.join(tokenDirectory, "upload.json"),
+              );
               assert.equal(metadata.libraryId, libraryId);
-              assert.equal(metadata.filename, basename(expected.path));
+              assert.equal(metadata.filename, nodePath.basename(expected.path));
               assert.equal(metadata.size, expected.size);
               assert.equal(
-                digest(readFileSync(join(tokenDirectory, metadata.filename))),
+                digest(
+                  readFileSync(
+                    nodePath.join(tokenDirectory, metadata.filename),
+                  ),
+                ),
                 expected.sha256,
               );
               record.uploads.push({
@@ -459,7 +474,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
       timer = setTimeout(
         () =>
           reject(new Error("The real Eagle directory chooser did not open.")),
-        15000,
+        15_000,
       );
       listener = (_event, method, params) => {
         if (method === "Page.fileChooserOpened") resolve(params);
@@ -501,7 +516,9 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     for (const upload of record.uploads.slice(start)) {
       assert.match(upload.token, /^iris-upload:[a-f0-9-]{36}$/);
       assert.equal(
-        existsSync(join(uploadRoot, upload.token.slice("iris-upload:".length))),
+        existsSync(
+          nodePath.join(uploadRoot, upload.token.slice("iris-upload:".length)),
+        ),
         false,
       );
     }
@@ -527,7 +544,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     const reply = await waitUntil(
       () => replies.slice(cursor).find((value) => value.kind === "import"),
       "native Eagle result",
-      60000,
+      60_000,
     );
     assert.equal(reply.captureError, undefined);
     assert.equal(reply.status, 200);
@@ -544,7 +561,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     assert.equal(reply.input.params.importShortcuts, undefined);
     assert.equal(reply.input.params.dryRun, undefined);
     const expected = fixture.manifest
-      .map((file) => `${basename(source)}/${file.path}`)
+      .map((file) => `${nodePath.basename(source)}/${file.path}`)
       .sort();
     assert.deepEqual(
       reply.input.params.files.map((file) => file.path).sort(),
@@ -703,7 +720,10 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
         save.notes,
         `${value.metadata.annotation}\n\nOwned region comment\nOwned reply\n1:05 Owned timestamped note`,
       );
-      assert.deepEqual([...save.tags].sort(), [...value.metadata.tags].sort());
+      assert.deepEqual(
+        [...save.tags].sort(byCodeUnit),
+        [...value.metadata.tags].sort(byCodeUnit),
+      );
       assert.equal(save.width, value.metadata.width);
       assert.equal(save.height, value.metadata.height);
       assert.equal(save.rating, value.metadata.star);
@@ -739,7 +759,9 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
         [index === 0 ? child.id : parent.id],
       );
     }
-    const importedIds = record.fixtures.map((value) => value.id).sort();
+    const importedIds = record.fixtures
+      .map((value) => value.id)
+      .sort(byCodeUnit);
     prove(
       "native-save-fields-file-bytes-thumbnails-and-nested-folder-memberships",
     );
@@ -748,7 +770,7 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     // Assert current native semantics explicitly; browser-specific merging would conceal divergence.
     assert.equal(secondFolders.length, 4);
     assert.deepEqual(
-      record.fixtures.map((value) => value.id).sort(),
+      record.fixtures.map((value) => value.id).sort(byCodeUnit),
       importedIds,
     );
     assert.equal((await discover()).length, originalSaveIds.length + 2);
@@ -835,13 +857,13 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
       try {
         const id = upload.token.replace(/^iris-upload:/, "");
         assert.match(id, /^[a-f0-9-]{36}$/);
-        if (!existsSync(join(uploadRoot, id))) continue;
-        const metadata = readJson(join(uploadRoot, id, "upload.json"));
+        if (!existsSync(nodePath.join(uploadRoot, id))) continue;
+        const metadata = readJson(nodePath.join(uploadRoot, id, "upload.json"));
         assert.equal(metadata.libraryId, libraryId);
         assert(
           fixture.manifest.some(
             (file) =>
-              basename(file.path) === metadata.filename &&
+              nodePath.basename(file.path) === metadata.filename &&
               file.size === metadata.size,
           ),
         );
@@ -859,7 +881,10 @@ exports.verifyBrowserEagle = async function verifyBrowserEagle({
     try {
       const active = await query("library.info");
       assert.deepEqual(active, initial);
-      assert.equal(readJson(join(active.path, "metadata.json")).id, libraryId);
+      assert.equal(
+        readJson(nodePath.join(active.path, "metadata.json")).id,
+        libraryId,
+      );
       for (const pointer of pointers)
         assert.equal(readFileSync(pointer.path, "utf8"), pointer.content);
       assert.deepEqual(await discover(), originalSaveIds);

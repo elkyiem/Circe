@@ -2,17 +2,15 @@ import type { ConnectedAccount } from "@pond/schema/db";
 import type { SyncRunEvent } from "@pond/schema/events";
 import { libraryRoot } from "../../paths";
 import { setSourceCooldown } from "../pipeline/rate-governor";
+import { noteNewSaves } from "../rules/intake";
 import { patchAccountSync } from "../sync/accounts";
-import { fileIncomingSaves } from "../sync/incoming";
 import { emit } from "../sync/sync-status";
-import { type createMymindClient, MymindApiError } from "./client";
+import { MymindApiError } from "./client";
+import type { createMymindClient } from "./client";
 import { readMymindCredential, removeMymindCredential } from "./credentials";
 import { importMymindObject } from "./import";
-import {
-  type MymindSyncState,
-  readMymindSyncState,
-  writeMymindSyncState,
-} from "./state";
+import { readMymindSyncState, writeMymindSyncState } from "./state";
+import type { MymindSyncState } from "./state";
 import { createConnectedMymindClient } from "./transport";
 
 const DATE_OVERLAP_MS = 5 * 60_000;
@@ -31,7 +29,7 @@ export async function importNewMymindObjects(
   signal: AbortSignal,
   maxItems: number | undefined,
   dependencies: ImportDependencies,
-): Promise<{ imported: string[]; processed: number; hasMore: boolean }> {
+): Promise<{ imported: Array<string>; processed: number; hasMore: boolean }> {
   signal.throwIfAborted();
   const cutoff = Date.parse(state.startedAt);
   const start = Math.max(
@@ -39,7 +37,7 @@ export async function importNewMymindObjects(
     Date.parse(state.checkedThrough) - DATE_OVERLAP_MS,
   );
   const end = dependencies.now;
-  const imported: string[] = [];
+  const imported: Array<string> = [];
   let processed = 0;
   let hasMore = false;
   if (start >= end) return { imported, processed, hasMore };
@@ -56,8 +54,9 @@ export async function importNewMymindObjects(
       created < cutoff ||
       created >= end ||
       state.imports[object.id]?.complete
-    )
+    ) {
       continue;
+    }
     if (maxItems !== undefined && processed >= maxItems) {
       hasMore = true;
       break;
@@ -122,8 +121,9 @@ export async function syncMymind(
       persist,
       importObject: async (object) => {
         signal.throwIfAborted();
-        if (libraryRoot() !== root)
+        if (libraryRoot() !== root) {
           throw new Error("The Library changed. The mymind import stopped.");
+        }
         const result = await importMymindObject({
           object,
           accountId,
@@ -133,19 +133,23 @@ export async function syncMymind(
           signal,
           beforeWrite: () => {
             signal.throwIfAborted();
-            if (libraryRoot() !== root)
+            if (libraryRoot() !== root) {
               throw new Error(
                 "The Library changed. The mymind import stopped.",
               );
+            }
           },
         });
-        if (result.imported)
-          await fileIncomingSaves(
-            [result.id],
-            accountId,
-            "mymind",
-            "sync:mymind",
-          );
+        if (result.imported) {
+          await noteNewSaves([
+            {
+              saveId: result.id,
+              source: "mymind",
+              channel: "sync",
+              ownerId: accountId,
+            },
+          ]);
+        }
         emit({
           accountId,
           source: "mymind",

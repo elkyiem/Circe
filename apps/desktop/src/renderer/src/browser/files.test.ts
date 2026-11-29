@@ -3,35 +3,50 @@ import {
   WebFileQuerySchema,
   WebImportRelativePathsSchema,
 } from "@shared/web-files-contracts";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { createBrowserFiles } from "./files";
+import type { DeviceClipboard } from "./files";
 
-afterEach(() => vi.unstubAllGlobals());
+/** A visiting device whose clipboard holds only what the test copied into it. */
+function deviceClipboard(
+  items: Awaited<ReturnType<DeviceClipboard["read"]>>,
+): DeviceClipboard {
+  return {
+    read: async () => items,
+    readText: async () => "",
+    write: async () => {},
+    writeText: async () => {},
+  };
+}
+
+/** Lets concurrent uploads overlap the way a real network round trip would. */
+function nextTask() {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, 1);
+  });
+}
 
 it("retains clipboard import origin through the visiting-device upload boundary", async () => {
   const token = "iris-upload:11111111-1111-4111-8111-111111111111";
-  vi.stubGlobal("navigator", {
-    clipboard: {
-      read: async () => [
-        {
-          types: ["image/png"],
-          getType: async () => new Blob(["pixels"], { type: "image/png" }),
-        },
-      ],
+  const clipboard = deviceClipboard([
+    {
+      types: ["image/png"],
+      getType: async () => new Blob(["pixels"], { type: "image/png" }),
     },
+  ]);
+  const bodies: Array<string | undefined> = [];
+  const adapter = createBrowserFiles({
+    fetch: async () =>
+      Response.json({ token, name: "Pasted image.png", size: 6 }),
+    clipboard: () => clipboard,
+    request: async (_path, body) => {
+      bodies.push(body);
+      return { ok: true, ids: [] };
+    },
+    headers: () => ({}),
   });
-  vi.stubGlobal("fetch", async () =>
-    Response.json({ token, name: "Pasted image.png", size: 6 }),
-  );
-  const request = vi.fn(async (_path: string, _body?: string) => ({
-    ok: true,
-    ids: [],
-  }));
-  const adapter = createBrowserFiles({ request, headers: () => ({}) });
   await adapter.query("saves.importClipboard", {});
-  const prepared = WebFileQuerySchema.parse(
-    JSON.parse(request.mock.calls[0]?.[1] ?? "{}"),
-  );
+  const prepared = WebFileQuerySchema.parse(JSON.parse(bodies[0] ?? "{}"));
   expect(prepared.name).toBe("saves.importFiles");
   expect(WebFileImportSchema.parse(prepared.params)).toMatchObject({
     paths: [token],
@@ -47,25 +62,32 @@ it("uploads a large selection within host admission limits and retains directory
   let active = 0;
   let peak = 0;
   let completed = 0;
-  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    active++;
-    peak = Math.max(peak, active);
-    if (active > 8)
-      return Response.json({ error: "Too many uploads" }, { status: 422 });
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    active--;
-    completed++;
-    return Response.json({
-      token: `iris-upload:${String(completed).padStart(8, "0")}-1111-4111-8111-111111111111`,
-      name: "same.png",
-      size: init.body instanceof File ? init.body.size : 0,
-    });
+  const uploadedSizes: Array<number> = [];
+  const bodies: Array<string | undefined> = [];
+  const adapter = createBrowserFiles({
+    fetch: async (_url, init) => {
+      active++;
+      peak = Math.max(peak, active);
+      if (active > 8)
+        return Response.json({ error: "Too many uploads" }, { status: 422 });
+      await nextTask();
+      active--;
+      const id = ++completed;
+      const body = await new Response(init?.body).blob();
+      uploadedSizes.push(body.size);
+      return Response.json({
+        token: `iris-upload:${String(id).padStart(8, "0")}-1111-4111-8111-111111111111`,
+        name: "same.png",
+        size: body.size,
+      });
+    },
+    clipboard: () => deviceClipboard([]),
+    request: async (_path, body) => {
+      bodies.push(body);
+      return { ok: true, ids: [] };
+    },
+    headers: () => ({}),
   });
-  const request = vi.fn(async (_path: string, _body?: string) => ({
-    ok: true,
-    ids: [],
-  }));
-  const adapter = createBrowserFiles({ request, headers: () => ({}) });
   const paths = Array.from({ length: 12 }, (_, index) => {
     const file = new File(["original bytes"], "same.png", {
       type: "image/png",
@@ -78,9 +100,10 @@ it("uploads a large selection within host admission limits and retains directory
   await adapter.query("saves.importFiles", { paths });
   expect(completed).toBe(12);
   expect(peak).toBeLessThanOrEqual(8);
-  const prepared = WebFileQuerySchema.parse(
-    JSON.parse(request.mock.calls[0]?.[1] ?? "{}"),
+  expect(uploadedSizes).toEqual(
+    Array.from({ length: 12 }, () => "original bytes".length),
   );
+  const prepared = WebFileQuerySchema.parse(JSON.parse(bodies[0] ?? "{}"));
   expect(prepared.params.paths).toHaveLength(12);
   expect(
     Object.values(

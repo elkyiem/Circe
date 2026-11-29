@@ -1,15 +1,12 @@
 import type { LibraryQueryRequest } from "@shared/library-query";
-import { useEffect, useState } from "react";
-import {
-  useSemanticQuery,
-  useVisualProbe,
-  type VisualProbe,
-} from "@/features/library";
+import log from "electron-log/renderer";
+import { useEffect, useMemo, useState } from "react";
+import { useSemanticQuery, useVisualProbe } from "@/features/library";
+import type { VisualProbe } from "@/features/library";
 import { ensureSaves, pool } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
 import { retrieveSaveIds } from "@/features/search/lib/retrieve-client";
 import { usePrefs } from "@/shared/state/prefs";
-import { useStableById } from "../../../shared/hooks/use-stable-array";
 
 const LIMIT = 500;
 const SCOPE_CAP = 10_000;
@@ -24,6 +21,11 @@ function visualInput(probe: VisualProbe) {
       };
 }
 
+/**
+ * Retrieval depends on which Saves are in scope, not on their contents, so it runs again only
+ * when that ID list changes. Ranked IDs map to current rows at render, so an edit to a ranked
+ * Save still shows without another retrieval.
+ */
 export function useRetrievalOverlay(
   saves: ReadonlyArray<Save>,
   libraryQuery?: LibraryQueryRequest,
@@ -33,51 +35,72 @@ export function useRetrievalOverlay(
   const visualProbe = useVisualProbe();
   const semantic = ai?.semanticSearch === true ? semanticQuery : null;
   const visual = ai?.enableClip === true ? visualProbe : null;
-  const [ranked, setRanked] = useState<Save[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const _scopeKey = saves.map((save) => save.id).join("\n");
+  const active = Boolean(semantic || visual);
+  const scopeKey = useMemo(
+    () => (active ? saves.map((save) => save.id).join("\n") : ""),
+    [active, saves],
+  );
+  const [rankedIds, setRankedIds] = useState<Array<string> | null>(null);
+  const [inputs, setInputs] = useState({
+    semantic,
+    visual,
+    scopeKey,
+    libraryQuery,
+  });
+
+  if (
+    inputs.semantic !== semantic ||
+    inputs.visual !== visual ||
+    inputs.scopeKey !== scopeKey ||
+    inputs.libraryQuery !== libraryQuery
+  ) {
+    setInputs({ semantic, visual, scopeKey, libraryQuery });
+    if (!active) setRankedIds(null);
+  }
 
   useEffect(() => {
     if (!semantic && !visual) {
-      setRanked(null);
-      setSearching(false);
       return;
     }
-    const scoped = saves.slice(0, SCOPE_CAP);
-    const byId = new Map(scoped.map((save) => [save.id, save] as const));
-    setSearching(true);
+    const scoped = scopeKey ? scopeKey.split("\n").slice(0, SCOPE_CAP) : [];
     let cancelled = false;
     void (async () => {
       try {
         const ids = await retrieveSaveIds({
           query: semantic ?? undefined,
           visual: visual ? visualInput(visual) : undefined,
-          saveIds: libraryQuery ? undefined : scoped.map((save) => save.id),
+          saveIds: libraryQuery ? undefined : scoped,
           libraryQuery,
           limit: LIMIT,
         });
         if (cancelled) return;
         await ensureSaves(ids);
         if (cancelled) return;
-        setRanked(
-          ids.flatMap((id) => {
-            const save = libraryQuery ? pool.get(id) : byId.get(id);
-            return save ? [save] : [];
-          }),
-        );
+        setRankedIds(ids);
       } catch (error) {
-        if (!cancelled) console.warn("[pond overlay] retrieval failed", error);
-      } finally {
-        if (!cancelled) setSearching(false);
+        if (!cancelled) {
+          log.warn("[pond overlay] retrieval failed", error);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [semantic, visual, saves, libraryQuery]);
+  }, [semantic, visual, scopeKey, libraryQuery]);
 
-  const settled = useStableById(ranked ?? saves);
-  if (!semantic && !visual) return saves;
-  if (searching && ranked == null) return saves;
-  return settled;
+  const ranked = useMemo(() => {
+    if (rankedIds === null) return null;
+    const byId = new Map(
+      saves.slice(0, SCOPE_CAP).map((save) => [save.id, save] as const),
+    );
+    return rankedIds.flatMap((id) => {
+      const save = libraryQuery ? pool.get(id) : byId.get(id);
+      return save ? [save] : [];
+    });
+  }, [rankedIds, saves, libraryQuery]);
+
+  if (!active || ranked === null) {
+    return saves;
+  }
+  return ranked;
 }

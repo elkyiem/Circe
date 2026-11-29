@@ -34,11 +34,12 @@ export {
   peekOpenWithApps,
 } from "@/features/saves/lib/open-with-menu";
 export { contextMenuSaves } from "./menu/context";
+export { buildSaveLinkItems, copyPondLinks } from "./menu/links";
 
 export function buildSaveMenu(
-  saveOrSaves: Save | readonly Save[],
+  saveOrSaves: Save | ReadonlyArray<Save>,
   options: BuildSaveMenuOptions,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   const context = createSaveMenuContext(saveOrSaves, options);
   if (!context) return [];
 
@@ -110,16 +111,16 @@ export function buildSaveMenu(
 }
 
 function itemWithLabel(
-  items: MenuItemSpec[],
+  items: Array<MenuItemSpec>,
   label: string,
 ): MenuItemSpec | null {
   return items.find((item) => "label" in item && item.label === label) ?? null;
 }
 
 function detailOpenItems(
-  items: MenuItemSpec[],
+  items: Array<MenuItemSpec>,
   defaultAppPath: string | null,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   const openInNewWindow = itemWithLabel(items, "Open in New Window");
   const openWithDefault = itemWithLabel(items, openMenuLabels().defaultApp);
   const openWith = itemWithLabel(items, "Open With");
@@ -147,7 +148,9 @@ function detailOpenItems(
   );
 }
 
-function replaceSubmenusWithGroups(items: MenuItemSpec[]): MenuItemSpec[] {
+function replaceSubmenusWithGroups(
+  items: Array<MenuItemSpec>,
+): Array<MenuItemSpec> {
   return items.map((item) => {
     if (item.type === "submenu") {
       return {
@@ -167,7 +170,7 @@ function replaceSubmenusWithGroups(items: MenuItemSpec[]): MenuItemSpec[] {
 export function buildSaveDetailMenu(
   save: Save,
   options: BuildSaveMenuOptions,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   const context = createSaveMenuContext(save, options);
   if (!context) return [];
 
@@ -213,9 +216,9 @@ export function buildSaveDetailMenu(
 }
 
 export function buildSaveExportPopup(
-  saveOrSaves: Save | readonly Save[],
+  saveOrSaves: Save | ReadonlyArray<Save>,
   options: BuildSaveMenuOptions,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   const context = createSaveMenuContext(saveOrSaves, options);
   return context ? buildExportPopupItems(context) : [];
 }

@@ -1,4 +1,3 @@
-import { IconLightbulb } from "@pond/icons";
 import {
   IconBrandArena,
   IconBrandBehance,
@@ -6,7 +5,9 @@ import {
   IconBrandCosmos,
   IconBrandDribbble,
   IconBrandGithub,
+  IconBrandLinkedIn,
   IconBrandMarked,
+  IconBrandMymind,
   IconBrandSavee,
   IconBrandSubstack,
   IconBrandThreads,
@@ -57,6 +58,7 @@ const SOURCE_LOGOS = {
   unsplash: null,
   bluesky: null,
   marked: null,
+  linkedin: null,
   mymind: null,
   web: null,
   local: null,
@@ -82,7 +84,8 @@ const SOURCE_ICONS = {
   unsplash: IconBrandUnsplash,
   bluesky: IconBrandBluesky,
   marked: IconBrandMarked,
-  mymind: IconLightbulb,
+  linkedin: IconBrandLinkedIn,
+  mymind: IconBrandMymind,
   web: IconSourceWeb,
   local: IconSourceLocal,
 } satisfies Record<Source, IconComponent | null>;

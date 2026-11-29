@@ -1,17 +1,18 @@
-import { type ConnectedAccount, type Source, saves } from "@pond/schema/db";
+import { saves } from "@pond/schema/db";
+import type { ConnectedAccount, Source } from "@pond/schema/db";
 import type { SyncRunEvent } from "@pond/schema/events";
 import { and, eq } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { accountImportScope } from "../../../shared/import-scope";
 import { getDb } from "../../db";
-import { type EnqueueItem, enqueue } from "../pipeline/enqueue";
+import { enqueue } from "../pipeline/enqueue";
+import type { EnqueueItem } from "../pipeline/enqueue";
 import { mergeListKindsOntoExisting } from "../pipeline/list-kinds";
 import { createQueueGeneration } from "../pipeline/queue-generations";
-import type { ThreadsListKind } from "../refresh/harvest/threads/list";
 import { harvestThreadsList } from "../refresh/harvest-window";
+import type { ThreadsListKind } from "../refresh/harvest/threads/list";
 import { partitionForAccount } from "./accounts";
 import { listHarvestPlan } from "./import-scope";
-import { fileIncomingSaves } from "./incoming";
 import {
   loadSyncBaseline,
   patchAccountSync,
@@ -213,12 +214,6 @@ export async function syncThreads(
     ev.outcome = "aborted";
     return;
   }
-  await fileIncomingSaves(
-    bulk.createdIds,
-    accountId,
-    "threads",
-    "sync:threads",
-  );
 
   const lastSyncedAt = await persistWatermark(accountId, {
     full: baseline.full,

@@ -1,29 +1,30 @@
-import { type ConnectedAccount, type Source, saves } from "@pond/schema/db";
+import { saves } from "@pond/schema/db";
+import type { ConnectedAccount, Source } from "@pond/schema/db";
 import type { SyncRunEvent } from "@pond/schema/events";
 import { and, eq } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { accountImportScope } from "../../../shared/import-scope";
 import { getDb } from "../../db";
-import { type EnqueueItem, enqueue } from "../pipeline/enqueue";
+import { enqueue } from "../pipeline/enqueue";
+import type { EnqueueItem } from "../pipeline/enqueue";
 import { mergeListKindsOntoExisting } from "../pipeline/list-kinds";
 import { createQueueGeneration } from "../pipeline/queue-generations";
-import { addCollectionEntry } from "../refresh/harvest/collection-entries";
-import type {
-  BookmarksHarvestArgs,
-  BookmarksHarvestResult,
-} from "../refresh/harvest/twitter";
 import {
   harvestTwitterBookmarkFolder,
   harvestTwitterBookmarks,
   harvestTwitterLikes,
   listSourceCollections,
 } from "../refresh/harvest-window";
+import { addCollectionEntry } from "../refresh/harvest/collection-entries";
+import type {
+  BookmarksHarvestArgs,
+  BookmarksHarvestResult,
+} from "../refresh/harvest/twitter";
 import { getAccount, partitionForAccount } from "./accounts";
 import { fileIntoFolders } from "./collection-folders";
 import { NO_COLLECTION_PASS, walkEveryCollection } from "./every-collection";
 import { mergeEntryListKinds, stampListKind, unionById } from "./harvest-union";
 import { collectionCheckDue, listHarvestPlan } from "./import-scope";
-import { fileIncomingSaves } from "./incoming";
 import {
   loadAllKnownIds,
   loadSyncBaseline,
@@ -160,7 +161,7 @@ export async function syncTwitter(
     },
     { harvestTwitterLikes },
   );
-  const gaps: string[] = [];
+  const gaps: Array<string> = [];
   if (likes && !likes.ok) {
     log.warn(`[pond sync:twitter] likes harvest failed: ${likes.reason}`);
     gaps.push(listGapNote("Likes", likes.reason));
@@ -291,12 +292,6 @@ export async function syncTwitter(
     return;
   }
   await fileIntoFolders(account, filing, collectionPass.collections);
-  await fileIncomingSaves(
-    bulk.createdIds,
-    accountId,
-    "twitter",
-    "sync:twitter",
-  );
 
   const lastSyncedAt = await persistWatermark(accountId, {
     full: baseline.full,
@@ -322,7 +317,7 @@ export async function syncTwitter(
 
 /** Walks folders one at a time; a missing folder is skipped, while a sign-out or rate limit stops the run. */
 async function harvestFolders(
-  folders: readonly { id: string }[],
+  folders: ReadonlyArray<{ id: string }>,
   args: BookmarksHarvestArgs,
   opts: Parameters<typeof harvestTwitterBookmarkFolder>[2],
 ): Promise<BookmarksHarvestResult> {

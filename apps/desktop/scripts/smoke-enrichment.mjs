@@ -18,7 +18,7 @@ let forced;
 const deadline = setTimeout(() => {
   child.kill("SIGTERM");
   forced = setTimeout(() => child.kill("SIGKILL"), 5000);
-}, 310000);
+}, 310_000);
 try {
   process.exitCode = await new Promise((resolve, reject) => {
     child.once("error", reject);

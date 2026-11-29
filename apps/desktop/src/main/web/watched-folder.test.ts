@@ -8,7 +8,7 @@ import { WebWatchedFolderRequestSchema } from "../../shared/web-watched-folder-c
 import { createHostLocations } from "./host-locations";
 import { createWebWatchedFolder } from "./watched-folder";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((path) => rm(path, { recursive: true, force: true })),

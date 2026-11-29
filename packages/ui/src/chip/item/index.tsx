@@ -1,7 +1,8 @@
 import { IconXmark } from "@pond/icons";
 import { clsx as cn } from "clsx";
 import type { ComponentPropsWithoutRef } from "react";
-import { Button, type ButtonProps } from "../../button";
+import { Button } from "../../button";
+import type { ButtonProps } from "../../button";
 import styles from "./styles.module.css";
 
 export type ChipTone =
@@ -33,19 +34,24 @@ export function Item({ className, kind, tone, selected, ...props }: ItemProps) {
 
 interface ActionProps extends ComponentPropsWithoutRef<"button"> {
   tone: Extract<ChipTone, "applied" | "suggested" | "mention">;
+  icon?: boolean;
 }
 
 export function Action({
   className,
   tone,
+  icon,
   type = "button",
   ...props
 }: ActionProps) {
   return (
     <button
-      type={type}
+      type={
+        type === "submit" ? "submit" : type === "reset" ? "reset" : "button"
+      }
       className={cn(styles.action, className)}
       data-tone={tone}
+      data-icon={icon || undefined}
       {...props}
     />
   );
@@ -61,7 +67,7 @@ export function Link({ className, tone = "file", ...props }: LinkProps) {
   );
 }
 
-interface ClearProps extends Omit<ButtonProps, "icon"> {}
+type ClearProps = Omit<ButtonProps, "icon">;
 
 export function Clear({
   className,

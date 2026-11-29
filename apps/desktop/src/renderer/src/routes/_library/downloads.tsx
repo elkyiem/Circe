@@ -1,6 +1,13 @@
+import { IconWindowDownload } from "@pond/icons";
 import { createFileRoute } from "@tanstack/react-router";
-import { DownloadsPage } from "@/features/downloads/components/page";
 
 export const Route = createFileRoute("/_library/downloads")({
-  component: DownloadsPage,
+  staticData: {
+    surface: "rail",
+    railPage: "downloads",
+    details: null,
+    nav: () => ({ kind: "downloads" }),
+    crumb: { label: "Downloads", icon: IconWindowDownload },
+  },
+  component: () => null,
 });

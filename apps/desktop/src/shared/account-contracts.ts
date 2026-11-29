@@ -37,10 +37,6 @@ export interface AccountQueryInputs {
     /** Null follows the global schedule. */
     intervalHours: number | null;
   };
-  "sources.setIncoming": SourceTargetInput & {
-    folderId: string | null;
-    tags: string[];
-  };
   "sources.overview": { id: string };
   "sources.extensionLastSeen": EmptyInput;
 }
@@ -49,18 +45,20 @@ export interface SourceOverview {
   saves: number;
   bytes: number;
   /** Newest first. */
-  recent: string[];
+  recent: Array<string>;
 }
 
 export interface AccountQueryResults {
   "accounts.list": {
-    accounts: (ConnectedAccount & { connected: boolean; syncing: boolean })[];
+    accounts: Array<
+      ConnectedAccount & { connected: boolean; syncing: boolean }
+    >;
   };
   "accounts.setHandle": OkResult<{ account: ConnectedAccount }>;
   "accounts.setLabel": OkResult<{ account: ConnectedAccount }>;
   /** `collections` is null when the Source can only import everything on that list. */
   "accounts.importOptions": OkResult<{
-    collections: ImportCollectionOption[] | null;
+    collections: Array<ImportCollectionOption> | null;
   }>;
   "accounts.setImportScope": OkResult;
   "accounts.disconnect": OkResult;
@@ -73,7 +71,6 @@ export interface AccountQueryResults {
   "accounts.blueskySignIn": CancellableResult<{ handle: string | null }>;
   "accounts.blueskySignOut": OkResult;
   "sources.setSchedule": OkResult;
-  "sources.setIncoming": OkResult;
   "sources.overview": SourceOverview;
   /** Epoch ms of the last native message from any browser extension, or null since launch. */
   "sources.extensionLastSeen": { at: number | null };

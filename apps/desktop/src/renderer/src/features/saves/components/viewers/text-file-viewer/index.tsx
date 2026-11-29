@@ -3,17 +3,14 @@ import {
   IconCopy,
   IconFileExport,
 } from "@pond/icons";
-import { decodeTextBytes, type TextEncoding } from "@shared/text-encoding";
+import { decodeTextBytes } from "@shared/text-encoding";
+import type { TextEncoding } from "@shared/text-encoding";
 import { useEffect, useState } from "react";
 import { ViewerHud } from "@/features/saves/components/viewers/hud";
 import { ChromePortal } from "@/features/saves/components/viewers/media-viewer/chrome";
 import { OriginalFileActions } from "@/features/saves/components/viewers/original-file-actions";
 import { ViewerSaveNav } from "@/features/saves/components/viewers/viewer-save-nav";
-import {
-  type ViewerNavigation,
-  ViewerNavigationControls,
-  ViewerToolbarGroups,
-} from "@/features/saves/components/viewers/viewer-toolbar-groups";
+import { ViewerToolbarGroups } from "@/features/saves/components/viewers/viewer-toolbar-groups";
 import type { Save, SaveFile } from "@/features/saves/types";
 import { notify } from "@/shared/lib/toast";
 import styles from "./styles.module.css";
@@ -23,23 +20,22 @@ export function TextFileViewer({
   file,
   fileIndex,
   url,
-  navigation,
 }: {
   save: Save;
   file: SaveFile;
   fileIndex: number;
   url: string;
   active?: boolean;
-  navigation?: ViewerNavigation;
 }) {
   const [text, setText] = useState("");
-  const [encoding, setEncoding] = useState<TextEncoding>("utf-8");
-  const [failed, setFailed] = useState(false);
+  const [encoding, setEncoding] = useState<TextEncoding>("utf8");
+  const source = `${file.path}\n${url}`;
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const failed = failedSource === source;
   const [converting, setConverting] = useState(false);
 
   useEffect(() => {
     const abort = new AbortController();
-    setFailed(false);
     void fetch(url, { signal: abort.signal })
       .then((response) => response.arrayBuffer())
       .then((buffer) => {
@@ -49,12 +45,16 @@ export function TextFileViewer({
           try {
             setText(JSON.stringify(JSON.parse(decoded.text), null, 2));
             return;
-          } catch {}
+          } catch {
+            /** Invalid JSON falls through and shows the raw text. */
+          }
         }
         setText(decoded.text);
       })
       .catch(() => {
-        if (!abort.signal.aborted) setFailed(true);
+        if (!abort.signal.aborted) {
+          setFailedSource(`${file.path}\n${url}`);
+        }
       });
     return () => abort.abort();
   }, [file.path, url]);
@@ -66,8 +66,10 @@ export function TextFileViewer({
         id: save.id,
         fileIndex,
       });
-      if (!result.ok) throw new Error();
-      setEncoding("utf-8");
+      if (!result.ok) {
+        throw new Error();
+      }
+      setEncoding("utf8");
       notify({ id: "text-encoding", title: "Converted to UTF-8" });
     } catch {
       notify({
@@ -84,12 +86,13 @@ export function TextFileViewer({
       id: save.id,
       fileIndex,
     });
-    if (!result.ok && result.reason !== "cancelled")
+    if (!result.ok && result.reason !== "cancelled") {
       notify({
         id: "dotlottie-export",
         title: "Couldn't export dotLottie",
         description: result.error,
       });
+    }
   };
 
   return (
@@ -102,7 +105,7 @@ export function TextFileViewer({
             <ViewerToolbarGroups
               controls={
                 <>
-                  {encoding !== "utf-8" ? (
+                  {encoding !== "utf8" ? (
                     <ViewerHud.Tool
                       label={
                         converting ? "Converting to UTF-8" : "Convert to UTF-8"
@@ -134,12 +137,13 @@ export function TextFileViewer({
               }
             />
           }
-          end={<ViewerNavigationControls navigation={navigation} />}
         />
       </ChromePortal>
       <div className={styles.scroll} data-scroll-fade="vertical">
         {failed ? (
-          <p className={styles.status}>Pond couldn't read this text file.</p>
+          <p className={styles.status}>
+            Pond couldn&apos;t read this text file.
+          </p>
         ) : (
           <pre>{text}</pre>
         )}

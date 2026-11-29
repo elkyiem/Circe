@@ -19,6 +19,10 @@ describe("cookieAttempts", () => {
   });
 });
 
+function after(argv: Array<string>, flag: string): string | undefined {
+  return argv[argv.indexOf(flag) + 1];
+}
+
 describe("downloadArgv", () => {
   const base = {
     source: "youtube" as const,
@@ -37,10 +41,6 @@ describe("downloadArgv", () => {
     compression: "original",
     transcriptFormat: "txt",
   };
-
-  function after(argv: string[], flag: string): string | undefined {
-    return argv[argv.indexOf(flag) + 1];
-  }
 
   it("caps quality and lifts the size limit for a picked download", () => {
     const argv = downloadArgv({ ...base, request });
@@ -75,6 +75,19 @@ describe("downloadArgv", () => {
       request: { ...request, range: { start: 1, end: 5 } },
     });
     expect(argv).not.toContain("--download-sections");
+  });
+
+  it("writes platform cover thumbnails for Instagram downloads", () => {
+    const argv = downloadArgv({ ...base, source: "instagram" });
+
+    expect(argv).toContain("--write-thumbnail");
+    expect(after(argv, "--convert-thumbnails")).toBe("jpg");
+  });
+
+  it("does not write thumbnails for sources that use first-frame posters", () => {
+    const argv = downloadArgv({ ...base, source: "tiktok" });
+
+    expect(argv).not.toContain("--write-thumbnail");
   });
 
   it("prefers and merges into a picked container", () => {

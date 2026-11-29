@@ -1,23 +1,30 @@
 import type { AgentModelOptions } from "@pond/schema";
 import { Button } from "@pond/ui";
+import { isNode } from "@pond/ui/dom";
 import type { AssistantProvider, AssistantSource } from "@shared/assistant";
-import { type RefObject, useRef, useState } from "react";
-import {
-  type AssistantState,
-  assistant,
-} from "@/features/agent/state/assistant";
+import { lazy, Suspense, useRef, useState } from "react";
+import type { RefObject } from "react";
+import { assistant } from "@/features/agent/state/assistant";
+import type { AssistantState } from "@/features/agent/state/assistant";
 import { isLibrarySaveDrag, saveDropIds } from "@/features/saves";
 import { ModelPicker } from "@/shared/components/model-picker";
 import { openSettings } from "@/shared/lib/open-settings";
-import { ComposerEditor, type ComposerEditorHandle } from "../../composer";
+import type { ComposerEditorHandle } from "../../composer";
 import { ComposerView } from "../../composer-view";
 import { ErrorNotice } from "../../error-notice";
 import { useThreadScroll } from "../../thread";
 import { AddMenu } from "../add-menu";
 import { ReferencedSavesPopover } from "../consulted-saves";
 import { FileAttachments } from "../file-attachments";
+import { QueuedMessage } from "../queued-message";
 import { ResponseAnnouncement } from "../response-announcement";
 import styles from "./styles.module.css";
+
+const ComposerEditor = lazy(() =>
+  import("../../composer").then((module) => ({
+    default: module.ComposerEditor,
+  })),
+);
 
 interface ComposeAreaProps {
   name: string;
@@ -34,12 +41,13 @@ interface ComposeAreaProps {
   lastStopped?: boolean;
   requiredAction: string | undefined;
   referencesOpen: boolean;
-  referenceSources: AssistantSource[];
-  attachedIds: string[];
+  referenceSources: Array<AssistantSource>;
+  attachedIds: Array<string>;
   inputRef: RefObject<ComposerEditorHandle | null>;
   focus: () => void;
-  attach: (sources: AssistantSource[]) => void;
+  attach: (sources: Array<AssistantSource>) => void;
   submit: (content?: string) => void;
+  queue: (content: string) => void;
 }
 
 export function ComposeArea({
@@ -63,6 +71,7 @@ export function ComposeArea({
   focus,
   attach,
   submit,
+  queue,
 }: ComposeAreaProps) {
   const [dropping, setDropping] = useState(false);
   const composer = useRef<HTMLDivElement>(null);
@@ -74,7 +83,7 @@ export function ComposeArea({
   return (
     <div className={styles["compose-area"]}>
       <ResponseAnnouncement
-        key={state.chatId ?? "draft"}
+        key={state.chatId ?? `new:${state.fishId}`}
         running={running}
         responseId={lastAssistantId}
         requiredAction={requiredAction}
@@ -82,6 +91,11 @@ export function ComposeArea({
         stopped={lastStopped}
       />
       <div className={styles.notices}>
+        <QueuedMessage
+          content={state.queued?.content ?? null}
+          onSendNow={() => assistant.sendQueuedNow()}
+          onRemove={() => assistant.unqueue()}
+        />
         {!provider ? (
           <ErrorNotice
             title="Connect a provider in Settings before you can send."
@@ -112,7 +126,7 @@ export function ComposeArea({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={assistant.clearError}
+                  onClick={() => assistant.clearError()}
                 >
                   Dismiss
                 </Button>
@@ -144,10 +158,11 @@ export function ComposeArea({
         }}
         onDragLeaveCapture={(event) => {
           if (
-            event.relatedTarget instanceof Node &&
+            isNode(event.relatedTarget) &&
             event.currentTarget.contains(event.relatedTarget)
-          )
+          ) {
             return;
+          }
           setDropping(false);
         }}
         onDropCapture={(event) => {
@@ -162,9 +177,15 @@ export function ComposeArea({
         <ComposerView
           placeholder={`Message ${name}`}
           running={running}
+          empty={
+            !state.draft.trim() &&
+            !state.attachments.length &&
+            !state.files.length
+          }
+          attached={state.files.length > 0}
           data-dragging={dropping || undefined}
           onSend={() => send()}
-          onStop={assistant.stop}
+          onStop={() => assistant.stop()}
           leading={
             <AddMenu
               disabled={state.loading}
@@ -186,29 +207,38 @@ export function ComposeArea({
             />
           }
           editor={
-            <ComposerEditor
-              key={state.chatId ?? "draft"}
-              ref={inputRef}
-              value={state.draft}
-              disabled={state.loading || !provider}
-              running={running}
-              placeholder={`Message ${name}`}
-              attachments={state.attachments}
-              anchorRef={composer}
-              onChange={(value) => assistant.setDraft(value)}
-              onSend={send}
-              onAttach={attach}
-              onRemove={(id) => assistant.removeAttachment(id)}
-              onDropIds={(ids) => {
-                void assistant.attachIds(ids);
-                requestAnimationFrame(focus);
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className={styles.pending} aria-hidden>
+                  Message {name}
+                </div>
+              }
+            >
+              <ComposerEditor
+                key={state.chatId ?? `new:${state.fishId}`}
+                ref={inputRef}
+                value={state.draft}
+                disabled={state.loading || !provider}
+                running={running}
+                placeholder={`Message ${name}`}
+                attachments={state.attachments}
+                anchorRef={composer}
+                onChange={(value) => assistant.setDraft(value)}
+                onSend={send}
+                onQueue={queue}
+                onAttach={attach}
+                onRemove={(id) => assistant.removeAttachment(id)}
+                onDropIds={(ids) => {
+                  void assistant.attachIds(ids);
+                  requestAnimationFrame(focus);
+                }}
+              />
+            </Suspense>
           }
         >
           <FileAttachments
             files={state.files}
-            onRemove={assistant.removeFile}
+            onRemove={(id) => assistant.removeFile(id)}
           />
         </ComposerView>
       </div>

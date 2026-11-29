@@ -2,10 +2,10 @@ import type { ExternalSource } from "@pond/schema/sources";
 import type { SectionConfig } from "@/features/settings/components/engine";
 import { useImageDownloadBinding } from "@/features/settings/components/sections/downloads";
 import { SplitExistingSaves } from "@/features/settings/components/sections/split-existing";
-import {
-  type GroupConfig,
-  group,
-  type SettingsValues,
+import { group } from "@/features/settings/lib/engine-types";
+import type {
+  GroupConfig,
+  SettingsValues,
 } from "@/features/settings/lib/engine-types";
 
 const imageQuality = (v: SettingsValues) =>
@@ -17,7 +17,9 @@ const imageProgressive = (v: SettingsValues) =>
   v.format === "jpeg" || v.format === "png";
 const followsGlobal = (v: SettingsValues) => v.followsGlobal === true;
 
-export function imageDownloadGroups(source?: ExternalSource): GroupConfig[] {
+export function imageDownloadGroups(
+  source?: ExternalSource,
+): Array<GroupConfig> {
   const useBinding = () => useImageDownloadBinding(source);
   /** Source pages mix image and video groups, so their titles name the kind. */
   const title = (name: string) => (source ? `Image ${name}` : name);
@@ -110,6 +112,20 @@ export function imageDownloadGroups(source?: ExternalSource): GroupConfig[] {
           title: "Split Into Saves",
           description:
             "New posts with several images or videos save each one on its own.",
+        },
+        {
+          control: "select",
+          key: "splitMinMedia",
+          disabled: followsGlobal,
+          title: "Split Posts With",
+          description: "Posts with fewer images or videos stay as one save.",
+          options: [
+            { value: 2, label: "2 or More" },
+            { value: 3, label: "3 or More" },
+            { value: 4, label: "4 or More" },
+            { value: 5, label: "5 or More" },
+            { value: 10, label: "10 or More" },
+          ],
         },
         {
           control: "custom",

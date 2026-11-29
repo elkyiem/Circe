@@ -1,5 +1,4 @@
-import { IconImage } from "@pond/icons";
-import { Empty } from "@pond/ui";
+import { Empty, EmptyPreview } from "@pond/ui";
 import type {
   CombineImagesOptions,
   CombineImagesZoomAction,
@@ -9,7 +8,8 @@ import { useHotkey } from "@tanstack/react-hotkeys";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { buildPondUrl, thumbUrlFor } from "@/features/saves/lib/media/url";
 import type { Save, SaveFile } from "@/features/saves/types";
-import { type Highlight, supportsTransparency } from "../options";
+import { supportsTransparency } from "../options";
+import type { Highlight } from "../options";
 import { clampZoom, stepZoom, ZoomBar } from "../zoom";
 import styles from "./styles.module.css";
 
@@ -45,7 +45,7 @@ export function Preview({
   dropping,
   subscribeZoom,
 }: {
-  images: readonly CombineImage[];
+  images: ReadonlyArray<CombineImage>;
   layout: CombineLayout;
   options: CombineImagesOptions;
   highlight: Highlight;
@@ -70,11 +70,13 @@ export function Preview({
   useEffect(
     () =>
       subscribeZoom((action) => {
-        if (action === "view.zoom-reset") setZoom(1);
-        else
+        if (action === "view.zoom-reset") {
+          setZoom(1);
+        } else {
           setZoom(
             stepZoom(scaleRef.current, action === "view.zoom-in" ? 1 : -1),
           );
+        }
       }),
     [subscribeZoom],
   );
@@ -85,11 +87,19 @@ export function Preview({
       data-dropping={dropping || undefined}
     >
       {images.length === 0 ? (
-        <Empty.Root className={styles.empty}>
+        <Empty.Root size="card" className={styles.empty}>
           <Empty.Media>
-            <IconImage size={32} />
+            <EmptyPreview.Root kind="board" layout="single">
+              <EmptyPreview.Row>
+                <EmptyPreview.Thumb />
+                <EmptyPreview.Thumb />
+                <EmptyPreview.Thumb />
+                <EmptyPreview.Space />
+                <EmptyPreview.Line width={24} tone="mid" />
+              </EmptyPreview.Row>
+            </EmptyPreview.Root>
           </Empty.Media>
-          <Empty.Title>No images selected</Empty.Title>
+          <Empty.Title>No Images Selected</Empty.Title>
           <Empty.Description>
             Drag images from your library to add them.
           </Empty.Description>
@@ -126,7 +136,7 @@ function Canvas({
   highlight,
   scale,
 }: {
-  images: readonly CombineImage[];
+  images: ReadonlyArray<CombineImage>;
   layout: CombineLayout;
   options: CombineImagesOptions;
   highlight: Highlight;

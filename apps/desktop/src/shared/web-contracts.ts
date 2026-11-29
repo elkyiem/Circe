@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { WEB_QUERY_ACCESS, type WebQueryName } from "./web-capabilities";
+import { WEB_QUERY_ACCESS } from "./web-capabilities";
+import type { WebQueryName } from "./web-capabilities";
 
 const names = Object.entries(WEB_QUERY_ACCESS)
   .filter(([, access]) => access === "read" || access === "write")

@@ -59,7 +59,7 @@ export async function sanitizeReplayArchive(input: {
   async function* sanitized() {
     for await (const record of parser) {
       input.signal?.throwIfAborted();
-      if (++records > 100000)
+      if (++records > 100_000)
         throw new Error("This archive contains too many records.");
       const type = record.warcType;
       if (type !== "response" && type !== "resource" && type !== "revisit") {
@@ -117,10 +117,11 @@ export async function sanitizeReplayArchive(input: {
     if (created) {
       try {
         await rm(input.destination, { force: true });
-      } catch (cleanup) {
+      } catch (error_) {
         throw new AggregateError(
-          [error, cleanup],
+          [error, error_],
           "Replay preparation failed and its temporary file could not be removed.",
+          { cause: error_ },
         );
       }
     }

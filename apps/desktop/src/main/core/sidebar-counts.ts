@@ -1,15 +1,7 @@
 import { saves } from "@pond/schema/db";
 import { EMPTY_QUERY } from "@pond/schema/filters";
-import {
-  and,
-  count,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { z } from "zod";
 import { recentlyAddedSince } from "../../shared/recently-added";
 import type { LibrarySidebarCounts } from "../../shared/sidebar-counts";
@@ -19,8 +11,8 @@ import { countSplitPosts } from "./split-posts";
 
 export function querySidebarCounts(
   db: Db,
-  hiddenFolderIds: readonly string[] = [],
-  recentIds: readonly string[] = [],
+  hiddenFolderIds: ReadonlyArray<string> = [],
+  recentIds: ReadonlyArray<string> = [],
   now = Date.now(),
 ): LibrarySidebarCounts {
   return db.$raw.transaction(() => {
@@ -37,6 +29,7 @@ export function querySidebarCounts(
       .from(saves)
       .where(live)
       .get();
+    /** Matching Save IDs come from a narrow index; joining `saves` per membership would read each wide row. */
     const folderCounts = (where: SQL | undefined) =>
       z.array(z.object({ id: z.string(), n: z.number() })).parse(
         db.all(
@@ -50,8 +43,7 @@ export function querySidebarCounts(
             select folder_tree.root_id as id,count(distinct save_folders.save_id) as n
             from folder_tree
             join save_folders on save_folders.folder_id=folder_tree.folder_id
-            join saves on saves.id=save_folders.save_id
-            where ${where}
+            where save_folders.save_id in (select ${saves.id} from ${saves} where ${where})
             group by folder_tree.root_id`,
         ),
       );

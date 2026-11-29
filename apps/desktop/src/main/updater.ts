@@ -4,10 +4,8 @@ import { IPC } from "../shared/constants";
 import type { OkResult, ReasonFailure } from "../shared/query-contracts-shared";
 import type { UpdateNotice } from "../shared/update-notice";
 import { getPrefs } from "./core/prefs";
-import {
-  createUpdaterCoordinator,
-  type UpdaterPort,
-} from "./core/updater-coordinator";
+import { createUpdaterCoordinator } from "./core/updater-coordinator";
+import type { UpdaterPort } from "./core/updater-coordinator";
 import { broadcast } from "./lib/broadcast";
 import {
   prepareApplicationForUpdateInstall,
@@ -38,10 +36,10 @@ function handoffDownloadedUpdate(install: () => void): Promise<void> {
         log.warn("[pond updater] quitAndInstall failed", error);
       }
     },
-  }).catch((error) => {
+  }).catch((cause: unknown) => {
     installHandoff = null;
-    throw error instanceof Error
-      ? error
+    throw cause instanceof Error
+      ? cause
       : new Error("Couldn't install the update.");
   });
   installHandoff = handoff;
@@ -76,6 +74,9 @@ async function loadUpdater(): Promise<UpdaterPort> {
     },
     onDownloaded: (listener) => {
       autoUpdater.on("update-downloaded", (info) => listener(info.version));
+    },
+    onProgress: (listener) => {
+      autoUpdater.on("download-progress", (info) => listener(info.percent));
     },
     check: async () => {
       const result = await autoUpdater.checkForUpdates();
@@ -113,9 +114,9 @@ export function registerAutoUpdater(): void {
     return;
   }
   wired = true;
-  void updater.start().catch((error) => {
+  void updater.start().catch((cause: unknown) => {
     wired = false;
-    log.warn("[pond updater] setup failed", error);
+    log.warn("[pond updater] setup failed", cause);
   });
 }
 

@@ -1,9 +1,21 @@
 /// <reference lib="dom" />
 
 import type { JsonValue } from "@pond/schema/json";
-import { captureFromPageDom, type HarvestAdaptCtx } from "../from-page";
+import { sourceIdFromUrl } from "@pond/schema/sources";
+import { captureFromPageDom } from "../from-page";
+import type { HarvestAdaptCtx } from "../from-page";
 import { buildItemExpression } from "../lib/expression";
-import { inPageYoutubeNormalize, type YoutubeWatchPage } from "./normalize";
+import { inPageYoutubeNormalize } from "./normalize";
+import type { YoutubeWatchPage } from "./normalize";
+
+/** The scraper only reads the watch UI; saved forms recognized by sourceIdFromUrl can render a different page, so navigate to the canonical watch URL. */
+export function urlForHarvest(url: string): string {
+  const videoId = sourceIdFromUrl("youtube", url);
+  if (!videoId) return url;
+  const out = new URL("https://www.youtube.com/watch");
+  out.searchParams.set("v", videoId);
+  return out.href;
+}
 
 export function buildExpression(videoId: string): string {
   return buildItemExpression(
@@ -14,16 +26,20 @@ export function buildExpression(videoId: string): string {
 }
 
 async function inPageYoutubeHarvest(
-  _videoId: string,
+  videoId: string,
   norm: ReturnType<typeof inPageYoutubeNormalize>,
 ): Promise<YoutubeWatchPage | null> {
   const deadline = Date.now() + 12_000;
   while (Date.now() < deadline) {
-    if (document.querySelector("#title h1, ytd-video-primary-info-renderer"))
+    if (document.querySelector("#title h1, ytd-video-primary-info-renderer")) {
       break;
-    await new Promise((r) => setTimeout(r, 250));
+    }
+    await new Promise((r) => {
+      setTimeout(r, 250);
+    });
   }
-  return norm.extractWatchPageMeta();
+  const page = norm.extractWatchPageMeta();
+  return page ? norm.withShortsCover(page, videoId) : null;
 }
 
 export function adapt(raw: JsonValue, ctx: HarvestAdaptCtx) {

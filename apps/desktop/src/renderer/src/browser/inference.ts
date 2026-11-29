@@ -1,23 +1,25 @@
 import {
-  type HostInference,
   HostInferenceSchema,
   WebInferenceSchema,
 } from "@shared/enrichment-contracts";
+import type { HostInference } from "@shared/enrichment-contracts";
 import { WebUploadSchema } from "@shared/web-files-contracts";
 import type { WebValue } from "@shared/web-serialization";
 import pLimit from "p-limit";
 
 export function createBrowserInference(transport: {
+  /** The visiting device's network, which tests replace with a recording host. */
+  fetch: typeof fetch;
   headers(): Record<string, string>;
   request(path: string, body: string): Promise<WebValue>;
 }) {
   const limit = pLimit(4);
   return async (raw: HostInference) => {
     const staged = new Set<string>();
-    const pendingUploads: Promise<{ token: string }>[] = [];
+    const pendingUploads: Array<Promise<{ token: string }>> = [];
     function upload(bytes: Uint8ClampedArray | Float32Array) {
       const pending = limit(async () => {
-        const response = await fetch("/web/upload", {
+        const response = await transport.fetch("/web/upload", {
           method: "PUT",
           headers: {
             ...transport.headers(),
@@ -75,7 +77,7 @@ export function createBrowserInference(transport: {
       await Promise.allSettled(pendingUploads);
       await Promise.allSettled(
         [...staged].map((token) =>
-          fetch(`/web/upload/${encodeURIComponent(token)}`, {
+          transport.fetch(`/web/upload/${encodeURIComponent(token)}`, {
             method: "DELETE",
             headers: transport.headers(),
           }),

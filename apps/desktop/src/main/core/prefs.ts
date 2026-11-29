@@ -3,12 +3,14 @@ import {
   DEFAULT_IMAGE_DOWNLOAD,
   DEFAULT_PREFS,
   DEFAULT_VIDEO_DOWNLOAD,
-  type ImageDownloadSettings,
-  type Prefs,
-  type Source,
-  type SourceOverrides,
   settings as settingsTable,
-  type VideoDownloadSettings,
+} from "@pond/schema/db";
+import type {
+  ImageDownloadSettings,
+  Prefs,
+  Source,
+  SourceOverrides,
+  VideoDownloadSettings,
 } from "@pond/schema/db";
 import type { ExternalSource } from "@pond/schema/sources";
 import { eq } from "drizzle-orm";
@@ -31,13 +33,12 @@ import {
   mergePondSlice,
   mergePrefs,
   normalizeStoredPrefs,
-  type PondPrefs,
   readBundlePondPrefs,
-  type StoredPrefs,
-  type StoredPrefsInput,
   splitPrefsPatch,
+  withoutFolderPrefs,
   writeBundlePondPrefs,
 } from "./prefs-scope";
+import type { PondPrefs, StoredPrefs, StoredPrefsInput } from "./prefs-scope";
 
 interface SettingsCache {
   libraryId: string;
@@ -95,7 +96,7 @@ async function resolvePondSlice(
 ): Promise<DeepPartial<PondPrefs>> {
   if (isUnboundLibraryId(libraryId)) return stored.pending ?? {};
 
-  let bundle: DeepPartial<PondPrefs> | null = null;
+  let bundle: DeepPartial<PondPrefs> | null;
   try {
     bundle = readBundlePondPrefs();
   } catch (error) {
@@ -109,15 +110,15 @@ async function resolvePondSlice(
   const seed = mergePondSlice(stored.pending ?? {});
   try {
     writeBundlePondPrefs(seed);
-  } catch (err) {
-    log.warn("[pond prefs] seeding bundle settings.json failed", err);
+  } catch (error) {
+    log.warn("[pond prefs] seeding bundle settings.json failed", error);
     return seed;
   }
   if (stored.pending) {
     try {
       await persistStoredPrefs({ ...stored, pending: null });
-    } catch (err) {
-      log.warn("[pond prefs] clearing pending library prefs failed", err);
+    } catch (error) {
+      log.warn("[pond prefs] clearing pending library prefs failed", error);
     }
   }
   return seed;
@@ -130,8 +131,8 @@ async function loadSettings(): Promise<SettingsCache> {
     if (cached && cached.libraryId === libraryId) return cached;
     settingsCache.invalidate();
     return await settingsCache.get();
-  } catch (err) {
-    log.warn("[pond prefs] failed to read settings, using defaults", err);
+  } catch (error) {
+    log.warn("[pond prefs] failed to read settings, using defaults", error);
     return {
       libraryId: currentLibraryId(),
       prefs: DEFAULT_PREFS,
@@ -153,8 +154,7 @@ function isSameStored(raw: StoredPrefsInput, stored: StoredPrefs): boolean {
 
 async function persistStoredPrefs(stored: StoredPrefs): Promise<void> {
   const db = await getGlobalDb();
-  await db
-    .insert(settingsTable)
+  db.insert(settingsTable)
     .values({
       id: "singleton",
       prefs: stored,
@@ -197,34 +197,51 @@ export async function getDownloadConfig(): Promise<DownloadConfig> {
 
 let prefsQueue = Promise.resolve();
 
-export function setPrefs(patch: DeepPartial<Prefs>): Promise<Prefs> {
-  const operation = prefsQueue.then(() => applyPrefs(patch));
-  prefsQueue = operation.then(
+type PondPrune = (slice: DeepPartial<PondPrefs>) => DeepPartial<PondPrefs>;
+
+function enqueuePrefs(operation: () => Promise<Prefs>): Promise<Prefs> {
+  const result = prefsQueue.then(operation);
+  prefsQueue = result.then(
     () => {},
     () => {},
   );
-  return operation;
+  return result;
 }
 
-async function applyPrefs(patch: DeepPartial<Prefs>): Promise<Prefs> {
+export function setPrefs(patch: DeepPartial<Prefs>): Promise<Prefs> {
+  return enqueuePrefs(() => applyPrefs(patch));
+}
+
+export function removeFolderPrefs(ids: ReadonlyArray<string>): Promise<Prefs> {
+  return enqueuePrefs(() =>
+    applyPrefs({}, (slice) => withoutFolderPrefs(slice, ids)),
+  );
+}
+
+async function applyPrefs(
+  patch: DeepPartial<Prefs>,
+  prune?: PondPrune,
+): Promise<Prefs> {
   const libraryId = currentLibraryId();
   const current = await loadSettings();
   const { app, pond } = splitPrefsPatch(patch);
+  const writesPond = Object.keys(pond).length > 0 || prune !== undefined;
 
   let stored = normalizeStoredPrefs(await readRawStoredPrefs());
 
   let pondSlice: PondPrefs;
   if (isUnboundLibraryId(libraryId)) {
-    if (Object.keys(pond).length > 0) {
+    if (writesPond) {
+      const pending = stored.pending ?? {};
       stored = {
         ...stored,
-        pending: mergePondSlice(stored.pending ?? {}, pond),
+        pending: mergePondSlice(prune ? prune(pending) : pending, pond),
       };
     }
     pondSlice = mergePondSlice(stored.pending ?? {});
   } else {
     const base = readBundlePondPrefs() ?? mergePondSlice({});
-    pondSlice = mergePondSlice(base, pond);
+    pondSlice = mergePondSlice(prune ? prune(base) : base, pond);
   }
 
   if (Object.keys(app).length > 0) {
@@ -235,8 +252,9 @@ async function applyPrefs(patch: DeepPartial<Prefs>): Promise<Prefs> {
     ? prepareGlobalShortcuts(merged.shortcuts.overrides)
     : null;
   try {
-    if (!isUnboundLibraryId(libraryId) && Object.keys(pond).length > 0)
+    if (!isUnboundLibraryId(libraryId) && writesPond) {
       writeBundlePondPrefs(pondSlice);
+    }
     await persistStoredPrefs(stored);
     shortcutChange?.commit();
   } catch (error) {
@@ -274,8 +292,7 @@ async function writeDownloads(next: DownloadConfig): Promise<void> {
   const videoDownload = { ...next.videoDownload, sources: next.videoSources };
   const imageDownload = { ...next.imageDownload, sources: next.imageSources };
   const db = await getGlobalDb();
-  await db
-    .insert(settingsTable)
+  db.insert(settingsTable)
     .values({ id: "singleton", videoDownload, imageDownload })
     .onConflictDoUpdate({
       target: settingsTable.id,

@@ -12,7 +12,9 @@ import {
 } from "@/features/library/maintenance";
 import { formatNumber, formatPlural } from "@/shared/lib/format";
 import { relativeTimeFromMs } from "@/shared/lib/relative-time";
-import { type HealthCategory, healthTotals } from "../categories";
+import { systemLocale } from "@/shared/lib/system-locale";
+import { healthTotals } from "../categories";
+import type { HealthCategory } from "../categories";
 import {
   cancelCheck,
   startCheck,
@@ -38,7 +40,7 @@ interface OverviewCopy {
 
 function overviewCopy(
   overview: LibraryHealthOverview | null,
-  categories: readonly HealthCategory[],
+  categories: ReadonlyArray<HealthCategory>,
 ): OverviewCopy {
   if (!overview) {
     return {
@@ -144,7 +146,7 @@ export function HealthOverview() {
           {check ? (
             <p className={styles.meta}>
               <time dateTime={new Date(check.checkedAt).toISOString()}>
-                {`Checked At ${new Date(check.checkedAt).toLocaleString()}`}
+                {`Checked At ${new Date(check.checkedAt).toLocaleString(systemLocale)}`}
               </time>
               <span>
                 {formatPlural(check.saves, { one: "Save", other: "Saves" })}

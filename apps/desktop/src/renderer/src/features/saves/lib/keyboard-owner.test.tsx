@@ -6,7 +6,7 @@ import {
   saveOwnsKeyboard,
 } from "./keyboard-owner";
 
-const nodes: HTMLElement[] = [];
+const nodes: Array<HTMLElement> = [];
 function surface(attribute: string, value = "") {
   const node = document.createElement("div");
   node.setAttribute(attribute, value);
@@ -62,6 +62,19 @@ it("keeps the inspector bound to the displayed Save rather than a background bat
   expect(saveOwnsKeyboard(key())).toBe(false);
 });
 
+it("lets the Inbox keep Save commands on its own surfaces", () => {
+  const inbox = surface("data-inbox");
+  expect(saveOwnsKeyboard(key())).toBe(true);
+  const row = document.createElement("button");
+  inbox.append(row);
+  row.focus();
+  expect(saveOwnsKeyboard(key())).toBe(true);
+  inbox.blur();
+  row.blur();
+  expect(document.activeElement).toBe(document.body);
+  expect(saveOwnsKeyboard(key())).toBe(true);
+});
+
 it("keeps the open save in charge after the focused control unmounts", () => {
   const button = document.createElement("button");
   document.body.append(button);
@@ -80,12 +93,13 @@ it("keeps the open save in charge after the focused control unmounts", () => {
   expect(saveOwnsKeyboard(key())).toBe(false);
 });
 
+function press(target: HTMLElement, key: string) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true });
+  target.dispatchEvent(event);
+  return controlKeepsKey(event);
+}
+
 it("passes arrow keys from a plain button to the open Save but keeps them in arrow widgets", () => {
-  const press = (target: HTMLElement, key: string) => {
-    const event = new KeyboardEvent("keydown", { key, bubbles: true });
-    target.dispatchEvent(event);
-    return controlKeepsKey(event);
-  };
   const tool = document.createElement("button");
   const toolbar = surface("role", "toolbar");
   toolbar.append(tool);

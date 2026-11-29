@@ -1,6 +1,7 @@
 import { ConnectionIdSchema } from "../../../shared/web-connections-contracts";
 import { webConnections } from "../../web/connections";
-import { type QueryHandlerMap, query } from "./params";
+import { query } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 function requiredConnections() {
   const owner = webConnections();

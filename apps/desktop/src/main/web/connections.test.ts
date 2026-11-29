@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { PairingCodeSchema } from "../../shared/web-connections-contracts";
 import { libraryAccess } from "../core/library-access";
-import { createWebSessions, type SavedWebSession } from "./auth";
+import { createWebSessions } from "./auth";
+import type { SavedWebSession } from "./auth";
 import { createWebConnections } from "./connections";
 
 const origin = "https://circe.test";
@@ -10,7 +11,7 @@ const scope = `${origin}\0library-a`;
 const login = { remember: false, label: "Test browser" };
 
 function fixture(
-  persist: (rows: SavedWebSession[]) => Promise<void> = async () => {},
+  persist: (rows: Array<SavedWebSession>) => Promise<void> = async () => {},
 ) {
   let now = 1000;
   let libraryId = "library-a";
@@ -98,7 +99,7 @@ describe("browser connections", () => {
   });
   it("does not authorize or reuse a grant when the paired session cannot be saved", async () => {
     let fail = true;
-    let stored: SavedWebSession[] = [];
+    let stored: Array<SavedWebSession> = [];
     const test = fixture(async (rows) => {
       if (fail) {
         fail = false;
@@ -121,7 +122,7 @@ describe("browser connections", () => {
 
   it("revokes the pending recipient if its owner disconnects during persistence", async () => {
     let blocked = false;
-    let stored: SavedWebSession[] = [];
+    let stored: Array<SavedWebSession> = [];
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const test = fixture(async (rows) => {
@@ -318,7 +319,7 @@ describe("browser connections", () => {
   });
 
   it("retries durable revocation after a write failure so the browser stays revoked after restart", async () => {
-    let stored: SavedWebSession[] = [];
+    let stored: Array<SavedWebSession> = [];
     let fail = false;
     const test = fixture(async (rows) => {
       if (fail) throw new Error("Disk unavailable");
@@ -346,7 +347,7 @@ describe("browser connections", () => {
   });
 
   it("restores legacy cookies and gives them stable device identities that can be revoked", async () => {
-    let stored: SavedWebSession[] = [];
+    let stored: Array<SavedWebSession> = [];
     const cookie = "legacy-cookie";
     const sessions = createWebSessions("fixture-key", () => 1000, {
       restored: [

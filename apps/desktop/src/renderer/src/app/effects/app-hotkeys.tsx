@@ -1,6 +1,12 @@
+import { isElement } from "@pond/ui/dom";
 import { useHotkeySequences, useHotkeys } from "@tanstack/react-hotkeys";
 import { useEffect } from "react";
+import { CANVASES_PATH, canvases } from "@/features/canvas";
 import { downloadDialog } from "@/features/downloads";
+import {
+  selectLibraryNav,
+  showSidebarPanel,
+} from "@/features/library/components/folder-sidebar/navigation";
 import {
   createNote,
   importPaths,
@@ -8,6 +14,7 @@ import {
   newTag,
   runNewAction,
 } from "@/features/library/components/new-menu/actions";
+import { gridTakes } from "@/features/library/lib/grid-commands";
 import type { LayoutValue } from "@/features/library/lib/view-prefs";
 import { ZOOM_DEFAULT } from "@/features/library/lib/zoom";
 import { commandMenu } from "@/features/library/state/command-menu";
@@ -29,7 +36,7 @@ import {
 } from "@/features/saves/lib/keyboard-owner";
 import { inspect } from "@/features/saves/state/inspect";
 import { openSources } from "@/features/sources/lib/open";
-import { getAppRouter } from "@/shared/lib/app-router";
+import { getAppHistory } from "@/shared/lib/app-router";
 import {
   appHotkeyBlockedByEditable,
   isEditableTarget,
@@ -51,7 +58,7 @@ import { handleNativeMenuAction } from "./native-menu-actions";
 function scrollActiveViewport(position: "top" | "bottom"): void {
   const active = document.activeElement;
   const target =
-    active instanceof Element &&
+    isElement(active) &&
     active !== document.body &&
     active !== document.documentElement
       ? active.closest<HTMLElement>("[data-scroll-viewport]")
@@ -68,8 +75,15 @@ function scrollActiveViewport(position: "top" | "bottom"): void {
   });
 }
 
+/** Runs a layout, sort, zoom or View Options command only while a grid shows its result. */
+function onGrid(run: () => void): () => void {
+  return () => {
+    if (gridTakes("view")) run();
+  };
+}
+
 function go(path: string): void {
-  getAppRouter()?.history.push(path);
+  getAppHistory()?.push(path);
 }
 
 function cycleAppearance(): void {
@@ -77,11 +91,11 @@ function cycleAppearance(): void {
   const order = ["system", "light", "dark"] as const;
   const idx = order.indexOf(current);
   const next = order[(idx < 0 ? 0 : idx + 1) % order.length] ?? "system";
-  patchPrefsSection("preferences", { appearance: next });
+  void patchPrefsSection("preferences", { appearance: next });
 }
 
 function slideNavActive(): boolean {
-  return document.querySelector("[data-slide-nav]") != null;
+  return document.querySelector("[data-slide-nav]") !== null;
 }
 
 export function AppHotkeys() {
@@ -92,7 +106,7 @@ export function AppHotkeys() {
   useEffect(() => {
     return window.pond.onShortcutAction((id) => {
       if (isEditableTarget()) return;
-      if (id === "view.layout-cycle") cycleLayout();
+      if (id === "view.layout-cycle" && gridTakes("view")) cycleLayout();
     });
   }, []);
   const shortcuts = useShortcutBindings();
@@ -100,15 +114,42 @@ export function AppHotkeys() {
     [
       {
         sequence: [...bindingSequence(shortcuts, "nav.library")],
-        callback: () => go("/"),
+        callback: () => {
+          libraryChrome.setSidebarPanel("library");
+          go("/");
+        },
+      },
+      {
+        sequence: [...bindingSequence(shortcuts, "nav.inbox")],
+        callback: () => {
+          libraryChrome.setSidebarPanel("inbox");
+          selectLibraryNav({ kind: "inbox" });
+        },
+      },
+      {
+        sequence: [...bindingSequence(shortcuts, "nav.fish")],
+        callback: () => showSidebarPanel("fish"),
+      },
+      {
+        sequence: [...bindingSequence(shortcuts, "nav.canvases")],
+        callback: () => {
+          showSidebarPanel("canvases");
+          if (!canvases.snapshot().length) go(CANVASES_PATH);
+        },
       },
       {
         sequence: [...bindingSequence(shortcuts, "nav.sources")],
-        callback: () => go("/sources"),
+        callback: () => {
+          libraryChrome.setSidebarPanel("sources");
+          go("/sources");
+        },
       },
       {
         sequence: [...bindingSequence(shortcuts, "nav.downloads")],
-        callback: () => go("/downloads"),
+        callback: () => {
+          libraryChrome.setSidebarPanel("downloads");
+          go("/downloads");
+        },
       },
       {
         sequence: [...bindingSequence(shortcuts, "nav.trash")],
@@ -125,8 +166,9 @@ export function AppHotkeys() {
         if (
           document.activeElement !== document.body &&
           !collectionOwnsKeyboard()
-        )
+        ) {
           return;
+        }
         binding.callback();
       },
     })),
@@ -156,12 +198,12 @@ export function AppHotkeys() {
       },
       {
         hotkey: bindingKeys(shortcuts, "nav.back"),
-        callback: () => getAppRouter()?.history.back(),
+        callback: () => getAppHistory()?.back(),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "nav.forward"),
-        callback: () => getAppRouter()?.history.forward(),
+        callback: () => getAppHistory()?.forward(),
         options: { ignoreInputs: true },
       },
       {
@@ -182,27 +224,27 @@ export function AppHotkeys() {
       },
       {
         hotkey: bindingKeys(shortcuts, "view.layout-waterfall"),
-        callback: () => setLayout("waterfall" satisfies LayoutValue),
+        callback: onGrid(() => setLayout("waterfall" satisfies LayoutValue)),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.layout-grid"),
-        callback: () => setLayout("grid"),
+        callback: onGrid(() => setLayout("grid")),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.layout-justified"),
-        callback: () => setLayout("justified"),
+        callback: onGrid(() => setLayout("justified")),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.layout-list"),
-        callback: () => setLayout("list"),
+        callback: onGrid(() => setLayout("list")),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.layout-cycle"),
-        callback: () => cycleLayout(),
+        callback: onGrid(cycleLayout),
         options: { ignoreInputs: true },
       },
       {
@@ -212,17 +254,17 @@ export function AppHotkeys() {
       },
       {
         hotkey: bindingKeys(shortcuts, "view.zoom-in"),
-        callback: () => adjustZoom(20),
+        callback: onGrid(() => adjustZoom(20)),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.zoom-out"),
-        callback: () => adjustZoom(-20),
+        callback: onGrid(() => adjustZoom(-20)),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.zoom-reset"),
-        callback: () => setZoom(ZOOM_DEFAULT),
+        callback: onGrid(() => setZoom(ZOOM_DEFAULT)),
         options: { ignoreInputs: true },
       },
       {
@@ -240,22 +282,22 @@ export function AppHotkeys() {
       },
       {
         hotkey: bindingKeys(shortcuts, "view.options"),
-        callback: () => libraryHeader.togglePopover(),
+        callback: onGrid(() => libraryHeader.togglePopover()),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.display"),
-        callback: () => libraryHeader.togglePopover(),
+        callback: onGrid(() => libraryHeader.togglePopover()),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.sort-dir"),
-        callback: () => toggleSortDir(),
+        callback: onGrid(toggleSortDir),
         options: { ignoreInputs: true },
       },
       {
         hotkey: bindingKeys(shortcuts, "view.sort-key"),
-        callback: () => cycleSortKey(),
+        callback: onGrid(cycleSortKey),
         options: { ignoreInputs: true },
       },
       {
@@ -339,14 +381,16 @@ export function AppHotkeys() {
           active !== document.body &&
           !collectionOwnsKeyboard() &&
           !saveOwnsKeyboard(event)
-        )
+        ) {
           return;
+        }
         binding.callback(event);
         if (
           !("preventDefault" in binding.options) ||
           binding.options.preventDefault !== false
-        )
+        ) {
           event.preventDefault();
+        }
       },
       options: { ...binding.options, preventDefault: false },
     })),

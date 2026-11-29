@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import styles from "./styles.module.css";
 
 interface ResponseAnnouncementProps {
@@ -9,6 +9,46 @@ interface ResponseAnnouncementProps {
   stopped?: boolean;
 }
 
+function nextAnnouncement(
+  before: ResponseAnnouncementProps,
+  {
+    running,
+    responseId,
+    requiredAction,
+    error,
+    stopped,
+  }: ResponseAnnouncementProps,
+): string | null {
+  if (
+    error &&
+    (error !== before.error ||
+      before.running ||
+      responseId !== before.responseId)
+  ) {
+    return `Response failed: ${error}`;
+  }
+  if (running) {
+    return "";
+  }
+  if (
+    requiredAction &&
+    (before.running ||
+      requiredAction !== before.requiredAction ||
+      responseId !== before.responseId)
+  ) {
+    return requiredAction;
+  }
+  if (
+    responseId &&
+    (before.running ||
+      responseId !== before.responseId ||
+      stopped !== before.stopped)
+  ) {
+    return stopped ? "Response stopped." : "Response complete.";
+  }
+  return null;
+}
+
 export function ResponseAnnouncement({
   running,
   responseId,
@@ -16,40 +56,24 @@ export function ResponseAnnouncement({
   error,
   stopped,
 }: ResponseAnnouncementProps) {
-  const previous = useRef({
-    running,
-    responseId,
-    requiredAction,
-    error,
-    stopped,
-  });
-  const [announcement, setAnnouncement] = useState("");
-  useEffect(() => {
-    const before = previous.current;
-    previous.current = { running, responseId, requiredAction, error, stopped };
-    if (
-      error &&
-      (error !== before.error ||
-        before.running ||
-        responseId !== before.responseId)
-    )
-      setAnnouncement(`Response failed: ${error}`);
-    else if (running) setAnnouncement("");
-    else if (
-      requiredAction &&
-      (before.running ||
-        requiredAction !== before.requiredAction ||
-        responseId !== before.responseId)
-    )
-      setAnnouncement(requiredAction);
-    else if (
-      responseId &&
-      (before.running ||
-        responseId !== before.responseId ||
-        stopped !== before.stopped)
-    )
-      setAnnouncement(stopped ? "Response stopped." : "Response complete.");
-  }, [running, responseId, requiredAction, error, stopped]);
+  const current = { running, responseId, requiredAction, error, stopped };
+  const [previous, setPrevious] = useState(current);
+  const [announcement, setAnnouncement] = useState(
+    () => nextAnnouncement(current, current) ?? "",
+  );
+  if (
+    running !== previous.running ||
+    responseId !== previous.responseId ||
+    requiredAction !== previous.requiredAction ||
+    error !== previous.error ||
+    stopped !== previous.stopped
+  ) {
+    setPrevious(current);
+    const next = nextAnnouncement(previous, current);
+    if (next !== null) {
+      setAnnouncement(next);
+    }
+  }
   return (
     <span
       className={styles.announcement}

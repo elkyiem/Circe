@@ -1,4 +1,4 @@
-import { IconCheck, IconChevronDown } from "@pond/icons";
+import { IconCheck, IconChevronDown, IconChevronUpDown } from "@pond/icons";
 import type {
   AgentContextChoice,
   AgentModelOptions,
@@ -13,15 +13,14 @@ import {
   reasoningLabel,
   supportsNativeFast,
 } from "@shared/agent-model-options";
-import {
-  ASSISTANT_MODELS,
-  type AssistantProvider,
-  gatewayCreator,
-} from "@shared/assistant";
-import { displayName, type ProviderModel } from "@shared/provider-models";
+import { ASSISTANT_MODELS } from "@shared/assistant";
+import type { AssistantProvider } from "@shared/assistant";
+import { displayName } from "@shared/provider-models";
+import type { ProviderModel } from "@shared/provider-models";
 import type { QueryResult } from "@shared/query-contracts";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
+import type { ReactNode } from "react";
 import { useMenuFilterQuery } from "@/shared/hooks/use-menu-filter-query";
 import { openSettings } from "@/shared/lib/open-settings";
 import styles from "./styles.module.css";
@@ -37,17 +36,14 @@ type PickerModel = ProviderModel & {
 
 function liveItems(
   providers: QueryResult<"agent.listAvailableModels">["providers"],
-): PickerModel[] {
-  const items: PickerModel[] = [];
+): Array<PickerModel> {
+  const items: Array<PickerModel> = [];
   for (const row of providers) {
     const catalog = ASSISTANT_MODELS.find((model) => model.id === row.provider);
     if (!catalog || !row.ok || !row.models.length) continue;
-    /** Only gateway-cataloged providers get descriptions, so a missing one marks a legacy model there. */
-    const hideUndescribed = Boolean(gatewayCreator(row.provider));
     for (const model of [...row.models].sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
-      if (hideUndescribed && !model.description?.trim()) continue;
       items.push({
         ...model,
         key: `${row.provider}:${model.id}`,
@@ -180,7 +176,7 @@ export function ModelPicker({
   const activateModel = (model: PickerModel, target: HTMLElement) => {
     const popup = target.closest<HTMLElement>(`.${styles.models}`);
     setActiveKey(model.key);
-    if (popup)
+    if (popup) {
       setActiveTop(
         Math.max(
           0,
@@ -188,6 +184,7 @@ export function ModelPicker({
             popup.getBoundingClientRect().top,
         ),
       );
+    }
   };
 
   const contextSubmenu = (
@@ -206,7 +203,7 @@ export function ModelPicker({
           side="inline-end"
           align="start"
           sideOffset={-2}
-          alignOffset={-4}
+          alignOffset={-6}
         >
           <Menu.Popup className={styles.submenu}>
             {contextChoices.map((choice: AgentContextChoice) => (
@@ -240,7 +237,7 @@ export function ModelPicker({
           side="inline-end"
           align="start"
           sideOffset={-2}
-          alignOffset={-4}
+          alignOffset={-6}
         >
           <Menu.Popup className={styles.submenu}>
             {reasoningChoices.map((reasoning: AgentReasoning) => (
@@ -269,7 +266,7 @@ export function ModelPicker({
           side="inline-end"
           align="start"
           sideOffset={-2}
-          alignOffset={-4}
+          alignOffset={-6}
         >
           <Menu.Popup className={styles.submenu}>
             {catalog.isPending ? (
@@ -336,7 +333,7 @@ export function ModelPicker({
             side="inline-end"
             align="start"
             sideOffset={-2}
-            alignOffset={-4}
+            alignOffset={-6}
           >
             <Menu.Popup className={styles.models}>
               <Menu.Input aria-label="Search models" placeholder="Search…" />
@@ -467,14 +464,14 @@ export function ModelPicker({
       ) : (
         <Menu.Trigger
           disabled={disabled}
-          size="xs"
-          variant="ghost"
+          size="sm"
+          variant="secondary"
           rounding="full"
           className={styles.trigger}
           aria-label={`Choose model, ${label}`}
         >
           <span className={styles.name}>{label}</span>
-          <IconChevronDown size={12} className={styles.chevron} aria-hidden />
+          <IconChevronUpDown size={12} className={styles.expand} aria-hidden />
         </Menu.Trigger>
       )}
       <Menu.Portal>

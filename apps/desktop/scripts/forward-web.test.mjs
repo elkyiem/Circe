@@ -9,7 +9,9 @@ after(async () => {
   await Promise.all(
     servers.map((server) => {
       server.closeAllConnections();
-      return new Promise((resolve) => server.close(resolve));
+      return new Promise((resolve) => {
+        server.close(resolve);
+      });
     }),
   );
 });
@@ -20,24 +22,26 @@ async function listen(server) {
   return server.address().port;
 }
 
+async function readResponse(incoming) {
+  const chunks = [];
+  for await (const chunk of incoming) chunks.push(chunk);
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers))
+    if (value !== undefined)
+      for (const part of Array.isArray(value) ? value : [value])
+        headers.append(name, part);
+  return new Response(Buffer.concat(chunks), {
+    status: incoming.statusCode,
+    headers,
+  });
+}
+
 function requestAt(port, path, options = {}) {
   return new Promise((resolve, reject) => {
     const outgoing = request(
       { hostname: "127.0.0.1", port, path, ...options },
-      async (incoming) => {
-        const chunks = [];
-        for await (const chunk of incoming) chunks.push(chunk);
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(incoming.headers))
-          if (value !== undefined)
-            for (const part of Array.isArray(value) ? value : [value])
-              headers.append(name, part);
-        resolve(
-          new Response(Buffer.concat(chunks), {
-            status: incoming.statusCode,
-            headers,
-          }),
-        );
+      (incoming) => {
+        readResponse(incoming).then(resolve, reject);
       },
     );
     outgoing.on("error", reject);
@@ -45,18 +49,21 @@ function requestAt(port, path, options = {}) {
   });
 }
 
-test("forwards authenticated uploads and media ranges through the exact short address", async () => {
+void test("forwards authenticated uploads and media ranges through the exact short address", async () => {
   const seen = [];
+  const respond = async (incoming, outgoing) => {
+    let body = "";
+    for await (const chunk of incoming) body += chunk;
+    seen.push({ headers: incoming.headers, path: incoming.url, body });
+    outgoing.writeHead(206, {
+      "content-range": "bytes 0-3/8",
+      "set-cookie": "iris=test; HttpOnly; Secure; SameSite=Strict",
+    });
+    outgoing.end("data");
+  };
   const upstreamPort = await listen(
-    createServer(async (incoming, outgoing) => {
-      let body = "";
-      for await (const chunk of incoming) body += chunk;
-      seen.push({ headers: incoming.headers, path: incoming.url, body });
-      outgoing.writeHead(206, {
-        "content-range": "bytes 0-3/8",
-        "set-cookie": "iris=test; HttpOnly; Secure; SameSite=Strict",
-      });
-      outgoing.end("data");
+    createServer((incoming, outgoing) => {
+      void respond(incoming, outgoing);
     }),
   );
   const port = await listen(
@@ -110,7 +117,7 @@ test("forwards authenticated uploads and media ranges through the exact short ad
   assert.equal(seen.length, 1);
 });
 
-test("rejects insecure, credential-bearing, and path-based upstream addresses", () => {
+void test("rejects insecure, credential-bearing, and path-based upstream addresses", () => {
   for (const upstream of [
     "http://host.test",
     "https://key@host.test",

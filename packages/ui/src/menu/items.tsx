@@ -1,12 +1,13 @@
-import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { Children, Fragment, isValidElement } from "react";
+import type { ReactNode } from "react";
 
-type MenuShortcut = string | string[];
+type MenuShortcut = string | Array<string>;
 
 interface MenuActionItem {
   type?: "item";
   id?: string;
   label: ReactNode;
-  breadcrumb?: ReactNode[];
+  breadcrumb?: Array<ReactNode>;
   icon?: ReactNode;
   variant?: "default" | "destructive";
   shortcut?: MenuShortcut;
@@ -27,7 +28,7 @@ interface MenuGroupItem {
   label?: ReactNode;
   hidden?: boolean;
   keywords?: string;
-  items: MenuItemSpec[];
+  items: Array<MenuItemSpec>;
 }
 
 interface MenuSubmenuItem {
@@ -38,13 +39,13 @@ interface MenuSubmenuItem {
   disabled?: boolean;
   hidden?: boolean;
   keywords?: string;
-  items: MenuItemSpec[];
+  items: Array<MenuItemSpec>;
 }
 
 interface MenuCheckboxItem {
   type: "checkbox";
   label: ReactNode;
-  breadcrumb?: ReactNode[];
+  breadcrumb?: Array<ReactNode>;
   icon?: ReactNode;
   indicator?: "checkbox" | "check";
   checked: boolean;
@@ -56,10 +57,29 @@ interface MenuCheckboxItem {
   closeOnClick?: boolean;
 }
 
+interface MenuRadioOption {
+  value: string;
+  label: ReactNode;
+  breadcrumb?: Array<ReactNode>;
+  icon?: ReactNode;
+  keywords?: string;
+  disabled?: boolean;
+}
+
+interface MenuRadioItem {
+  type: "radio";
+  /** `null` checks no option, such as a mixed value across a selection. */
+  value: string | null;
+  onValueChange: (value: string) => void;
+  options: Array<MenuRadioOption>;
+  hidden?: boolean;
+  closeOnClick?: boolean;
+}
+
 interface MenuLinkItem {
   type: "link";
   label: ReactNode;
-  breadcrumb?: ReactNode[];
+  breadcrumb?: Array<ReactNode>;
   href: string;
   icon?: ReactNode;
   shortcut?: MenuShortcut;
@@ -80,6 +100,7 @@ export type MenuItemSpec =
   | MenuGroupItem
   | MenuSubmenuItem
   | MenuCheckboxItem
+  | MenuRadioItem
   | MenuLinkItem
   | MenuCustomItem;
 
@@ -108,6 +129,19 @@ interface MenuParts {
     children?: ReactNode;
     variant?: "checkbox" | "check";
   }>;
+  RadioGroup: React.ComponentType<{
+    value?: string | null;
+    onValueChange?: (value: string) => void;
+    children?: ReactNode;
+  }>;
+  RadioItem: React.ComponentType<{
+    value: string;
+    label?: string;
+    disabled?: boolean;
+    closeOnClick?: boolean;
+    children?: ReactNode;
+  }>;
+  RadioItemIndicator: React.ComponentType;
   LinkItem: React.ComponentType<{
     label?: string;
     href?: string;
@@ -135,28 +169,32 @@ interface MenuParts {
   Popup: React.ComponentType<{ children?: ReactNode }>;
 }
 
-function pruneSpecs(items: MenuItemSpec[]): MenuItemSpec[] {
+function pruneSpecs(items: Array<MenuItemSpec>): Array<MenuItemSpec> {
   const visible = items.filter(
     (spec) =>
       spec.type === "separator" || spec.type === "custom" || !spec.hidden,
   );
-  const out: MenuItemSpec[] = [];
+  const out: Array<MenuItemSpec> = [];
   for (const spec of visible) {
     if (spec.type === "separator") {
-      if (out.length === 0 || out[out.length - 1]?.type === "separator") {
+      if (out.length === 0 || out.at(-1)?.type === "separator") {
         continue;
       }
     }
     out.push(spec);
   }
-  while (out[out.length - 1]?.type === "separator") out.pop();
+  while (out.at(-1)?.type === "separator") {
+    out.pop();
+  }
   return out;
 }
 
 export function menuLabelText(value: ReactNode): string | null {
   const values = Children.toArray(value);
   const text = values.length === 1 ? values[0] : null;
-  return text != null && !isValidElement(text) ? String(text) : null;
+  return text !== null && text !== undefined && !isValidElement(text)
+    ? String(text)
+    : null;
 }
 
 function specKey(spec: MenuItemSpec, index: number): string | number {
@@ -165,25 +203,36 @@ function specKey(spec: MenuItemSpec, index: number): string | number {
   if (!("label" in spec)) return index;
 
   const label = menuLabelText(spec.label);
-  if (label == null) return index;
-  if (!("breadcrumb" in spec) || !spec.breadcrumb?.length) return label;
+  if (label === null) {
+    return index;
+  }
+  if (!("breadcrumb" in spec) || !spec.breadcrumb?.length) {
+    return label;
+  }
 
   const breadcrumb = spec.breadcrumb.map(menuLabelText);
-  if (breadcrumb.some((segment) => segment == null)) return index;
+  if (breadcrumb.some((segment) => segment === null)) {
+    return index;
+  }
   return [...breadcrumb, label].join(" › ");
 }
 
 /** Base UI filters on the item's `label`, so keywords join the visible text there. */
 function filterLabel(
-  spec: MenuActionItem | MenuCheckboxItem | MenuLinkItem | MenuSubmenuItem,
+  spec:
+    | MenuActionItem
+    | MenuCheckboxItem
+    | MenuRadioOption
+    | MenuLinkItem
+    | MenuSubmenuItem,
 ): string | undefined {
   if (!spec.keywords) return undefined;
   const label = menuLabelText(spec.label);
-  return label == null ? undefined : `${label} ${spec.keywords}`;
+  return label === null ? undefined : `${label} ${spec.keywords}`;
 }
 
 function renderItemLabel(
-  spec: MenuActionItem | MenuCheckboxItem | MenuLinkItem,
+  spec: MenuActionItem | MenuCheckboxItem | MenuRadioOption | MenuLinkItem,
   parts: MenuParts,
 ) {
   if (!spec.breadcrumb?.length) {
@@ -227,7 +276,7 @@ function renderSpec(
   if (spec.type === "group") {
     return (
       <parts.Group key={key}>
-        {spec.label != null ? (
+        {spec.label !== null && spec.label !== undefined ? (
           <parts.GroupLabel>{spec.label}</parts.GroupLabel>
         ) : null}
         {pruneSpecs(spec.items).map((child, i) =>
@@ -249,17 +298,43 @@ function renderSpec(
         closeOnClick={spec.closeOnClick}
       >
         {indicator === "checkbox" ? <parts.CheckboxItemIndicator /> : null}
-        {spec.icon != null ? (
+        {spec.icon !== null && spec.icon !== undefined ? (
           <parts.ItemIcon>{spec.icon}</parts.ItemIcon>
         ) : null}
         {renderItemLabel(spec, parts)}
-        {spec.shortcut != null ? (
+        {spec.shortcut !== null && spec.shortcut !== undefined ? (
           <parts.ItemKeyboard>{spec.shortcut}</parts.ItemKeyboard>
         ) : null}
         {indicator === "check" ? (
           <parts.CheckboxItemIndicator variant="check" />
         ) : null}
       </parts.CheckboxItem>
+    );
+  }
+
+  if (spec.type === "radio") {
+    return (
+      <parts.RadioGroup
+        key={key}
+        value={spec.value}
+        onValueChange={spec.onValueChange}
+      >
+        {spec.options.map((option) => (
+          <parts.RadioItem
+            key={option.value}
+            value={option.value}
+            label={filterLabel(option)}
+            disabled={option.disabled}
+            closeOnClick={spec.closeOnClick}
+          >
+            {option.icon !== null && option.icon !== undefined ? (
+              <parts.ItemIcon>{option.icon}</parts.ItemIcon>
+            ) : null}
+            {renderItemLabel(option, parts)}
+            <parts.RadioItemIndicator />
+          </parts.RadioItem>
+        ))}
+      </parts.RadioGroup>
     );
   }
 
@@ -280,11 +355,11 @@ function renderSpec(
             : undefined
         }
       >
-        {spec.icon != null ? (
+        {spec.icon !== null && spec.icon !== undefined ? (
           <parts.ItemIcon>{spec.icon}</parts.ItemIcon>
         ) : null}
         {renderItemLabel(spec, parts)}
-        {spec.shortcut != null ? (
+        {spec.shortcut !== null && spec.shortcut !== undefined ? (
           <parts.ItemKeyboard>{spec.shortcut}</parts.ItemKeyboard>
         ) : null}
       </parts.LinkItem>
@@ -298,7 +373,7 @@ function renderSpec(
           label={filterLabel(spec)}
           disabled={spec.disabled}
         >
-          {spec.icon != null ? (
+          {spec.icon !== null && spec.icon !== undefined ? (
             <parts.ItemIcon>{spec.icon}</parts.ItemIcon>
           ) : null}
           <parts.ItemLabel>{spec.label}</parts.ItemLabel>
@@ -308,7 +383,7 @@ function renderSpec(
             side="inline-end"
             align="start"
             sideOffset={-2}
-            alignOffset={-4}
+            alignOffset={-6}
           >
             <parts.Popup>
               {pruneSpecs(spec.items).map((child, i) =>
@@ -331,9 +406,11 @@ function renderSpec(
       closeOnClick={spec.closeOnClick}
       onClick={spec.onClick}
     >
-      {spec.icon != null ? <parts.ItemIcon>{spec.icon}</parts.ItemIcon> : null}
+      {spec.icon !== null && spec.icon !== undefined ? (
+        <parts.ItemIcon>{spec.icon}</parts.ItemIcon>
+      ) : null}
       {renderItemLabel(spec, parts)}
-      {spec.shortcut != null ? (
+      {spec.shortcut !== null && spec.shortcut !== undefined ? (
         <parts.ItemKeyboard>{spec.shortcut}</parts.ItemKeyboard>
       ) : null}
     </parts.Item>
@@ -341,7 +418,7 @@ function renderSpec(
 }
 
 export function renderMenuSpec(
-  items: MenuItemSpec[],
+  items: Array<MenuItemSpec>,
   parts: MenuParts,
 ): ReactNode {
   return pruneSpecs(items).map((spec, i) =>

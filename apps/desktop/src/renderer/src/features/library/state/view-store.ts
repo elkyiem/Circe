@@ -10,18 +10,20 @@ import { z } from "zod";
 import type { SortDir } from "@/features/library/hooks/use-filtered-saves";
 import {
   canSearchAllSaves,
-  type SearchScope,
-  type SearchView,
   searchViewKey,
+} from "@/features/library/lib/search-view";
+import type {
+  SearchScope,
+  SearchView,
 } from "@/features/library/lib/search-view";
 import { combineQueries } from "@/features/library/lib/smart-folders";
 import {
   isLayoutValue,
-  type LayoutValue,
   nextLayout,
   readViewPref,
   writeViewPref,
 } from "@/features/library/lib/view-prefs";
+import type { LayoutValue } from "@/features/library/lib/view-prefs";
 import {
   clampZoom,
   ZOOM_DEFAULT,
@@ -29,19 +31,21 @@ import {
 } from "@/features/library/lib/zoom";
 import {
   defaultPredicateFor,
-  parseSearchInput,
   predicateIsActive,
 } from "@/features/search/query";
 import { notify } from "@/shared/lib/toast";
-import {
-  type FolderPresentation,
-  saveFolderPresentation,
-} from "./folder-presentation";
+import { saveFolderPresentation } from "./folder-presentation";
+import type { FolderPresentation } from "./folder-presentation";
 
 export type Combinator = "and" | "or";
 
+export interface Sort {
+  key: string;
+  dir: SortDir;
+}
+
 function deriveQuery(
-  rows: Predicate[],
+  rows: Array<Predicate>,
   combinator: Combinator,
   previous: Query = EMPTY_QUERY,
 ): Query {
@@ -62,22 +66,24 @@ function applyZoomVar(zoom: number): void {
 
 export type VisualProbe =
   | { kind: "saveId"; id: string; label: string }
-  | { kind: "vector"; model: string; values: number[]; label: string };
+  | { kind: "vector"; model: string; values: Array<number>; label: string };
 
 interface ViewStoreState {
   q: string;
   searchInput: string;
   /** Widening holds for the view it was chosen in; every other view searches itself. */
   searchAllView: string | null;
-  rows: Predicate[];
+  rows: Array<Predicate>;
   combinator: Combinator;
   query: Query;
   inheritedQuery: Query;
   presentationFolderId: string | null;
   randomSeed: string;
   layout: LayoutValue;
+  /** The folder or saved-view presentation, else the global pref; `urlSort` wins over it. */
   sortKey: string;
   sortDir: SortDir;
+  urlSort: Sort | null;
   zoom: number;
   capture: boolean;
   activeViewId: string | null;
@@ -126,51 +132,41 @@ function readPersistedFilters(): PersistedFilters {
   }
 }
 
-/** Saved views own their rules, so only ad-hoc filters survive a reload. */
-function persistedFiltersKey(state: ViewStoreState): string {
-  return JSON.stringify(
-    state.activeViewId
-      ? { rows: [], combinator: "and", semanticQuery: null }
-      : {
-          rows: state.rows.filter(predicateIsActive),
-          combinator: state.combinator,
-          semanticQuery: state.semanticQuery,
-        },
-  );
+/** Filters now live in the URL; builds that kept them in a pref hand them over once, on the first launch. */
+export function takeLegacyFilters(): PersistedFilters | null {
+  const legacy = readPersistedFilters();
+  if (!readViewPref("filterRules")) return null;
+  writeViewPref("filterRules", "");
+  return legacy.rows.length > 0 || legacy.semanticQuery ? legacy : null;
 }
 
-const initialFilters = readPersistedFilters();
+export function initialViewState(): ViewStoreState {
+  return {
+    q: "",
+    searchInput: "",
+    searchAllView: null,
+    rows: [],
+    combinator: "and",
+    query: EMPTY_QUERY,
+    inheritedQuery: EMPTY_QUERY,
+    presentationFolderId: null,
+    randomSeed: readViewPref("seed") ?? "pond",
+    layout: readInitialLayout(),
+    sortKey: readViewPref("sort") ?? "savedAt",
+    sortDir: readViewPref("dir") === "asc" ? "asc" : "desc",
+    urlSort: null,
+    zoom: readInitialZoom(),
+    capture: false,
+    activeViewId: null,
+    includeSubfolders: readViewPref("subfolders") !== "0",
+    semanticQuery: null,
+    visualProbe: null,
+  };
+}
 
-const store = new Store<ViewStoreState>({
-  q: "",
-  searchInput: "",
-  searchAllView: null,
-  rows: initialFilters.rows,
-  combinator: initialFilters.combinator,
-  query: deriveQuery(initialFilters.rows, initialFilters.combinator),
-  inheritedQuery: EMPTY_QUERY,
-  presentationFolderId: null,
-  randomSeed: readViewPref("seed") ?? "pond",
-  layout: readInitialLayout(),
-  sortKey: readViewPref("sort") ?? "savedAt",
-  sortDir: readViewPref("dir") === "asc" ? "asc" : "desc",
-  zoom: readInitialZoom(),
-  capture: false,
-  activeViewId: null,
-  includeSubfolders: readViewPref("subfolders") !== "0",
-  semanticQuery: initialFilters.semanticQuery,
-  visualProbe: null,
-});
+const store = new Store<ViewStoreState>(initialViewState());
 
 applyZoomVar(store.state.zoom);
-
-let persistedFilters = persistedFiltersKey(store.state);
-store.subscribe(() => {
-  const next = persistedFiltersKey(store.state);
-  if (next === persistedFilters) return;
-  persistedFilters = next;
-  writeViewPref("filterRules", next);
-});
 
 export function useViewStore(): ViewStoreState {
   return useSelector(store, (s) => s);
@@ -178,6 +174,51 @@ export function useViewStore(): ViewStoreState {
 
 export function getViewState(): ViewStoreState {
   return store.state;
+}
+
+export function subscribeViewStore(listener: () => void): () => void {
+  const subscription = store.subscribe(listener);
+  return () => subscription.unsubscribe();
+}
+
+export function currentSort(state: ViewStoreState = store.state): Sort {
+  return state.urlSort ?? { key: state.sortKey, dir: state.sortDir };
+}
+
+/** What the URL says about the grid, applied by `view-url` when the location changes. */
+export interface LocationView {
+  q: string;
+  query: Query;
+  semanticQuery: string | null;
+  searchAllView: string | null;
+  urlSort: Sort | null;
+}
+
+export function applyLocationView(next: LocationView, fresh: boolean): void {
+  const rows = next.query.rules.filter(
+    (clause): clause is Predicate => !("rules" in clause),
+  );
+  store.setState((s) => ({
+    ...s,
+    q: next.q,
+    searchInput: s.q === next.q && !fresh ? s.searchInput : next.q,
+    rows,
+    combinator: next.query.combinator === "or" ? "or" : "and",
+    query: next.query,
+    semanticQuery: next.semanticQuery,
+    searchAllView: next.searchAllView,
+    urlSort: next.urlSort,
+    visualProbe: fresh ? null : s.visualProbe,
+  }));
+}
+
+/** Leaving `/views/$viewId` drops the view's identity and the rules it inherits. */
+export function clearSavedView(): void {
+  store.setState((s) =>
+    s.activeViewId === null && s.inheritedQuery === EMPTY_QUERY
+      ? s
+      : { ...s, activeViewId: null, inheritedQuery: EMPTY_QUERY },
+  );
 }
 
 export function useFilterQuery(): Query {
@@ -201,10 +242,10 @@ export function useHasActiveSearch(): boolean {
   return useSelector(store, (s) =>
     Boolean(
       s.q.trim() ||
-        s.query.rules.length ||
-        s.inheritedQuery.rules.length ||
-        s.semanticQuery ||
-        s.visualProbe,
+      s.query.rules.length ||
+      s.inheritedQuery.rules.length ||
+      s.semanticQuery ||
+      s.visualProbe,
     ),
   );
 }
@@ -247,11 +288,11 @@ export function searchCurrentView(): void {
 }
 
 export function useSortKey(): string {
-  return useSelector(store, (s) => s.sortKey);
+  return useSelector(store, (s) => currentSort(s).key);
 }
 
 export function useSortDir(): SortDir {
-  return useSelector(store, (s) => s.sortDir);
+  return useSelector(store, (s) => currentSort(s).dir);
 }
 function _setSearchText(q: string): void {
   store.setState((s) => (s.q === q ? s : { ...s, q }));
@@ -270,7 +311,7 @@ export function setQuery(query: Query): void {
 }
 
 export function setSearchInput(
-  predicates: Predicate[],
+  predicates: Array<Predicate>,
   q: string,
   verbatim?: string,
 ): void {
@@ -284,7 +325,7 @@ export function setSearchInput(
   }));
 }
 
-export function updateLocalFilters(rows: Predicate[]): void {
+export function updateLocalFilters(rows: Array<Predicate>): void {
   store.setState((s) => ({
     ...s,
     searchInput: s.q,
@@ -293,33 +334,12 @@ export function updateLocalFilters(rows: Predicate[]): void {
   }));
 }
 
-export function setSearchDraft(raw: string, commitFilters = false): void {
-  const parsed = parseSearchInput(raw);
-  const key = (row: Predicate) =>
-    JSON.stringify([row.field, row.operator, row.value, row.negate ?? false]);
-  store.setState((state) => {
-    const previousTokens = new Set(
-      parseSearchInput(state.searchInput).predicates.map(key),
-    );
-    const rows = [
-      ...state.rows.filter((row) => !previousTokens.has(key(row))),
-      ...parsed.predicates,
-    ];
-    const seen = new Set<string>();
-    const unique = rows.filter((row) => {
-      const value = key(row);
-      if (seen.has(value)) return false;
-      seen.add(value);
-      return true;
-    });
-    return {
-      ...state,
-      q: parsed.text,
-      searchInput: commitFilters ? parsed.text : raw,
-      rows: unique,
-      query: deriveQuery(unique, state.combinator, state.query),
-    };
-  });
+export function setSearchDraft(raw: string): void {
+  store.setState((state) =>
+    state.q === raw && state.searchInput === raw
+      ? state
+      : { ...state, q: raw, searchInput: raw },
+  );
 }
 
 export function resetFilters(): void {
@@ -330,9 +350,7 @@ export function resetFilters(): void {
     searchAllView: null,
     rows: [],
     query: EMPTY_QUERY,
-    inheritedQuery: EMPTY_QUERY,
     combinator: "and",
-    activeViewId: null,
     semanticQuery: null,
     visualProbe: null,
   }));
@@ -366,8 +384,9 @@ export function getOverlays() {
 }
 
 export function setIncludeSubfolders(include: boolean): void {
-  if (!store.state.presentationFolderId)
+  if (!store.state.presentationFolderId) {
     writeViewPref("subfolders", include ? "1" : "0");
+  }
   store.setState((s) => ({ ...s, includeSubfolders: include }));
   persistPresentation();
 }
@@ -540,11 +559,16 @@ export function setSort(next: { key: string; dir: SortDir }): void {
     writeViewPref("sort", next.key);
     writeViewPref("dir", next.dir);
   }
-  store.setState((s) => ({ ...s, sortKey: next.key, sortDir: next.dir }));
+  store.setState((s) => ({
+    ...s,
+    sortKey: next.key,
+    sortDir: next.dir,
+    urlSort: null,
+  }));
   persistPresentation();
 }
 
-const SORT_KEY_CYCLE: readonly string[] = [
+const SORT_KEY_CYCLE: ReadonlyArray<string> = [
   "savedAt",
   "createdAt",
   "publishedAt",
@@ -565,17 +589,17 @@ const SORT_KEY_CYCLE: readonly string[] = [
 ];
 
 export function toggleSortDir(): void {
-  const { sortKey, sortDir } = store.state;
-  setSort({ key: sortKey, dir: sortDir === "asc" ? "desc" : "asc" });
+  const { key, dir } = currentSort();
+  setSort({ key, dir: dir === "asc" ? "desc" : "asc" });
 }
 
 export function cycleSortKey(): void {
-  const { sortKey, sortDir } = store.state;
-  const idx = SORT_KEY_CYCLE.indexOf(sortKey);
+  const { key, dir } = currentSort();
+  const idx = SORT_KEY_CYCLE.indexOf(key);
   const next =
     SORT_KEY_CYCLE[(idx < 0 ? 0 : idx + 1) % SORT_KEY_CYCLE.length] ??
     "savedAt";
-  setSort({ key: next, dir: sortDir });
+  setSort({ key: next, dir });
 }
 
 export function adjustZoom(delta: number): void {
@@ -587,7 +611,9 @@ export function setZoom(zoom: number): void {
   if (globalThis.window && !store.state.presentationFolderId) {
     try {
       window.localStorage.setItem(ZOOM_STORAGE_KEY, String(clamped));
-    } catch {}
+    } catch {
+      /** Storage can be full or blocked; the in-memory state still applies. */
+    }
   }
   applyZoomVar(clamped);
   store.setState((s) => ({ ...s, zoom: clamped }));
@@ -603,7 +629,9 @@ export function restoreDefaults(): void {
   if (globalThis.window && !store.state.presentationFolderId) {
     try {
       window.localStorage.setItem(ZOOM_STORAGE_KEY, String(ZOOM_DEFAULT));
-    } catch {}
+    } catch {
+      /** Storage can be full or blocked; the in-memory state still applies. */
+    }
   }
   applyZoomVar(ZOOM_DEFAULT);
   store.setState((s) => ({
@@ -619,6 +647,7 @@ export function restoreDefaults(): void {
     layout: "waterfall",
     sortKey: "savedAt",
     sortDir: "desc",
+    urlSort: null,
     zoom: ZOOM_DEFAULT,
     semanticQuery: null,
     visualProbe: null,

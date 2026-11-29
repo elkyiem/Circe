@@ -8,15 +8,17 @@ export function decodeAudioSamples(
   file: string,
   maxSamples: number,
   offsetSeconds: number,
+  sampleRate = SAMPLE_RATE,
 ): Promise<{ audio: Float32Array; hasMore: boolean }> {
   const { ffmpeg } = binariesAvailable();
-  if (!ffmpeg)
+  if (!ffmpeg) {
     return Promise.reject(
       new Error("FFmpeg is unavailable for audio analysis"),
     );
+  }
   return new Promise((resolve, reject) => {
     const byteLimit = (maxSamples + 1) * Float32Array.BYTES_PER_ELEMENT;
-    const chunks: Buffer[] = [];
+    const chunks: Array<Buffer> = [];
     let bytes = 0;
     let stderr = "";
     let settled = false;
@@ -34,14 +36,14 @@ export function decodeAudioSamples(
         "-i",
         file,
         "-t",
-        String((maxSamples + 1) / SAMPLE_RATE),
+        String((maxSamples + 1) / sampleRate),
         "-vn",
         "-sn",
         "-dn",
         "-ac",
         "1",
         "-ar",
-        String(SAMPLE_RATE),
+        String(sampleRate),
         "-f",
         "f32le",
         "pipe:1",

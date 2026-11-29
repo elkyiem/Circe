@@ -9,14 +9,14 @@ const {
   chmodSync,
 } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { resolve, join } = require("node:path");
+const nodePath = require("node:path");
 
 const origin = process.env.CIRCE_WEB_ORIGIN ?? "http://127.0.0.1:4789";
-const sandbox = resolve(
+const sandbox = nodePath.resolve(
   process.env.POND_SANDBOX ?? "../../.artifacts/iris-web-sandbox",
 );
-const evidence = resolve("../../.artifacts/web-verification");
-const profile = mkdtempSync(join(tmpdir(), "iris-browser-smoke-"));
+const evidence = nodePath.resolve("../../.artifacts/web-verification");
+const profile = mkdtempSync(nodePath.join(tmpdir(), "iris-browser-smoke-"));
 mkdirSync(evidence, { recursive: true, mode: 0o700 });
 chmodSync(evidence, 0o700);
 app.setPath("userData", profile);
@@ -40,7 +40,7 @@ const timer = setTimeout(
     app.exit(1);
   },
   process.argv.includes("--import-formats")
-    ? 360000
+    ? 360_000
     : process.argv.includes("--viewers") ||
         process.argv.includes("--identity") ||
         process.argv.includes("--file-actions") ||
@@ -63,9 +63,27 @@ const timer = setTimeout(
         process.argv.includes("--host-maintenance") ||
         process.argv.includes("--library-admin") ||
         process.argv.includes("--library-admin-restore")
-      ? 300000
-      : 120000,
+      ? 300_000
+      : 120_000,
 );
+
+const boundedOperation = (operation, label, timeoutMs = 5000) =>
+  new Promise((resolveCapture, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Browser operation timed out: ${label}`)),
+      timeoutMs,
+    );
+    Promise.resolve()
+      .then(operation)
+      .finally(() => clearTimeout(timer))
+      .then(resolveCapture, reject);
+  });
+
+function fail(error) {
+  console.error("WEB_BROWSER_FAILED", error.message);
+  clearTimeout(timer);
+  app.exit(1);
+}
 
 app
   .whenReady()
@@ -87,25 +105,6 @@ app
         console.error("BROWSER_ERROR", event.message);
     });
     const run = (code) => win.webContents.executeJavaScript(code, true);
-    const boundedOperation = (operation, label, timeoutMs = 5000) =>
-      new Promise((resolveCapture, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error(`Browser operation timed out: ${label}`)),
-          timeoutMs,
-        );
-        Promise.resolve()
-          .then(operation)
-          .then(
-            (value) => {
-              clearTimeout(timer);
-              resolveCapture(value);
-            },
-            (error) => {
-              clearTimeout(timer);
-              reject(error);
-            },
-          );
-      });
     const snapshot = async (name) => {
       await boundedOperation(
         () =>
@@ -122,15 +121,15 @@ app
         () => run("document.body.innerText"),
         `${name} text`,
       );
-      const screenshotPath = join(evidence, `${name}.png`);
-      const textPath = join(evidence, `${name}.txt`);
+      const screenshotPath = nodePath.join(evidence, `${name}.png`);
+      const textPath = nodePath.join(evidence, `${name}.txt`);
       writeFileSync(screenshotPath, page.toPNG(), { mode: 0o600 });
       writeFileSync(textPath, text, { mode: 0o600 });
       chmodSync(screenshotPath, 0o600);
       chmodSync(textPath, 0o600);
       return text;
     };
-    const waitFor = (expression, timeoutMs = 20000) =>
+    const waitFor = (expression, timeoutMs = 20_000) =>
       boundedOperation(
         () =>
           run(`new Promise((resolve, reject) => {
@@ -206,7 +205,7 @@ app
         }; check();
       })`),
         `pointer stability: ${selector}`,
-        12000,
+        12_000,
       );
       win.webContents.sendInputEvent({ type: "mouseMove", ...point });
       win.webContents.sendInputEvent({
@@ -267,7 +266,10 @@ app
         "Sign-in controls must receive pointer input",
       );
       await snapshot("login");
-      const key = readFileSync(join(sandbox, "web-access-key"), "utf8").trim();
+      const key = readFileSync(
+        nodePath.join(sandbox, "web-access-key"),
+        "utf8",
+      ).trim();
       const login = await fetch(`${origin}/web/session`, {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
@@ -290,7 +292,7 @@ app
         const nextCookie = `iris_session=${cookies[0].value}`;
         const response = await fetch(`${origin}/web/session`, {
           headers: { cookie: nextCookie },
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(15_000),
         });
         assert.equal(
           response.status,
@@ -319,7 +321,7 @@ app
             "x-iris-library": libraryId,
           },
           body: JSON.stringify({ name, params }),
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(30_000),
         });
         assert.equal(response.status, 200);
         return response.json();
@@ -406,7 +408,10 @@ app
           : 'document.querySelector("#fixture-kind") && document.querySelector("[data-library-search]")',
       );
       if (focusProbe) {
-        const recordPath = join(evidence, `focus-probe-${Date.now()}.json`);
+        const recordPath = nodePath.join(
+          evidence,
+          `focus-probe-${Date.now()}.json`,
+        );
         const original = await query("library.info");
         const record = {
           mainPid: process.pid,
@@ -885,7 +890,7 @@ app
       if (process.argv.includes("--viewers")) {
         const { verifyBrowserViewers } = require("./web-viewer-cases.cjs");
         const registered = JSON.parse(
-          readFileSync(join(sandbox, "viewer-fixtures.json"), "utf8"),
+          readFileSync(nodePath.join(sandbox, "viewer-fixtures.json"), "utf8"),
         );
         const only = process.argv
           .find((value) => value.startsWith("--viewer="))
@@ -999,7 +1004,12 @@ app
         const { rawJson } = await query("saves.rawJson", { id: save.id });
         const stored = JSON.parse(
           readFileSync(
-            join(library.path, "items", `${save.id}.info`, "source.json"),
+            nodePath.join(
+              library.path,
+              "items",
+              `${save.id}.info`,
+              "source.json",
+            ),
             "utf8",
           ),
         );
@@ -1074,7 +1084,7 @@ app
         `document.querySelector('[aria-label="Remove folder ${folderName}"]')`,
       );
       writeFileSync(
-        join(sandbox, "ui-verification-state.json"),
+        nodePath.join(sandbox, "ui-verification-state.json"),
         JSON.stringify({ folderId: folder.id, saveId: image.id }),
       );
       await click('[aria-label="Back"]');
@@ -1083,20 +1093,20 @@ app
       );
       await click(`[data-folder-sortable="${folder.id}"] [role="treeitem"]`);
       await waitFor(
-        `new URLSearchParams(location.search).get('folder') === '${folder.id}' && document.querySelector('[data-save-id="${image.id}"]')`,
+        `location.pathname === '/folders/${folder.id}' && document.querySelector('[data-save-id="${image.id}"]')`,
       );
-      const folderReloaded = new Promise((resolve) =>
-        win.webContents.once("did-finish-load", resolve),
-      );
+      const folderReloaded = new Promise((resolve) => {
+        win.webContents.once("did-finish-load", resolve);
+      });
       win.reload();
       await folderReloaded;
       await waitFor(
-        `new URLSearchParams(location.search).get('folder') === '${folder.id}' && document.querySelector('[aria-label="Breadcrumb"]')?.innerText.includes(${JSON.stringify(folderName)}) && document.querySelector('[data-save-id="${image.id}"]')`,
+        `location.pathname === '/folders/${folder.id}' && document.querySelector('[aria-label="Breadcrumb"]')?.innerText.includes(${JSON.stringify(folderName)}) && document.querySelector('[data-save-id="${image.id}"]')`,
       );
       await snapshot("folder-reloaded");
       await click('[aria-label="Back"]');
       await waitFor(
-        `!location.search.includes('folder=') && document.querySelector('[data-library-search]')`,
+        `!location.pathname.startsWith('/folders/') && document.querySelector('[data-library-search]')`,
       );
       await openSave(video.id);
       await waitFor(
@@ -1118,7 +1128,7 @@ app
         true,
       );
       writeFileSync(
-        join(evidence, "video-state.json"),
+        nodePath.join(evidence, "video-state.json"),
         JSON.stringify(
           await run(
             `Array.from(document.querySelectorAll('video')).map(video => ({ source:video.currentSrc, time:video.currentTime, width:video.videoWidth, height:video.videoHeight, paused:video.paused, frames:video.getVideoPlaybackQuality().totalVideoFrames }))`,
@@ -1130,9 +1140,9 @@ app
         new URL(win.webContents.getURL()).pathname,
         `/save/${video.id}`,
       );
-      const reloaded = new Promise((resolve) =>
-        win.webContents.once("did-finish-load", resolve),
-      );
+      const reloaded = new Promise((resolve) => {
+        win.webContents.once("did-finish-load", resolve);
+      });
       win.reload();
       await reloaded;
       await waitFor(
@@ -1197,8 +1207,4 @@ app
       app.exit(1);
     }
   })
-  .catch((error) => {
-    console.error("WEB_BROWSER_FAILED", error.message);
-    clearTimeout(timer);
-    app.exit(1);
-  });
+  .catch(fail);

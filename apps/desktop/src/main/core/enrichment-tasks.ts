@@ -29,7 +29,7 @@ type ModelField = (typeof TASKS)[keyof typeof TASKS]["model"];
 export type EnrichmentTaskRow = Pick<Save, "id" | "deletedAt" | ModelField>;
 interface EnrichmentTaskStore {
   prefs(): Promise<Pick<Prefs, "ai">>;
-  rows(ids?: string[]): Promise<EnrichmentTaskRow[]>;
+  rows(ids?: Array<string>): Promise<Array<EnrichmentTaskRow>>;
   persist(id: string, patch: Partial<NewSave>): Promise<boolean>;
 }
 /** A retry is acknowledged only after its model invalidation survives an owner restart. */
@@ -49,7 +49,12 @@ export async function invalidateEnrichmentTask(
   const rows = await store.rows(task.ids?.length ? task.ids : undefined);
   let count = 0;
   for (const row of rows) {
-    if (row.deletedAt || row[definition.model] == null) continue;
+    if (
+      row.deletedAt ||
+      row[definition.model] === null ||
+      row[definition.model] === undefined
+    )
+      continue;
     if (!(await store.persist(row.id, { [definition.model]: null })))
       throw new Error(
         "This Save is no longer available. Check the Library and retry.",

@@ -1,4 +1,5 @@
 import type { Prefs } from "@pond/schema";
+import { isHTMLElement, isHTMLTag } from "@pond/ui/dom";
 
 /** CSS zoom changes only this browser; host desktop windows keep their own zoom. */
 export function followBrowserInterfaceZoom(input: {
@@ -18,10 +19,10 @@ export function followBrowserInterfaceZoom(input: {
     frame = requestAnimationFrame(() => {
       frame = null;
       const focused = document.activeElement;
-      if (focused instanceof HTMLElement && focused !== document.body) {
+      if (isHTMLElement(focused) && focused !== document.body) {
         // Base UI's focused range input is visually hidden; its thumb owns the visible position.
         const control =
-          focused instanceof HTMLInputElement && focused.type === "range"
+          isHTMLTag(focused, "input") && focused.type === "range"
             ? (focused.parentElement ?? focused)
             : focused;
         control.scrollIntoView({

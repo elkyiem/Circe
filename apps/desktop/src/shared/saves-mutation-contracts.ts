@@ -1,10 +1,16 @@
 import type { ExternalSource } from "@pond/schema/sources";
 import type {
+  DuplicateDismissal,
+  DuplicateIndexStatus,
+  DuplicateScan,
+} from "./duplicate-contracts";
+import type {
   BatchRenameInput,
   CancellableResult,
   EmptyInput,
   OkResult,
   OkSuccess,
+  UndoableChange,
 } from "./query-contracts-shared";
 import type { SavesDerivedPatch, SavesIdInput } from "./saves-contracts-shared";
 
@@ -20,23 +26,24 @@ export interface SplitAllProgress {
 export interface SavesMutationQueryInputs {
   "saves.emptyTrash": EmptyInput;
   "saves.restoreAll": EmptyInput;
-  "saves.retryFailed": { ids?: string[] };
-  "saves.skipIngest": { ids: string[] };
+  "saves.retryFailed": { ids?: Array<string> };
+  "saves.skipIngest": { ids: Array<string> };
   "saves.setPhash": { id: string; phash: string | null };
   "saves.setEmbedding": {
     id: string;
-    embedding: number[] | null;
+    embedding: Array<number> | null;
     embeddingModel: string | null;
   };
   "saves.patchDerived": { id: string; patch: SavesDerivedPatch };
   "saves.ensureTextCover": { id: string; force?: boolean };
-  "saves.mergeDuplicates": { keepId: string; ids: string[] };
-  "saves.split": { ids: string[] };
+  "saves.mergeDuplicates": { keepId: string; ids: Array<string> };
+  "saves.split": { ids: Array<string> };
+  "saves.group": { ids: Array<string> };
   "saves.splittableCount": EmptyInput;
   "saves.splitAll": EmptyInput;
   "saves.splitAllStatus": EmptyInput;
   "saves.batchRename": BatchRenameInput;
-  "saves.batchEditExtension": { ids: string[]; extension: string };
+  "saves.batchEditExtension": { ids: Array<string>; extension: string };
   "saves.activateFont": SavesIdInput;
   "saves.deactivateFont": SavesIdInput;
   "saves.setAudioAnalysis": { id: string; bpm: number };
@@ -61,29 +68,15 @@ export interface SavesMutationQueryInputs {
   "saves.convertTextEncoding": SavesIdInput & { fileIndex: number };
   "saves.exportDotLottie": SavesIdInput & { fileIndex: number };
   "saves.regeneratePoster": SavesIdInput;
-  "saves.downloadVideo": { ids: string[] };
-  "saves.removeVideo": { ids: string[] };
+  "saves.downloadVideo": { ids: Array<string> };
+  "saves.removeVideo": { ids: Array<string> };
   "saves.missingVideoCount": { source?: ExternalSource };
   "saves.downloadMissingVideos": { source?: ExternalSource };
-  "saves.findDuplicates": { visualDistance?: number };
+  "saves.findDuplicates": { ids?: Array<string> };
+  "saves.duplicateIndexStatus": EmptyInput;
+  "saves.rebuildDuplicateIndex": EmptyInput;
+  "saves.dismissDuplicates": { pairs: Array<DuplicateDismissal> };
 }
-
-export type DuplicateGroupResult =
-  | {
-      kind: "exact";
-      ids: string[];
-      evidence: { sha256Equal: true };
-    }
-  | {
-      kind: "visual-near";
-      ids: string[];
-      evidence: { distance: number };
-    }
-  | {
-      kind: "semantic-near";
-      ids: string[];
-      evidence: { model: string; distance: number };
-    };
 
 export interface SavesMutationQueryResults {
   "saves.emptyTrash": OkResult<{ count: number }>;
@@ -96,6 +89,7 @@ export interface SavesMutationQueryResults {
   "saves.ensureTextCover": OkResult<{ captured: number }>;
   "saves.mergeDuplicates": OkResult<{ trashed: number }>;
   "saves.split": OkResult<{ split: number; created: number }>;
+  "saves.group": OkResult<{ id: string; grouped: number } & UndoableChange>;
   "saves.splittableCount": { count: number };
   "saves.splitAll": SplitAllProgress;
   "saves.splitAllStatus": SplitAllProgress;
@@ -126,10 +120,8 @@ export interface SavesMutationQueryResults {
   "saves.removeVideo": OkResult<{ removed: number }>;
   "saves.missingVideoCount": { count: number };
   "saves.downloadMissingVideos": OkResult<{ queued: number }>;
-  "saves.findDuplicates": {
-    groups: DuplicateGroupResult[];
-    visualIndexed: number;
-    visualDistance: number;
-    total: number;
-  };
+  "saves.findDuplicates": DuplicateScan;
+  "saves.duplicateIndexStatus": DuplicateIndexStatus;
+  "saves.rebuildDuplicateIndex": OkResult<{ assets: number }>;
+  "saves.dismissDuplicates": OkResult<{ dismissed: number }>;
 }

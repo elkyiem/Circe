@@ -1,7 +1,6 @@
-import {
-  type EnrichmentStatus,
-  EnrichmentStatusSchema,
-} from "@shared/enrichment-contracts";
+import { EnrichmentStatusSchema } from "@shared/enrichment-contracts";
+import type { EnrichmentStatus } from "@shared/enrichment-contracts";
+import log from "electron-log/renderer";
 import { useEffect } from "react";
 import { enrichmentMonitor } from "../state/enrichment-monitor";
 
@@ -24,9 +23,9 @@ export function EnrichmentSweep() {
     void window.pond
       .query("enrichment.status", {})
       .then(receive)
-      .catch((error) =>
-        console.error("[enrichment] status unavailable", error),
-      );
+      .catch((cause: unknown) => {
+        log.error("[enrichment] status unavailable", cause);
+      });
     return () => {
       disposed = true;
       detach();

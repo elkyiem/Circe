@@ -1,6 +1,7 @@
 import { isAuxiliaryKind } from "@shared/save-file-names";
 import { isWebPageSave } from "@shared/web-page-save";
 import { resolveFileIndex } from "@/features/saves/lib/actions";
+import { canGroupSelection } from "@/features/saves/lib/group-saves";
 import { saveLibraryBridge } from "@/features/saves/lib/library-bridge";
 import {
   cardThumbnailUrl,
@@ -18,13 +19,19 @@ import type { Save, SaveFile } from "@/features/saves/types";
 import { getPrefsSnapshot } from "@/shared/state/prefs";
 import type { BuildSaveMenuOptions, SaveMenuContext } from "./types";
 
+function isSaveList(
+  value: Save | ReadonlyArray<Save>,
+): value is ReadonlyArray<Save> {
+  return Array.isArray(value);
+}
+
 function canRemoveVideo(save: Save): boolean {
   return save.source !== "local" && hasVideoFile(save);
 }
 
-export function contextMenuSaves(clicked: Save): Save[] {
+export function contextMenuSaves(clicked: Save): Array<Save> {
   if (selection.has(clicked.id) && selection.size() > 1) {
-    const out: Save[] = [];
+    const out: Array<Save> = [];
     for (const id of selection.snapshot()) {
       const save = pool.get(id);
       if (save) out.push(save);
@@ -35,7 +42,7 @@ export function contextMenuSaves(clicked: Save): Save[] {
 }
 
 export function createSaveMenuContext(
-  saveOrSaves: Save | readonly Save[],
+  saveOrSaves: Save | ReadonlyArray<Save>,
   {
     clipboardEmpty,
     fileIndex = null,
@@ -47,7 +54,9 @@ export function createSaveMenuContext(
     fontActivated = false,
   }: BuildSaveMenuOptions,
 ): SaveMenuContext | null {
-  const saves = Array.isArray(saveOrSaves) ? saveOrSaves : [saveOrSaves];
+  const saves: ReadonlyArray<Save> = isSaveList(saveOrSaves)
+    ? saveOrSaves
+    : [saveOrSaves];
   const save = saves[0];
   if (!save) return null;
   const ids =
@@ -57,7 +66,7 @@ export function createSaveMenuContext(
   const batch = ids.length > 1;
   const nav = saveLibraryBridge.getNav();
   const resolvedFolderId =
-    folderId !== undefined ? folderId : nav.kind === "folder" ? nav.id : null;
+    folderId !== undefined ? folderId : nav?.kind === "folder" ? nav.id : null;
   const folderView = resolvedFolderId
     ? getPrefsSnapshot()?.folderViews[resolvedFolderId]
     : undefined;
@@ -66,10 +75,10 @@ export function createSaveMenuContext(
     coverSaveId !== undefined ? coverSaveId : (folderView?.coverSaveId ?? null);
   const incomplete = ids.length > saves.length;
   const hasFiles =
-    incomplete || saves.some((item) => resolveFileIndex(item) != null);
+    incomplete || saves.some((item) => resolveFileIndex(item) !== null);
   const targetIndex = resolveFileIndex(save, fileIndex);
   const targetFile =
-    targetIndex != null ? (save.files[targetIndex] ?? null) : null;
+    targetIndex !== null ? (save.files[targetIndex] ?? null) : null;
   const isGif =
     !batch &&
     (targetFile?.mimeType === "image/gif" ||
@@ -118,6 +127,7 @@ export function createSaveMenuContext(
     canResetThumbnail,
     canViewThumbnail: !batch && cardThumbnailUrl(save) !== null,
     canRename: !batch && save.source === "local",
+    canGroup: canGroupSelection(saves, ids.length),
     canSplit: saves.some(saveCanSplit),
     fontActivated,
   };

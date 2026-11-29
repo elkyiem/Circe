@@ -5,6 +5,24 @@ interface WatchedFolderWorker {
   stop(): Promise<void>;
 }
 
+async function drain(work: Array<Promise<void> | undefined>) {
+  const results = await Promise.allSettled(work);
+  const errors = results.flatMap((result) =>
+    result.status === "rejected"
+      ? [
+          result.reason instanceof Error
+            ? result.reason
+            : new Error("The watched folder could not finish stopping."),
+        ]
+      : [],
+  );
+  if (errors.length)
+    throw new AggregateError(
+      errors,
+      "The watched folder could not finish stopping.",
+    );
+}
+
 /** Starts and stops own setup and scan settlement, including a worker created after cancellation. */
 export function createAutoImportOwner(dependencies: {
   create(): Promise<WatchedFolderWorker | null>;
@@ -16,24 +34,6 @@ export function createAutoImportOwner(dependencies: {
   const setups = new Set<Promise<void>>();
   const ticks = new Set<Promise<void>>();
 
-  async function drain(work: Array<Promise<void> | undefined>) {
-    const results = await Promise.allSettled(work);
-    const errors = results.flatMap((result) =>
-      result.status === "rejected"
-        ? [
-            result.reason instanceof Error
-              ? result.reason
-              : new Error("The watched folder could not finish stopping."),
-          ]
-        : [],
-    );
-    if (errors.length)
-      throw new AggregateError(
-        errors,
-        "The watched folder could not finish stopping.",
-      );
-  }
-
   function detach() {
     generation++;
     if (timer) clearInterval(timer);
@@ -44,7 +44,7 @@ export function createAutoImportOwner(dependencies: {
   }
 
   return {
-    start(): Promise<void> {
+    start: (): Promise<void> => {
       const previousSetups = [...setups];
       const settled = Promise.withResolvers<void>();
       setups.add(settled.promise);
@@ -82,7 +82,12 @@ export function createAutoImportOwner(dependencies: {
             return run;
           };
           timer = setInterval(
-            () => void tick().catch((error: Error) => dependencies.warn(error)),
+            () =>
+              void tick().catch((cause: unknown) =>
+                dependencies.warn(
+                  cause instanceof Error ? cause : new Error(String(cause)),
+                ),
+              ),
             1000,
           );
           try {
@@ -98,7 +103,7 @@ export function createAutoImportOwner(dependencies: {
           settled.resolve();
         });
     },
-    async stop(): Promise<void> {
+    stop: async (): Promise<void> => {
       const previous = detach();
       await drain([previous?.stop(), ...setups, ...ticks]);
     },

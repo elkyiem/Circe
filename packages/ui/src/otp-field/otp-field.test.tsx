@@ -1,15 +1,17 @@
 /** @vitest-environment jsdom */
 
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OTPField } from ".";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -18,7 +20,6 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function slot(index: number) {
@@ -157,7 +158,7 @@ it("moves between slots and edits a pasted code using keyboard commands", async 
 
 it("keeps typing shortcuts local while forwarding Escape and modified shortcuts", async () => {
   const onKeyDown = vi.fn();
-  const pageKeys: string[] = [];
+  const pageKeys: Array<string> = [];
   const record = (event: KeyboardEvent) => pageKeys.push(event.key);
   document.addEventListener("keydown", record);
   try {

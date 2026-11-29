@@ -10,7 +10,10 @@ import { openDuplicateReview } from "@/features/library/state/duplicate-review";
 import { openFolderPicker } from "@/features/library/state/folder-picker";
 import { saveFolderPresentation } from "@/features/library/state/folder-presentation";
 import { folders } from "@/features/library/state/folders";
-import { libraryChrome } from "@/features/library/state/library-chrome";
+import {
+  getLibraryNav,
+  libraryChrome,
+} from "@/features/library/state/library-chrome";
 import { openRenameDialog } from "@/features/library/state/rename-dialog";
 import {
   resetFilters,
@@ -19,19 +22,21 @@ import {
 } from "@/features/library/state/view-store";
 import { registerSaveLibraryBridge } from "@/features/saves/lib/library-bridge";
 import { closeSave } from "@/features/saves/lib/save-nav";
+import { getAppHistory } from "@/shared/lib/app-router";
+import { pathForLibraryNav } from "@/shared/lib/library-nav";
 
 registerSaveLibraryBridge({
-  getNav: () => libraryChrome.getState().nav,
-  setNav: (nav) => libraryChrome.setNav(nav),
+  getNav: getLibraryNav,
+  showNav: (nav) => getAppHistory()?.push(pathForLibraryNav(nav)),
   resetFilters,
   openTaggedItems: (name) => selectLibraryNav({ kind: "tag", name }),
-  showPost: (post) => selectLibraryNav({ kind: "post", ...post }),
+  showPost: (key) => selectLibraryNav({ kind: "post", key }),
   closeDetails: () => libraryChrome.setDetailsOpen(false),
   openFolderPicker,
   openRename: openRenameDialog,
   openConversion: (ids, fileIndex, mode) =>
     openConversionDialog(ids, fileIndex, mode),
-  openDuplicateReview: (saveId) => openDuplicateReview({ saveId }),
+  openDuplicateReview,
   findSimilarColor: (color) => {
     setQuery({
       combinator: "and",
@@ -44,6 +49,11 @@ registerSaveLibraryBridge({
     closeSave();
   },
   showSaves: showSavesInLibrary,
+  showLibrary: (nav, predicate) => {
+    resetFilters();
+    selectLibraryNav(nav);
+    if (predicate) setQuery({ combinator: "and", rules: [predicate] });
+  },
   setVisualProbe: ({ id, label }) =>
     setVisualProbe({ kind: "saveId", id, label }),
   foldersForSave: (id) => folders.forSave(id),

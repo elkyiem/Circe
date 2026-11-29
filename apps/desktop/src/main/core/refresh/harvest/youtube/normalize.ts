@@ -1,7 +1,10 @@
 /// <reference lib="dom" />
 
 import type { MediaType } from "@pond/schema/db";
-import type { BrowserValidators } from "../lib/browser-validation";
+import type {
+  BrowserValidators,
+  YoutubePlayerCover,
+} from "../lib/browser-validation";
 
 interface YoutubeThumbnail {
   url?: string;
@@ -21,7 +24,7 @@ interface YoutubePlayerResponse {
       publishDate?: string;
       thumbnail?: {
         isOriginalAspectRatio?: boolean;
-        thumbnails?: YoutubeThumbnail[];
+        thumbnails?: Array<YoutubeThumbnail>;
       };
     };
   };
@@ -60,20 +63,26 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
       if (u.pathname.startsWith("/shorts/")) {
         return u.pathname.split("/")[2] ?? null;
       }
-    } catch {}
+    } catch {
+      /** An unparseable href has no video id. */
+    }
     return null;
   }
 
   function parseCount(text: string | null | undefined): number | undefined {
-    if (!text) return undefined;
-    const m = text.replace(/,/g, "").match(/([\d.]+)\s*([KMB]?)/i);
-    if (!m?.[1]) return undefined;
+    if (!text) {
+      return undefined;
+    }
+    const m = text.replaceAll(",", "").match(/([\d.]+)\s*([KMB]?)/i);
+    if (!m?.[1]) {
+      return undefined;
+    }
     const num = Number.parseFloat(m[1]);
     if (!Number.isFinite(num)) return undefined;
     const suffix = (m[2] ?? "").toUpperCase();
     const mult =
       suffix === "K"
-        ? 1_000
+        ? 1000
         : suffix === "M"
           ? 1_000_000
           : suffix === "B"
@@ -189,9 +198,13 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
 
   /** Shorts publish an upright original-aspect image beside the blurred 16:9 poster. */
   function readPortraitThumbnail(): string | undefined {
-    const thumbnail =
-      currentPlayerResponse()?.microformat?.playerMicroformatRenderer
-        ?.thumbnail;
+    return portraitThumbnailOf(currentPlayerResponse());
+  }
+
+  function portraitThumbnailOf(
+    player: YoutubePlayerCover | undefined,
+  ): string | undefined {
+    const thumbnail = player?.microformat?.playerMicroformatRenderer?.thumbnail;
     if (thumbnail?.isOriginalAspectRatio !== true) return undefined;
     const thumbs = thumbnail.thumbnails;
     if (!Array.isArray(thumbs)) return undefined;
@@ -214,6 +227,82 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
     return best?.url;
   }
 
+  /**
+   * The watch page only lists the landscape composite for a Short. The Shorts
+   * page lists the cover the Shorts player shows, so a page that may be a
+   * Short and has no upright image reads it from there.
+   */
+  async function withShortsCover(
+    page: YoutubeWatchPage,
+    videoId: string,
+  ): Promise<YoutubeWatchPage> {
+    const duration = page.meta?.durationSec;
+    const mayBeShort =
+      location.pathname.startsWith("/shorts/") ||
+      (duration !== undefined && duration > 0 && duration <= 180);
+    if (!mayBeShort || readPortraitThumbnail()) return page;
+    const cover = await readShortsCover(videoId);
+    if (!cover) return page;
+    return {
+      ...page,
+      mediaType: "video",
+      mediaUrl: cover,
+      mediaUrls: [{ url: cover, type: "video" }],
+    };
+  }
+
+  async function readShortsCover(videoId: string): Promise<string | undefined> {
+    try {
+      const response = await fetch(
+        `${location.origin}/shorts/${encodeURIComponent(videoId)}`,
+        { credentials: "include", signal: AbortSignal.timeout(5000) },
+      );
+      if (!response.ok) return undefined;
+      const player = playerResponseFromHtml(await response.text());
+      /** A video that is not a Short redirects to its watch page, which has no upright image. */
+      if (player?.videoDetails?.videoId !== videoId) return undefined;
+      return portraitThumbnailOf(player);
+    } catch {
+      return undefined;
+    }
+  }
+
+  function playerResponseFromHtml(
+    html: string,
+  ): YoutubePlayerCover | undefined {
+    const marker = html.indexOf("ytInitialPlayerResponse = {");
+    if (marker < 0) return undefined;
+    const start = html.indexOf("{", marker);
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < html.length; i += 1) {
+      const char = html[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === "\\") escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') inString = true;
+      else if (char === "{") depth += 1;
+      else if (char === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed = validators.youtubePlayer.safeParse(
+              JSON.parse(html.slice(start, i + 1)),
+            );
+            return parsed.success ? parsed.data : undefined;
+          } catch {
+            return undefined;
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
   /** The `<video>` element reports the pre-roll ad's length while one plays, and the info line moves between layouts. */
   function readPlayerMeta(): Pick<
     YoutubeWatchMeta,
@@ -223,13 +312,15 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
     const out: Pick<YoutubeWatchMeta, "views" | "publishedAt" | "durationSec"> =
       {};
     const views = validators.text.safeParse(player?.videoDetails?.viewCount);
-    if (views.success && /^\d+$/.test(views.data))
+    if (views.success && /^\d+$/.test(views.data)) {
       out.views = Number(views.data);
+    }
     const length = validators.text.safeParse(
       player?.videoDetails?.lengthSeconds,
     );
-    if (length.success && /^[1-9]\d*$/.test(length.data))
+    if (length.success && /^[1-9]\d*$/.test(length.data)) {
       out.durationSec = Number(length.data);
+    }
     const published = validators.text.safeParse(
       player?.microformat?.playerMicroformatRenderer?.publishDate,
     );
@@ -266,7 +357,7 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
   }
 
   function elementText(el: HTMLElement): string {
-    const parts: string[] = [];
+    const parts: Array<string> = [];
     function walk(node: Node) {
       if (node.nodeType === 3) {
         parts.push(node.textContent ?? "");
@@ -279,11 +370,10 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
       }
       for (const next of Array.from(node.childNodes)) walk(next);
     }
-    for (const child of Array.from(el.childNodes)) walk(child);
-    return parts
-      .join("")
-      .replace(/\u00a0/g, " ")
-      .trim();
+    for (const child of Array.from(el.childNodes)) {
+      walk(child);
+    }
+    return parts.join("").replaceAll("\u00A0", " ").trim();
   }
 
   function isHidden(el: HTMLElement): boolean {
@@ -299,18 +389,22 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
   }
 
   function stripDescriptionChrome(raw: string): string {
-    const kept: string[] = [];
+    const kept: Array<string> = [];
     for (const line of raw.split(/\n/)) {
       const trimmed = line.trim();
       if (isDescriptionChrome(trimmed)) continue;
       kept.push(trimmed);
     }
-    while (kept[0] === "") kept.shift();
-    while (kept[kept.length - 1] === "") kept.pop();
+    while (kept[0] === "") {
+      kept.shift();
+    }
+    while (kept.at(-1) === "") {
+      kept.pop();
+    }
     return kept
       .join("\n")
       .replace(/[ \t]*(?:\.{3}|…)\s*more\s*$/i, "")
-      .replace(/\n{3,}/g, "\n\n")
+      .replaceAll(/\n{3,}/g, "\n\n")
       .trim();
   }
 
@@ -326,9 +420,11 @@ export function inPageYoutubeNormalize(validators: BrowserValidators) {
   }
 
   function isDigitProbe(line: string): boolean {
-    if (!/^[\d\s]+(?:[KMB])?$/i.test(line)) return false;
-    return line.replace(/\D/g, "").length >= 10;
+    if (!/^[\d\s]+(?:[KMB])?$/i.test(line)) {
+      return false;
+    }
+    return line.replaceAll(/\D/g, "").length >= 10;
   }
 
-  return { extractVideoId, parseCount, extractWatchPageMeta };
+  return { extractVideoId, parseCount, extractWatchPageMeta, withShortsCover };
 }

@@ -53,17 +53,17 @@ export interface SavedWebSession {
   lastUsedAt?: number;
   remembered?: boolean;
 }
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
 export function createWebSessions(
   key: string,
   now: () => number = Date.now,
   storage?: {
-    restored: SavedWebSession[];
-    persist(rows: SavedWebSession[]): Promise<void>;
+    restored: Array<SavedWebSession>;
+    persist(rows: Array<SavedWebSession>): Promise<void>;
     warn(cause: unknown): void;
   },
 ) {
-  const hash = (value: string) =>
-    createHash("sha256").update(value).digest("hex");
   const sessions = new Map<
     string,
     {
@@ -105,7 +105,7 @@ export function createWebSessions(
       remembered: session.remembered,
     }));
     writes = writes.catch(() => {}).then(() => storage.persist(rows));
-    void writes.catch(storage.warn);
+    void writes.catch((cause: unknown) => storage.warn(cause));
   }
   function revokeHash(id: string) {
     const session = sessions.get(id);
@@ -176,16 +176,20 @@ export function createWebSessions(
       return sessions.get(hash(id ?? ""))?.deviceId ?? null;
     },
     list(scope: string) {
-      return [...sessions.values()]
-        .filter((row) => row.scope === scope && row.expiry > now())
-        .map((row) => ({
-          id: row.deviceId,
-          label: row.label,
-          createdAt: row.createdAt,
-          lastUsedAt: row.lastUsedAt,
-          expiresAt: row.expiry,
-          remembered: row.remembered,
-        }));
+      return [...sessions.values()].flatMap((row) =>
+        row.scope === scope && row.expiry > now()
+          ? [
+              {
+                id: row.deviceId,
+                label: row.label,
+                createdAt: row.createdAt,
+                lastUsedAt: row.lastUsedAt,
+                expiresAt: row.expiry,
+                remembered: row.remembered,
+              },
+            ]
+          : [],
+      );
     },
     revokeDevice(deviceId: string, scope: string) {
       if (closed) throw new Error("The host is restarting. Try again shortly.");

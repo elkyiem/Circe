@@ -9,16 +9,11 @@ const {
   writeFileSync,
 } = require("node:fs");
 const { homedir } = require("node:os");
-const {
-  basename,
-  dirname,
-  join,
-  relative,
-  resolve,
-  sep,
-} = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
+
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const manifestName = "pond-backup-manifest.json";
 const picker = '[data-library-admin-picker="true"]';
@@ -27,7 +22,24 @@ const connected =
   'Boolean(document.querySelector(\'#fixture-kind, [data-slot="window"], [data-library-search], [aria-label="Library Name"]\'))';
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const metadata = (path) =>
-  JSON.parse(readFileSync(join(path, "metadata.json"), "utf8"));
+  JSON.parse(readFileSync(nodePath.join(path, "metadata.json"), "utf8"));
+
+const waitUntil = async (read, label, timeout = 60_000) => {
+  const deadline = Date.now() + timeout;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const value = await read();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await pause(100);
+  }
+  throw new Error(`Library administration timed out: ${label}`, {
+    cause: lastError,
+  });
+};
 
 exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
   win,
@@ -42,32 +54,32 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
   refreshSession,
   restoreOnly = false,
 }) {
-  const recordPath = join(evidence, "library-admin-restore.json");
+  const recordPath = nodePath.join(evidence, "library-admin-restore.json");
   const previousRecord = restoreOnly
     ? JSON.parse(readFileSync(recordPath, "utf8"))
     : null;
   const initial = previousRecord?.original ?? (await query("library.info"));
   const originalId = metadata(initial.path).id;
-  assert.match(basename(initial.path), /\.pond$/i);
-  const home = resolve(homedir());
-  const parent = dirname(resolve(initial.path));
+  assert.match(nodePath.basename(initial.path), /\.pond$/i);
+  const home = nodePath.resolve(homedir());
+  const parent = nodePath.dirname(nodePath.resolve(initial.path));
   assert.ok(
-    parent === home || parent.startsWith(`${home}${sep}`),
+    parent === home || parent.startsWith(`${home}${nodePath.sep}`),
     "The UI probe may only create fixtures below the Mac home location.",
   );
   const fixtureRoot =
     previousRecord?.fixtureRoot ??
-    join(parent, `Circe library admin ${process.pid}-${Date.now()}`);
+    nodePath.join(parent, `Circe library admin ${process.pid}-${Date.now()}`);
   if (!restoreOnly) assert.equal(existsSync(fixtureRoot), false);
-  const sourcePath = join(fixtureRoot, "My Pond.pond");
-  const backupPath = join(fixtureRoot, "Snapshot.pond");
-  const restoredPath = join(fixtureRoot, "Restored.pond");
-  const movedPath = join(fixtureRoot, "Moved.pond");
-  const targetParent = join(fixtureRoot, "Merge target");
-  const targetPath = join(targetParent, "My Pond.pond");
+  const sourcePath = nodePath.join(fixtureRoot, "My Pond.pond");
+  const backupPath = nodePath.join(fixtureRoot, "Snapshot.pond");
+  const restoredPath = nodePath.join(fixtureRoot, "Restored.pond");
+  const movedPath = nodePath.join(fixtureRoot, "Moved.pond");
+  const targetParent = nodePath.join(fixtureRoot, "Merge target");
+  const targetPath = nodePath.join(targetParent, "My Pond.pond");
   const pointerPath = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
   ].find(existsSync);
   const record = previousRecord ?? {
     original: { ...initial, libraryId: originalId },
@@ -89,22 +101,6 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
   saveRecord();
   assert.equal(statSync(recordPath).mode & 0o777, 0o600);
 
-  const waitUntil = async (read, label, timeout = 60000) => {
-    const deadline = Date.now() + timeout;
-    let lastError;
-    while (Date.now() < deadline) {
-      try {
-        const value = await read();
-        if (value) return value;
-      } catch (error) {
-        lastError = error;
-      }
-      await pause(100);
-    }
-    throw new Error(`Library administration timed out: ${label}`, {
-      cause: lastError,
-    });
-  };
   const key = (keyCode) => {
     win.webContents.sendInputEvent({ type: "keyDown", keyCode });
     win.webContents.sendInputEvent({ type: "keyUp", keyCode });
@@ -198,7 +194,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     waitUntil(
       () => replies.slice(index).find((reply) => reply.name === name),
       `${name} response`,
-      20000,
+      20_000,
     );
   const pickFile = async (activate, path) => {
     let listener;
@@ -206,7 +202,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     const opened = new Promise((resolve, reject) => {
       timer = setTimeout(
         () => reject(new Error("The Library probe file chooser did not open.")),
-        15000,
+        15_000,
       );
       listener = (_event, method, params) => {
         if (method === "Page.fileChooserOpened") resolve(params);
@@ -243,7 +239,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     if (await run(login)) {
       await pickFile(
         () => click('button[aria-label="Choose key file"]'),
-        join(sandbox, "web-access-key"),
+        nodePath.join(sandbox, "web-access-key"),
       );
       await waitUntil(() => run(connected), "access-key file login");
     }
@@ -264,7 +260,8 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     }
     lastSession = nextSession;
     const info = await query("library.info");
-    if (expectedPath) assert.equal(resolve(info.path), resolve(expectedPath));
+    if (expectedPath)
+      assert.equal(nodePath.resolve(info.path), nodePath.resolve(expectedPath));
     if (expectedId) assert.equal(session.libraryId, expectedId);
     assert.equal(session.libraryId, metadata(info.path).id);
     return { ...info, libraryId: session.libraryId };
@@ -322,7 +319,10 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     await atFolder(path);
   };
   const navigateDirectory = async (path) => {
-    assert.ok(path === home || resolve(path).startsWith(`${home}${sep}`));
+    assert.ok(
+      path === home ||
+        nodePath.resolve(path).startsWith(`${home}${nodePath.sep}`),
+    );
     await tagPicker();
     if (
       !(await run(
@@ -353,8 +353,9 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       await click(await row(hasMacHome ? "Mac home" : "Library folders"), 2);
       await atFolder(home);
       let current = home;
-      for (const name of relative(home, resolve(path))
-        .split(sep)
+      for (const name of nodePath
+        .relative(home, nodePath.resolve(path))
+        .split(nodePath.sep)
         .filter(Boolean)) {
         if (
           name.startsWith(".") &&
@@ -363,7 +364,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
           ))
         )
           await click(`${picker} input[type="checkbox"]`);
-        current = join(current, name);
+        current = nodePath.join(current, name);
         await browseRow(name, current);
       }
     }
@@ -376,12 +377,12 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     assert.ok(statSync(path).isDirectory());
   };
   const selectLibrary = async (path) => {
-    await navigateDirectory(dirname(path));
+    await navigateDirectory(nodePath.dirname(path));
     await replaceInput(
       `${picker} [aria-label="Filter host folders"]`,
-      basename(path),
+      nodePath.basename(path),
     );
-    await click(await row(basename(path)));
+    await click(await row(nodePath.basename(path)));
     await clickText(`${picker} button`, "Open");
     await waitUntil(
       () =>
@@ -389,7 +390,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
           "!document.querySelector('[aria-label=\"Host folders\"]') || Boolean(document.querySelector('[aria-label=\"Library destination name\"]'))",
         ),
       "source picker completion",
-      20000,
+      20_000,
     );
   };
   const cancelPicker = async () => {
@@ -407,10 +408,10 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     await waitFor(
       'document.querySelector(\'[role="dialog"] [aria-label="Library destination name"]\')',
     );
-    await navigateDirectory(dirname(path));
+    await navigateDirectory(nodePath.dirname(path));
     await replaceInput(
       `${picker} [aria-label="Library destination name"]`,
-      basename(path),
+      nodePath.basename(path),
     );
     await clickText(`${picker} button`, "Save here");
   };
@@ -420,14 +421,16 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
     );
     assert.ok(original, "The fixture must contain a hashed original.");
     const bytes = readFileSync(
-      join(path, "items", `${save.id}.info`, original.path),
+      nodePath.join(path, "items", `${save.id}.info`, original.path),
     );
     assert.equal(bytes.byteLength, original.size);
     assert.equal(digest(bytes), original.sha256);
     return original.sha256;
   };
   const verifyManifest = (path) => {
-    const manifest = JSON.parse(readFileSync(join(path, manifestName), "utf8"));
+    const manifest = JSON.parse(
+      readFileSync(nodePath.join(path, manifestName), "utf8"),
+    );
     assert.equal(manifest.version, 1);
     assert.ok(manifest.files.some((file) => file.path === "metadata.json"));
     assert.ok(
@@ -436,8 +439,10 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       ),
     );
     for (const file of manifest.files) {
-      const resolved = resolve(path, file.path);
-      assert.ok(resolved.startsWith(`${resolve(path)}${sep}`));
+      const resolved = nodePath.resolve(path, file.path);
+      assert.ok(
+        resolved.startsWith(`${nodePath.resolve(path)}${nodePath.sep}`),
+      );
       const bytes = readFileSync(resolved);
       assert.equal(bytes.byteLength, file.size, file.path);
       assert.equal(digest(bytes), file.sha256, file.path);
@@ -447,13 +452,16 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
   const createLibrary = async (folder, createParent = false) => {
     const previous = await instance();
     await menuAction("Create Library");
-    await navigateDirectory(createParent ? dirname(folder) : folder);
-    if (createParent) await newFolder(basename(folder), folder);
+    await navigateDirectory(createParent ? nodePath.dirname(folder) : folder);
+    if (createParent) await newFolder(nodePath.basename(folder), folder);
     await clickText(`${picker} button`, "Select folder");
-    return connect({ previous, expectedPath: join(folder, "My Pond.pond") });
+    return connect({
+      previous,
+      expectedPath: nodePath.join(folder, "My Pond.pond"),
+    });
   };
   const importImage = async (number) => {
-    const file = join(evidence, `library-admin-image-${number}.png`);
+    const file = nodePath.join(evidence, `library-admin-image-${number}.png`);
     writeFileSync(
       file,
       await sharp({
@@ -509,16 +517,20 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
         return rows[0];
       },
       "image upload through the real browser Import Files action",
-      30000,
+      30_000,
     );
   };
   const recentLibrary = async (path) => {
     const entries = await run("window.pond.query('library.recent', {})");
-    const entry = entries.find((item) => resolve(item.path) === resolve(path));
+    const entry = entries.find(
+      (item) => nodePath.resolve(item.path) === nodePath.resolve(path),
+    );
     assert.ok(entry?.available, "The chosen recent Library must be available.");
     const ordinal = entries
       .filter((item) => item.name === entry.name)
-      .findIndex((item) => resolve(item.path) === resolve(path));
+      .findIndex(
+        (item) => nodePath.resolve(item.path) === nodePath.resolve(path),
+      );
     await libraryMenu();
     await waitFor(
       `Array.from(document.querySelectorAll('[role="menuitem"]')).filter(node => node.textContent.trim() === ${JSON.stringify(entry.name)} && node.getBoundingClientRect().width > 0).length > ${ordinal}`,
@@ -548,10 +560,10 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       // The fixture parent itself is created through the rendered host picker.
       await menuAction("Create Library");
       await navigateDirectory(parent);
-      await newFolder(basename(fixtureRoot), fixtureRoot);
+      await newFolder(nodePath.basename(fixtureRoot), fixtureRoot);
       await clickText(`${picker} button`, "Back");
       await atFolder(parent);
-      await browseRow(basename(fixtureRoot), fixtureRoot);
+      await browseRow(nodePath.basename(fixtureRoot), fixtureRoot);
       const beforeCreate = await instance();
       await clickText(`${picker} button`, "Select folder");
       const source = await connect({
@@ -588,7 +600,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       await click("#setting-backups-backup button");
       await destination(backupPath);
       await waitUntil(
-        () => existsSync(join(backupPath, manifestName)),
+        () => existsSync(nodePath.join(backupPath, manifestName)),
         "backup manifest",
       );
       await waitFor(
@@ -602,10 +614,12 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       assert.equal((await query("library.info")).path, sourcePath);
       const manifest = verifyManifest(backupPath);
       writeFileSync(
-        join(evidence, "library-admin-backup-manifest.json"),
+        nodePath.join(evidence, "library-admin-backup-manifest.json"),
         JSON.stringify(manifest, null, 2),
       );
-      const backupHash = digest(readFileSync(join(backupPath, manifestName)));
+      const backupHash = digest(
+        readFileSync(nodePath.join(backupPath, manifestName)),
+      );
       verifyMedia(backupPath, first);
       record.checks.backupManifest = true;
       await snapshot("library-admin-backup");
@@ -637,7 +651,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       assert.equal(metadata(backupPath).id, source.libraryId);
       record.restoredLibraryId = restoredInfo.libraryId;
       assert.equal(
-        existsSync(join(restoredPath, manifestName)),
+        existsSync(nodePath.join(restoredPath, manifestName)),
         false,
         "Restoring removes the snapshot marker.",
       );
@@ -647,13 +661,13 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
           return rows.some((save) => save.id === first.id) ? rows : false;
         },
         "the backed-up Save indexed in the fresh restored Library",
-        30000,
+        30_000,
       );
       assert.equal(restored.length, 1);
       assert.equal(restored[0].id, first.id);
       verifyMedia(restoredPath, restored[0]);
       assert.equal(
-        existsSync(join(restoredPath, "items", `${marker.id}.info`)),
+        existsSync(nodePath.join(restoredPath, "items", `${marker.id}.info`)),
         false,
       );
       assert.deepEqual(
@@ -661,7 +675,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
         sourceMedia,
       );
       assert.equal(
-        digest(readFileSync(join(backupPath, manifestName))),
+        digest(readFileSync(nodePath.join(backupPath, manifestName))),
         backupHash,
       );
       verifyManifest(backupPath);
@@ -776,7 +790,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
       const merged = (await query("saves.listPage", { limit: 10 })).rows;
       assert.deepEqual(
         merged.map((save) => verifyMedia(targetPath, save)).sort(),
-        sourceMedia.slice().sort(),
+        sourceMedia.slice().sort(byCodeUnit),
       );
       assert.deepEqual(
         [first, marker].map((save) => verifyMedia(sourcePath, save)),
@@ -794,7 +808,7 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
   } finally {
     try {
       const current = await connect({ navigate: true });
-      if (resolve(current.path) !== resolve(initial.path)) {
+      if (nodePath.resolve(current.path) !== nodePath.resolve(initial.path)) {
         const previous = await instance();
         await menuAction("Open Library");
         await selectLibrary(initial.path);
@@ -805,7 +819,10 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
         });
       }
       const final = await query("library.info");
-      assert.equal(resolve(final.path), resolve(initial.path));
+      assert.equal(
+        nodePath.resolve(final.path),
+        nodePath.resolve(initial.path),
+      );
       assert.equal(metadata(final.path).id, originalId);
       for (const field of ["name", "icon", "mark", "accent"])
         assert.deepEqual(
@@ -815,16 +832,20 @@ exports.verifyBrowserLibraries = async function verifyBrowserLibraries({
         );
       if (pointerPath)
         assert.equal(
-          resolve(JSON.parse(readFileSync(pointerPath, "utf8")).path),
-          resolve(initial.path),
+          nodePath.resolve(JSON.parse(readFileSync(pointerPath, "utf8")).path),
+          nodePath.resolve(initial.path),
         );
       record.restored = true;
       delete record.restoreError;
       record.sessionChanges = sessionChanges;
       saveRecord();
-      assert.ok(fixtureRoot.startsWith(`${parent}${sep}Circe library admin `));
+      assert.ok(
+        fixtureRoot.startsWith(`${parent}${nodePath.sep}Circe library admin `),
+      );
       assert.equal(
-        resolve(initial.path).startsWith(`${fixtureRoot}${sep}`),
+        nodePath
+          .resolve(initial.path)
+          .startsWith(`${fixtureRoot}${nodePath.sep}`),
         false,
       );
       rmSync(fixtureRoot, { recursive: true, force: true });

@@ -6,6 +6,7 @@ import {
   typeLabelForPath,
 } from "@shared/file-format";
 import { isVideoFile } from "@shared/media-index";
+import { posterIsCrossFile } from "@shared/poster-policy";
 import {
   ARTICLE_KIND,
   isAuxiliaryKind,
@@ -35,10 +36,8 @@ import {
   textBodyForSave,
 } from "@/features/saves/lib/text";
 import type { Save, SaveFile } from "@/features/saves/types";
-import {
-  type ResolvedTheme,
-  resolveCurrentTheme,
-} from "@/shared/hooks/use-resolved-theme";
+import { resolveCurrentTheme } from "@/shared/hooks/use-resolved-theme";
+import type { ResolvedTheme } from "@/shared/hooks/use-resolved-theme";
 import { getPrefsSnapshot } from "@/shared/state/prefs";
 
 const TWEET_SCREENSHOT_LIGHT_KIND = "tweet_screenshot_light";
@@ -50,6 +49,8 @@ export interface MediaUnit {
   isVideo: boolean;
   posterUrl?: string;
   posterKey?: string;
+  /** The poster is not derived from the video file: a platform cover or the post's separate cover image. The viewer must not paint it as a video frame. */
+  posterIsCrossFile?: boolean;
   requiresGeneratedPreview?: boolean;
 }
 
@@ -72,7 +73,7 @@ function resolveCurrentTweetCover(): TweetCover {
 export function buildMediaUnits(
   save: Save,
   opts: MediaPickOptions = {},
-): MediaUnit[] {
+): Array<MediaUnit> {
   const units = buildOriginalMediaUnits(save);
   if (units.length > 0) return units;
 
@@ -89,7 +90,7 @@ export function buildMediaUnits(
 }
 
 /** The Save's own photos and videos, without the rendered post card that stands in for text-only posts. */
-export function buildOriginalMediaUnits(save: Save): MediaUnit[] {
+export function buildOriginalMediaUnits(save: Save): Array<MediaUnit> {
   const allFiles = save.files ?? [];
   const posters = allFiles.filter((f) => f.kind === "poster");
   const files = allFiles.filter(
@@ -102,7 +103,10 @@ export function buildOriginalMediaUnits(save: Save): MediaUnit[] {
   const videos = files.filter(isRenderableVideoFile);
   const images = files.filter(isImageFile);
 
-  if (videos.length === 1 && images.length <= 1) {
+  /** A harvested post ships a cover image beside a lone video; every file in a local Save is one the user chose. */
+  const imageIsCover =
+    images.length === 0 || (images.length === 1 && save.source !== "local");
+  if (videos.length === 1 && imageIsCover) {
     const video = videos[0];
     if (!video) return [];
     const poster = posters[0] ?? images[0];
@@ -114,11 +118,14 @@ export function buildOriginalMediaUnits(save: Save): MediaUnit[] {
     if (poster) {
       unit.posterUrl = buildPondUrl(save.id, poster);
       unit.posterKey = poster.path;
+      if (posterIsCrossFile(poster, save.source)) {
+        unit.posterIsCrossFile = true;
+      }
     }
     return [unit];
   }
 
-  const units: MediaUnit[] = [];
+  const units: Array<MediaUnit> = [];
   let videoSeen = 0;
   for (const f of files) {
     if (isRenderableVideoFile(f)) {
@@ -131,6 +138,9 @@ export function buildOriginalMediaUnits(save: Save): MediaUnit[] {
       if (poster) {
         unit.posterUrl = buildPondUrl(save.id, poster);
         unit.posterKey = poster.path;
+        if (posterIsCrossFile(poster, save.source)) {
+          unit.posterIsCrossFile = true;
+        }
       }
       units.push(unit);
       videoSeen++;
@@ -230,6 +240,16 @@ export function pickCardUnit(
     : null;
 }
 
+/** The card still and the hover playback media are separate picks: whatever resting image was selected, a local browser-renderable video still plays on hover. */
+export function pickHoverVideoUnit(
+  cardUnit: MediaUnit | null,
+  mediaUnits: Array<MediaUnit>,
+): MediaUnit | null {
+  if (!cardUnit) return null;
+  if (cardUnit.isVideo) return cardUnit;
+  return mediaUnits.find((unit) => unit.isVideo) ?? null;
+}
+
 export function detailsPreviewUrl(unit: MediaUnit | null): string | null {
   if (!unit) return null;
   if (unit.isVideo) return unit.posterUrl ?? null;
@@ -246,8 +266,9 @@ export function cardThumbnailUrl(
   const hasThumbnail = (save.files ?? []).some((file) =>
     isThumbnailKind(file.kind),
   );
-  if (!hasThumbnail && richFilePreviewKind(pickPrimaryFile(save, opts)))
+  if (!hasThumbnail && richFilePreviewKind(pickPrimaryFile(save, opts))) {
     return null;
+  }
   const unit = pickCardUnit(save, opts);
   if (!unit) return null;
   if (unit.isVideo) return unit.posterUrl ?? null;

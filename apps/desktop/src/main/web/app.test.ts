@@ -1,10 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { userError } from "../../shared/user-error";
 import {
   BrowserConnectionsSchema,
@@ -13,10 +12,22 @@ import {
 import type { WireSyncAction } from "../../shared/wire";
 import { libraryAccess } from "../core/library-access";
 import { createKeychain } from "../keychain";
-import { createWebApp, type WebHost } from "./app";
+import { createWebApp } from "./app";
+import type { WebHost } from "./app";
 import { createWebSessions } from "./auth";
 
 const cleanups: Array<() => Promise<void>> = [];
+
+/** Fills one header unless the caller's own headers already set it. */
+function withDefaultHeader(
+  init: HeadersInit | undefined,
+  name: string,
+  value: string,
+) {
+  const headers = new Headers({ [name]: value });
+  for (const [key, entry] of new Headers(init)) headers.set(key, entry);
+  return headers;
+}
 
 async function connectionRequest(
   test: Awaited<ReturnType<typeof host>>,
@@ -110,7 +121,9 @@ describe("browser pairing HTTP", () => {
         body: JSON.stringify({ code: code.code }),
       });
     const replies = await Promise.all([redeem(), redeem()]);
-    expect(replies.map((reply) => reply.status).sort()).toEqual([200, 401]);
+    expect(replies.map((reply) => reply.status).sort((a, b) => a - b)).toEqual([
+      200, 401,
+    ]);
     expect(
       replies.find((reply) => reply.status === 200)?.headers.get("set-cookie"),
     ).toContain("Max-Age=43200");
@@ -265,7 +278,9 @@ it.each(["media", "preview", "download"])(
       keepClosed: () => false,
     });
     try {
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
       expect(changed).toBe(false);
       await reader.cancel();
       await cancelled.promise;
@@ -280,7 +295,14 @@ it.each(["media", "preview", "download"])(
 
 async function host(assets = "/nonexistent", overrides: Partial<WebHost> = {}) {
   const listeners = new Set<(event: WireSyncAction) => void>();
-  const calls: string[] = [];
+  const drained: Array<() => void> = [];
+  const unsubscribed = () =>
+    listeners.size === 0
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          drained.push(resolve);
+        });
+  const calls: Array<string> = [];
   const config: WebHost = {
     origin: "",
     key: "test-only-access-key",
@@ -293,27 +315,36 @@ async function host(assets = "/nonexistent", overrides: Partial<WebHost> = {}) {
     media: async () => new Response("private media"),
     subscribe: (listener) => {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0)
+          for (const resolve of drained.splice(0)) resolve();
+      };
     },
     ...overrides,
   };
   const app = createWebApp(config);
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-  await new Promise<void>((resolve) => server.once("listening", resolve));
-  /** SAFETY: a listening TCP server has an AddressInfo address. */
-  const address = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => {
+    server.once("listening", resolve);
+  });
+  const address = z.object({ port: z.number() }).parse(server.address());
   config.origin = `http://127.0.0.1:${address.port}`;
   cleanups.push(
     () =>
       new Promise((resolve) => {
-        if (server instanceof Server) server.closeAllConnections();
+        if ("closeAllConnections" in server) server.closeAllConnections();
         server.close(() => resolve());
       }),
   );
   const request = (path: string, init: RequestInit = {}) =>
     fetch(`${config.origin}${path}`, {
       ...init,
-      headers: { "x-iris-library": config.libraryId(), ...init.headers },
+      headers: withDefaultHeader(
+        init.headers,
+        "x-iris-library",
+        config.libraryId(),
+      ),
     });
   const login = async () => {
     const response = await request("/web/session", {
@@ -323,7 +354,7 @@ async function host(assets = "/nonexistent", overrides: Partial<WebHost> = {}) {
     });
     return response.headers.get("set-cookie")?.split(";")[0] ?? "";
   };
-  return { app, config, request, login, calls, listeners };
+  return { app, config, request, login, calls, listeners, unsubscribed };
 }
 
 describe("browser host boundary", () => {
@@ -426,7 +457,7 @@ describe("browser host boundary", () => {
   });
   it("authenticates and fences Library copies before passing a scoped destination", async () => {
     const test = await host();
-    const copies: string[] = [];
+    const copies: Array<string> = [];
     test.config.copyLibrary = async (input, library, session) => {
       copies.push(`${library}:${input.ids.join(",")}`);
       expect(session.length).toBeGreaterThan(20);
@@ -509,7 +540,7 @@ describe("browser host boundary", () => {
   });
   it("never authorizes a watched folder from a forged path or another Library", async () => {
     const test = await host();
-    const controls: string[] = [];
+    const controls: Array<string> = [];
     test.config.watchedFolder = async (input, library) => {
       controls.push(library);
       return Response.json({ ok: true, name: input.name });
@@ -755,7 +786,7 @@ describe("browser host boundary", () => {
   });
   it("admits Library transitions only for an authenticated exact-origin current Library", async () => {
     const test = await host();
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     test.config.library = async (input, library) => {
       if (input.name !== "library.rename")
         throw new Error("Unexpected transition");
@@ -809,7 +840,7 @@ describe("browser host boundary", () => {
   });
   it("requires the current authenticated Library and exact origin for logo operations", async () => {
     const test = await host();
-    const seen: string[] = [];
+    const seen: Array<string> = [];
     test.config.files = async (input, library) => {
       seen.push(`${library}:${input.name}`);
       return Response.json({
@@ -1213,7 +1244,7 @@ describe("browser host boundary", () => {
       expect(delivered).toContain(JSON.stringify(actorReason));
       controller.abort();
       await reader?.cancel().catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await test.unsubscribed();
       expect(test.listeners.size).toBe(0);
     },
   );

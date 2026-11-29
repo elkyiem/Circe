@@ -17,11 +17,12 @@
 .empty {
   --empty-max-width: 620px;
   --empty-title-size: var(--ds-text-display);
+  --empty-title-leading: var(--ds-leading-display);
   --empty-description-max-width: 56ch;
 }
 
 .path {
-  padding: 1px var(--ds-space-xs);
+  padding: var(--ds-space-2xs) var(--ds-space-xs);
   font-weight: var(--ds-weight-medium);
   color: var(--ds-danger-foreground);
   overflow-wrap: anywhere;

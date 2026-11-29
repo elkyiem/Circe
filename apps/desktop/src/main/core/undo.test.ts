@@ -106,7 +106,7 @@ it("publishes acknowledged history for background records, Undo, Redo and cleari
 });
 
 it("does not undo another window's edit after history changed", async () => {
-  const committed: Transaction[][] = [];
+  const committed: Array<Array<Transaction>> = [];
   const history = createUndoHistory(async (transactions) => {
     committed.push(transactions);
   });
@@ -133,12 +133,13 @@ it("undoes and redoes an entire rating batch in one command", async () => {
   ]);
   const history = createUndoHistory(async (transactions) => {
     for (const transaction of transactions) {
-      if (transaction.kind !== "update" || transaction.model !== "save")
+      if (transaction.kind !== "update" || transaction.model !== "save") {
         throw new Error("Unexpected transaction");
+      }
       ratings.set(transaction.id, transaction.patch.rating ?? 0);
     }
   });
-  const transactions: Transaction[] = ["a", "b"].map((id, index) => ({
+  const transactions: Array<Transaction> = ["a", "b"].map((id, index) => ({
     kind: "update",
     model: "save",
     id,
@@ -202,7 +203,7 @@ it("does not carry in-flight undo history into another library", async () => {
 });
 
 it("swaps replacement bytes when undoing and redoing file compression", async () => {
-  const committed: Transaction[][] = [];
+  const committed: Array<Array<Transaction>> = [];
   const history = createUndoHistory(async (transactions) => {
     committed.push(transactions);
   });
@@ -242,13 +243,15 @@ function ratingChange(id: string, rating: number): Transaction {
 }
 
 it("undoes and redoes a step only while it is the latest change in that direction", async () => {
-  const committed: string[] = [];
+  const committed: Array<string> = [];
   let next = 0;
   const history = createUndoHistory(
     async (transactions) => {
-      for (const transaction of transactions)
-        if (transaction.kind === "update" && transaction.model === "save")
+      for (const transaction of transactions) {
+        if (transaction.kind === "update" && transaction.model === "save") {
           committed.push(`${transaction.id}:${transaction.patch.rating}`);
+        }
+      }
     },
     undefined,
     () => `step-${++next}`,
@@ -268,6 +271,30 @@ it("undoes and redoes a step only while it is the latest change in that directio
   expect(await history.redoStep("step-1")).toBe("done");
   expect(await history.redoStep("missing")).toBe("stale");
   expect(committed).toEqual(["a:0", "a:5", "b:0"]);
+});
+
+it("runs a step's side effects after its transactions in each direction", async () => {
+  const order: Array<string> = [];
+  const history = createUndoHistory(async (transactions) => {
+    for (const transaction of transactions) {
+      if (transaction.kind === "update" && transaction.model === "save") {
+        order.push(`commit:${transaction.patch.rating}`);
+      }
+    }
+  });
+  history.record([ratingChange("a", 5)], {
+    undo: async () => {
+      order.push("undo");
+    },
+    redo: async () => {
+      order.push("redo");
+      throw new Error("Prefs unavailable");
+    },
+  });
+  expect(await history.undo()).toBe(true);
+  expect(await history.redo()).toBe(true);
+  expect(order).toEqual(["commit:0", "undo", "commit:5", "redo"]);
+  expect(history.canUndo()).toBe(true);
 });
 
 it("keeps a step in place when its scoped undo fails", async () => {

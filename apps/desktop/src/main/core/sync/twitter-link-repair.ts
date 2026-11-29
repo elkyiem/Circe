@@ -4,7 +4,6 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { getDb } from "../../db";
 import { persistSave } from "../persist-save";
-import { runCaptureTweet } from "../pipeline/workers/capture-tweet";
 import type { BookmarksEntry } from "../refresh/harvest/twitter";
 import { buildTwitterBookmarkSeed } from "./twitter-seed";
 
@@ -53,7 +52,7 @@ function lostLinks(
 }
 
 export async function repairTweetLinks(
-  entries: readonly BookmarksEntry[],
+  entries: ReadonlyArray<BookmarksEntry>,
 ): Promise<number> {
   const byId = new Map(entries.map((e) => [e.tweetId, e]));
   if (byId.size === 0) return 0;
@@ -90,12 +89,15 @@ export async function repairTweetLinks(
         { actorReason: "sync:twitter-link-repair" },
       );
       try {
+        /** Loaded on use so card capture stays out of the main static graph budget. */
+        const { runCaptureTweet } =
+          await import("../pipeline/workers/capture-tweet");
         await runCaptureTweet(row.id, { nativeOnly: true, force: true });
-      } catch (err) {
+      } catch (error) {
         log.warn(
           "[pond sync:twitter] link repair card redraw failed",
           row.id,
-          err,
+          error,
         );
       }
       repaired += 1;

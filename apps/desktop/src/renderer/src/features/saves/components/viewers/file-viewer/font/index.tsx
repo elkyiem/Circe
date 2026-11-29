@@ -7,7 +7,8 @@ import {
   IconTypography,
 } from "@pond/icons";
 import { Button, Input, Slider } from "@pond/ui";
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { CSSProperties } from "react";
 import { ViewerHud } from "@/features/saves/components/viewers/hud";
 import { ChromePortal } from "@/features/saves/components/viewers/media-viewer/chrome";
 import { ViewerFallback } from "@/features/saves/components/viewers/viewer-fallback";
@@ -15,7 +16,7 @@ import { ViewerSaveNav } from "@/features/saves/components/viewers/viewer-save-n
 import { ViewerToolbarGroups } from "@/features/saves/components/viewers/viewer-toolbar-groups";
 import { InlineNameEditor } from "@/shared/components/inline-name-editor";
 import { formatBytes } from "@/shared/lib/format";
-import { FileActions, navigationControls } from "../file-bar";
+import { FileActions } from "../file-bar";
 import type { ViewerProps } from "../types";
 import styles from "./styles.module.css";
 
@@ -35,22 +36,29 @@ const FONT_MODES = [
 
 type FontMode = (typeof FONT_MODES)[number]["value"];
 
+function isValueList(
+  value: number | ReadonlyArray<number>,
+): value is ReadonlyArray<number> {
+  return Array.isArray(value);
+}
+
 export function FontViewer(props: ViewerProps & { url: string }) {
   const [specimen, setSpecimen] = useState(DEFAULT_SPECIMEN);
   const [size, setSize] = useState(68);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failedSource, setFailedSource] = useState<string | null>(null);
   const [mode, setMode] = useState<FontMode>("specimen");
   const [background, setBackground] = useState<"light" | "dark">("light");
   const [renaming, setRenaming] = useState(false);
   const family = useMemo(
-    () => `pond-preview-${props.save.id.replace(/[^a-zA-Z0-9_-]/g, "")}`,
+    () => `pond-preview-${props.save.id.replaceAll(/[^a-zA-Z0-9_-]/g, "")}`,
     [props.save.id],
   );
+  const failed = failedSource === `${family} ${props.url}`;
 
   useEffect(() => {
     let active = true;
-    setFailed(false);
+    const source = `${family} ${props.url}`;
     const face = new FontFace(family, `url(${JSON.stringify(props.url)})`);
     void face
       .load()
@@ -62,7 +70,7 @@ export function FontViewer(props: ViewerProps & { url: string }) {
       .catch(() => {
         if (!active) return;
         setLoaded(false);
-        setFailed(true);
+        setFailedSource(source);
       });
     return () => {
       active = false;
@@ -71,14 +79,7 @@ export function FontViewer(props: ViewerProps & { url: string }) {
   }, [family, props.url]);
 
   if (failed) {
-    return (
-      <ViewerFallback
-        {...props}
-        reason="decode"
-        active={props.active}
-        slideNavigation={props.navigation}
-      />
-    );
+    return <ViewerFallback {...props} reason="decode" active={props.active} />;
   }
 
   const style: CSSProperties & {
@@ -118,7 +119,7 @@ export function FontViewer(props: ViewerProps & { url: string }) {
                       step={1}
                       value={size}
                       onValueChange={(next) => {
-                        const value = Array.isArray(next)
+                        const value = isValueList(next)
                           ? (next[0] ?? 68)
                           : next;
                         setSize(value);
@@ -165,7 +166,6 @@ export function FontViewer(props: ViewerProps & { url: string }) {
               }
             />
           }
-          end={navigationControls(props.navigation)}
         />
       </ChromePortal>
       <div className={styles.scroll} data-scroll-fade="vertical">
@@ -228,8 +228,9 @@ export function FontViewer(props: ViewerProps & { url: string }) {
                       "saves.batchRename",
                       { ids: [props.save.id], pattern: name },
                     );
-                    if (!result.ok)
+                    if (!result.ok) {
                       throw new Error("Could not rename this font.");
+                    }
                   }}
                   onFinish={() => setRenaming(false)}
                 />

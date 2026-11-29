@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { fetchAvatarToTxFile } from "../../../lib/blob";
 import { saveFile } from "../../../paths";
 import { readLibraryMedia } from "../../storage/library-media-storage";
+import { mediaFilesByUrl } from "./card-media-files";
 
 export interface InlinedAvatars {
   capture: Capture;
@@ -69,10 +70,11 @@ async function inlineCardMedia(capture: Capture, save: Save): Promise<void> {
   const urls = collectCardImageUrls(capture);
   if (urls.length === 0) return;
 
+  const byPosition = mediaFilesByUrl(capture, save.files ?? []);
   const rewritten = new Map<string, string>();
   await Promise.all(
     urls.map(async (url) => {
-      const dataUrl = await resolveCardImage(url, save);
+      const dataUrl = await resolveCardImage(url, save, byPosition.get(url));
       if (dataUrl) rewritten.set(url, dataUrl);
     }),
   );
@@ -97,8 +99,8 @@ async function inlineCardMedia(capture: Capture, save: Save): Promise<void> {
   }
 }
 
-function collectCardImageUrls(capture: Capture): string[] {
-  const urls: string[] = [];
+function collectCardImageUrls(capture: Capture): Array<string> {
+  const urls: Array<string> = [];
   const add = (url: string | undefined) => {
     if (url && isHttpUrl(url)) urls.push(url);
   };
@@ -133,8 +135,11 @@ function rewriteMedia(
 async function resolveCardImage(
   url: string,
   save: Save,
+  positional: SaveFile | undefined,
 ): Promise<string | null> {
-  const fromDisk = await readDiskBySourceUrl(save, url);
+  const fromDisk =
+    (await readDiskBySourceUrl(save, url)) ??
+    (positional ? await readSaveFileBytes(save, positional) : null);
   if (fromDisk) return bytesToCardDataUrl(fromDisk.bytes, fromDisk.mime);
 
   for (const candidate of twimgCandidates(url)) {
@@ -144,7 +149,7 @@ async function resolveCardImage(
   return null;
 }
 
-function twimgCandidates(url: string): string[] {
+function twimgCandidates(url: string): Array<string> {
   const out = [url];
   try {
     const u = new URL(url);

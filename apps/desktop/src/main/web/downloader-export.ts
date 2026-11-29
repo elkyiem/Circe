@@ -13,7 +13,7 @@ export type WebDownloadExport =
 export type WebDownloadFilesExport =
   | { ok: false; message: string }
   | { ok: true; saved: true }
-  | { ok: true; files: string[] };
+  | { ok: true; files: Array<string> };
 
 async function browserExports(
   directory: string,

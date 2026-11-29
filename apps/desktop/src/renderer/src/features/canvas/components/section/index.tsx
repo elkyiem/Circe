@@ -1,8 +1,8 @@
 import { IconPlus } from "@pond/icons";
 import { Button, Sidebar } from "@pond/ui";
-import { useState } from "react";
 import {
   SidebarSectionMenu,
+  SidebarSectionMoreMenu,
   useRevealSidebarSection,
 } from "@/features/settings";
 import { usePrefs } from "@/shared/state/prefs";
@@ -10,6 +10,7 @@ import { createCanvas, sectionItems } from "../../lib/menu";
 import {
   useCanvasEditingId,
   useCanvases,
+  useCanvasesLoaded,
   useHydrateCanvases,
 } from "../../state/canvases";
 import { CanvasRow } from "../row";
@@ -17,15 +18,15 @@ import { CanvasRow } from "../row";
 export function CanvasesSection({ activeId }: { activeId: string | null }) {
   useHydrateCanvases();
   const list = useCanvases();
+  const loaded = useCanvasesLoaded();
   const editingId = useCanvasEditingId();
-  const [open, setOpen] = useState(true);
   const [sidebar] = usePrefs("sidebar");
   useRevealSidebarSection("canvases", editingId !== null);
 
   if (!sidebar.sections.canvases) return null;
 
   return (
-    <Sidebar.CollapsibleGroup open={open} onOpenChange={setOpen}>
+    <Sidebar.Group>
       <SidebarSectionMenu
         section="canvases"
         search
@@ -33,28 +34,24 @@ export function CanvasesSection({ activeId }: { activeId: string | null }) {
         buildItems={sectionItems}
       >
         <Sidebar.GroupHeader>
-          <Sidebar.CollapsibleGroupLabel>
-            Canvases
-          </Sidebar.CollapsibleGroupLabel>
+          <Sidebar.GroupLabel>Canvases</Sidebar.GroupLabel>
           <Button
             icon
             size="sm"
             variant="ghost"
             aria-label="New Canvas"
-            onClick={() => {
-              setOpen(true);
-              createCanvas();
-            }}
+            onClick={() => createCanvas()}
           >
             <IconPlus />
           </Button>
+          <SidebarSectionMoreMenu
+            section="canvases"
+            label="More Canvas Actions"
+            buildItems={sectionItems}
+          />
         </Sidebar.GroupHeader>
       </SidebarSectionMenu>
-      <Sidebar.CollapsibleGroupContent
-        aria-label="Canvases"
-        inert={!open}
-        aria-hidden={!open}
-      >
+      <Sidebar.GroupContent aria-label="Canvases">
         {list.map((canvas) => (
           <CanvasRow
             key={canvas.id}
@@ -63,7 +60,10 @@ export function CanvasesSection({ activeId }: { activeId: string | null }) {
             renaming={canvas.id === editingId}
           />
         ))}
-      </Sidebar.CollapsibleGroupContent>
-    </Sidebar.CollapsibleGroup>
+      </Sidebar.GroupContent>
+      {loaded && list.length === 0 ? (
+        <Sidebar.Empty>No canvases yet</Sidebar.Empty>
+      ) : null}
+    </Sidebar.Group>
   );
 }

@@ -7,17 +7,13 @@ import type {
 } from "@shared/fish-contracts";
 import { clsx as cn } from "clsx";
 import { useEffect, useId, useRef, useState } from "react";
-import { SPECIES_ART, type SpeciesArt } from "./art";
-import {
-  type Avatar,
-  createAvatar,
-  faceFor,
-  type Pose,
-  restingEyes,
-  type Task,
-} from "./face";
+import { SPECIES_ART } from "./art";
+import type { SpeciesArt } from "./art";
+import { createAvatar, faceFor, restingEyes } from "./face";
+import type { Avatar, Pose, Task } from "./face";
+import { animate, reducedMotion } from "./ticker";
+import type { Rig } from "./ticker";
 import styles from "./styles.module.css";
-import { animate, type Rig, reducedMotion } from "./ticker";
 
 export { SPECIES_LABELS } from "./art";
 
@@ -33,6 +29,21 @@ export function fishMood(
 
 export function fishColorCss(color: FishColor): string {
   return `var(--ds-${color})`;
+}
+
+/** Spread on a container to retint its accent controls, focus rings and your bubbles in the fish's color. */
+export function fishAccent(color: FishColor) {
+  return {
+    "data-accent": color,
+    style: cssVars({
+      "--accent-hue": `var(--ds-${color})`,
+      "--accent-hue-tint": `var(--ds-${color}-tint)`,
+      "--accent-hue-border": `var(--ds-${color}-border)`,
+      "--accent-hue-contrast": `var(--ds-${color}-contrast)`,
+      "--message-accent": "var(--ds-accent)",
+      "--message-accent-foreground": "var(--ds-accent-contrast)",
+    }),
+  };
 }
 
 function taskOf(activity: FishPresence, mood: FishMood): Task | null {
@@ -55,7 +66,7 @@ function partTransform(
 
 function Stage({ art, task }: { art: SpeciesArt; task: Task | null }) {
   const id = useId();
-  const clipId = `fish-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const clipId = `fish-${id.replaceAll(/[^a-zA-Z0-9_-]/g, "")}`;
   const [rest] = useState(() => restingEyes(art.head, faceFor(task)));
   const svgRef = useRef<SVGSVGElement>(null);
   const bodyRef = useRef<SVGGElement>(null);

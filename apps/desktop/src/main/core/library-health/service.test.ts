@@ -7,14 +7,13 @@ import type {
   LibraryIntegrityRuntime,
   PayloadInspection,
 } from "../library-integrity";
-import {
-  createLibraryHealthService,
-  type HealthIndexReport,
-  type HealthSave,
-} from "./service";
+import { createLibraryHealthService } from "./service";
+import type { HealthIndexReport, HealthSave, HealthVideoSave } from "./service";
 import { createLibraryHealthStore } from "./store";
 
-const roots: string[] = [];
+function noop(): void {}
+
+const roots: Array<string> = [];
 
 afterEach(async () => {
   await Promise.all(
@@ -64,13 +63,30 @@ function healthy(id: string): HealthSave {
   ]);
 }
 
+function videoFailure(
+  id: string,
+  files: HealthVideoSave["files"],
+  error: string,
+): HealthVideoSave {
+  return {
+    id,
+    title: `Title ${id}`,
+    status: "complete",
+    files,
+    mediaType: "video",
+    rawJson: null,
+    videoDownload: { error, attempts: 5, maxAttempts: 5 },
+  };
+}
+
 async function fixture(
-  rows: HealthSave[],
+  rows: Array<HealthSave>,
   options: {
-    missing?: string[];
-    unreadable?: string[];
+    missing?: Array<string>;
+    unreadable?: Array<string>;
     index?: HealthIndexReport;
     gate?: Promise<void>;
+    videoFailures?: Array<HealthVideoSave>;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "pond-library-health-"));
@@ -117,7 +133,7 @@ async function fixture(
     },
   };
   const store = createLibraryHealthStore(() => join(root, "health"));
-  let now = 1_000;
+  let now = 1000;
   const create = () =>
     createLibraryHealthService({
       now: () => (now += 10),
@@ -125,20 +141,26 @@ async function fixture(
       integrityRuntime: runtime,
       listSaves: async () => rows,
       getSave: async (id) => byId.get(id) ?? null,
+      listVideoDownloadFailures: async () => options.videoFailures ?? [],
       verifyIndex: async () =>
         options.index ?? { orphans: [], missing: [], errors: {} },
       readCheck: store.read,
       writeCheck: store.write,
       media: async () => MEDIA,
+      folderExists: (id) => !options.index?.missing.includes(id),
     });
   return { root, missing, create, service: create() };
 }
 
 async function settled(service: ReturnType<typeof createLibraryHealthService>) {
-  await vi.waitFor(async () => {
-    const { job } = await service.overview();
-    expect(job?.status).not.toBe("running");
-  });
+  /** The check walks real files, which can take seconds on the Windows runner. */
+  await vi.waitFor(
+    async () => {
+      const { job } = await service.overview();
+      expect(job?.status).not.toBe("running");
+    },
+    { timeout: 10_000 },
+  );
   return service.overview();
 }
 
@@ -205,6 +227,83 @@ describe("Library Health check", () => {
     });
   });
 
+  it("doesn't treat Saves that legitimately have no original file as damaged", async () => {
+    const { service } = await fixture([
+      {
+        ...save("repo", [
+          file("article", "repo.html"),
+          file("avatar", "avatar.png"),
+          file("thumbnail", "repo.png_thumbnail.png", { custom: true }),
+        ]),
+        source: "github",
+      },
+      save("link", [
+        file("article", "link.html"),
+        file("source_icon", "source-icon.png"),
+        file("thumbnail", "link.png_thumbnail.png", { custom: true }),
+      ]),
+      { ...save("note", []), source: "local" },
+      {
+        ...save("clip", [
+          file("poster", "clip.mp4_poster.jpg"),
+          file("thumbnail", "clip.mp4_poster.jpg_thumbnail.png", {
+            custom: true,
+          }),
+        ]),
+        source: "youtube",
+      },
+    ]);
+    service.start();
+    const { check } = await settled(service);
+    expect(check?.counts["invalid-content"]).toBe(0);
+    expect(
+      check?.issues.filter((issue) => issue.kind === "invalid-content"),
+    ).toEqual([]);
+  });
+
+  it("keeps exhausted video downloads as live findings outside the file check", async () => {
+    const stopped = videoFailure(
+      "stopped",
+      [file("poster", "stopped.mp4_poster.jpg")],
+      "fetch-video-ytdlp: no video produced for stopped",
+    );
+    const failures = [
+      stopped,
+      videoFailure(
+        "downloaded",
+        [file("video", "downloaded.mp4")],
+        "fetch-video-ytdlp: old failure",
+      ),
+      {
+        ...videoFailure(
+          "ingesting",
+          [file("poster", "ingesting.mp4_poster.jpg")],
+          "fetch-video-ytdlp: retrying",
+        ),
+        status: "ingesting" as const,
+      },
+    ];
+    const { service } = await fixture([], { videoFailures: failures });
+
+    const first = await service.overview();
+
+    expect(first.missingVideos).toEqual([
+      {
+        saveId: "stopped",
+        title: "Title stopped",
+        expected: 1,
+        found: 0,
+        error: "fetch-video-ytdlp: no video produced for stopped",
+        attempts: 5,
+        maxAttempts: 5,
+      },
+    ]);
+
+    stopped.status = "ingesting";
+    const next = await service.overview();
+    expect(next.missingVideos).toEqual([]);
+  });
+
   it("leaves Saves whose download didn't finish to Downloads", async () => {
     const { service } = await fixture(
       [
@@ -235,7 +334,7 @@ describe("Library Health check", () => {
   });
 
   it("keeps the last result when you cancel a check", async () => {
-    let release = () => {};
+    let release: () => void = noop;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -278,7 +377,7 @@ describe("Library Health check", () => {
   });
 
   it("caps the stored list but not the count", async () => {
-    const rows = Array.from({ length: 2_001 }, (_, index) =>
+    const rows = Array.from({ length: 2001 }, (_, index) =>
       save(`s${index}`, [file("image", `s${index}.png`)]),
     );
     const { service } = await fixture(rows, {
@@ -286,8 +385,8 @@ describe("Library Health check", () => {
     });
     service.start();
     const { check } = await settled(service);
-    expect(check?.counts["invalid-content"]).toBe(2_001);
-    expect(check?.issues).toHaveLength(2_000);
+    expect(check?.counts["invalid-content"]).toBe(2001);
+    expect(check?.issues).toHaveLength(2000);
   });
 });
 

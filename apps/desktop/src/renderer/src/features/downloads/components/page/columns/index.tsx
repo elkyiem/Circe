@@ -1,4 +1,4 @@
-import { sourceLabel } from "@pond/schema/sources";
+import { IconFileExport, IconFolderImport } from "@pond/icons";
 import { Tooltip } from "@pond/ui";
 import type { RenderRowArgs, TableColumn } from "@pond/ui/data-table";
 import type { DownloadActivity } from "@shared/download-activity";
@@ -9,16 +9,22 @@ import { BrandTile } from "@/features/sources";
 import { formatBytes, formatDuration } from "@/shared/lib/format";
 import { relativeTimeFromMs } from "@/shared/lib/relative-time";
 import { describeDownloadActivity } from "../../../lib/download-progress";
+import {
+  TRANSFER_LABELS,
+  transferActive,
+  transferStatusLabel,
+} from "../../../lib/transfer-rows";
 import { downloadBrandSource } from "../brand";
 import { DownloadContextMenu } from "../context-menu";
 import {
-  type DownloadTableStatus,
   downloadStatusLabel,
   downloadTableStatus,
   isDownloadProcessing,
   isDownloadStopped,
 } from "../status";
+import type { DownloadTableStatus } from "../status";
 import { downloadStatusReason } from "../status-reason";
+import { TransferContextMenu } from "../transfer-menu";
 import styles from "./styles.module.css";
 
 export interface DownloadViewRow extends DownloadRow {
@@ -103,35 +109,55 @@ function StatusGlyph({ status }: { status: DownloadTableStatus }) {
   );
 }
 
+function LeadIcon({ row }: { row: DownloadViewRow }) {
+  if (!row.transfer) {
+    return (
+      <BrandTile source={downloadBrandSource(row.source, row.url)} size={18} />
+    );
+  }
+  const { kind } = row.transfer.request;
+  return (
+    <span className={styles.kind} title={TRANSFER_LABELS[kind]}>
+      {kind.startsWith("export_") ? <IconFileExport /> : <IconFolderImport />}
+    </span>
+  );
+}
+
 function NameCell({ row }: { row: DownloadViewRow }) {
   const title = row.name.trim() || row.url.trim() || "Untitled save";
   return (
     <span className={styles.lead}>
-      <span className={styles.name} title={title}>
+      <LeadIcon row={row} />
+      <span
+        className={styles.name}
+        title={row.transfer?.request.destination ?? title}
+      >
         {title}
       </span>
     </span>
   );
 }
 
-function SourceCell({ row }: { row: DownloadViewRow }) {
-  const source = downloadBrandSource(row.source, row.url);
+function rowStatusLabel(row: DownloadViewRow): string {
   return (
-    <span className={styles.source}>
-      <BrandTile source={source} size={18} />
-      <span className={styles.label}>{sourceLabel(source)}</span>
-    </span>
+    (row.transfer && transferStatusLabel(row.transfer)) ||
+    downloadStatusLabel(row, row.paused)
   );
 }
 
 function StatusCell({ row }: { row: DownloadViewRow }) {
   const status = downloadTableStatus(row, row.paused);
-  const label = downloadStatusLabel(row, row.paused);
-  const reason = downloadStatusReason(row, {
-    paused: row.paused,
-    gate: row.gate,
-    now: Date.now(),
-  });
+  const label = rowStatusLabel(row);
+  const now = useDownloadClock(
+    !row.transfer && (row.status === "retrying" || row.status === "parked"),
+  );
+  const reason = row.transfer
+    ? row.error
+    : downloadStatusReason(row, {
+        paused: row.paused,
+        gate: row.gate,
+        now,
+      });
   const content = (
     <span className={styles.status}>
       <span className={styles.mark} data-status={status}>
@@ -218,8 +244,9 @@ function AddedCell({ row }: { row: DownloadViewRow }) {
 }
 
 function receivingTransfer(row: DownloadViewRow) {
-  if (row.status !== "running" || row.activity?.state !== "running")
+  if (row.status !== "running" || row.activity?.state !== "running") {
     return null;
+  }
   return (
     row.activity.transfers.find((transfer) => transfer.state === "receiving") ??
     null
@@ -233,11 +260,24 @@ function MetricCell({ value }: { value: string }) {
 }
 
 function SizeCell({ row }: { row: DownloadViewRow }) {
+  if (row.transfer) {
+    return (
+      <MetricCell
+        value={
+          row.transfer.bytes > 0
+            ? formatBytes(row.transfer.bytes)
+            : EMPTY_METRIC
+        }
+      />
+    );
+  }
   const transfer = receivingTransfer(row);
-  if (transfer?.receivedBytes == null)
+  if (transfer?.receivedBytes === undefined) {
     return <MetricCell value={EMPTY_METRIC} />;
-  if (!transfer.totalBytes || transfer.totalBytes <= 0)
+  }
+  if (!transfer.totalBytes || transfer.totalBytes <= 0) {
     return <MetricCell value={formatBytes(transfer.receivedBytes)} />;
+  }
   return (
     <MetricCell
       value={`${formatBytes(transfer.receivedBytes)} / ${formatBytes(transfer.totalBytes)}`}
@@ -258,7 +298,7 @@ function RemainingCell({ row }: { row: DownloadViewRow }) {
   return (
     <MetricCell
       value={
-        seconds == null || !Number.isFinite(seconds)
+        seconds === undefined || !Number.isFinite(seconds)
           ? EMPTY_METRIC
           : formatDuration(seconds)
       }
@@ -267,19 +307,27 @@ function RemainingCell({ row }: { row: DownloadViewRow }) {
 }
 
 function elapsedMs(row: DownloadViewRow, now: number): number | null {
-  if (row.status === "running" && row.activity?.state === "running")
+  if (row.transfer && transferActive(row.transfer)) {
+    return Math.max(0, now - row.transfer.startedAt);
+  }
+  if (row.status === "running" && row.activity?.state === "running") {
     return Math.max(0, now - row.activity.startedAt);
-  if (row.durationMs != null && row.durationMs >= 0) return row.durationMs;
+  }
+  if (row.durationMs !== null && row.durationMs >= 0) {
+    return row.durationMs;
+  }
   return null;
 }
 
 function ElapsedCell({ row }: { row: DownloadViewRow }) {
-  const running = row.status === "running" && row.activity?.state === "running";
+  const running =
+    row.status === "running" &&
+    (row.activity?.state === "running" || row.transfer !== undefined);
   const now = useDownloadClock(Boolean(running));
   const ms = elapsedMs(row, now);
   return (
     <MetricCell
-      value={ms == null ? EMPTY_METRIC : formatDuration(ms / 1_000)}
+      value={ms === null ? EMPTY_METRIC : formatDuration(ms / 1000)}
     />
   );
 }
@@ -295,12 +343,22 @@ function activeTransfer(row: DownloadViewRow) {
 }
 
 function FilesCell({ row }: { row: DownloadViewRow }) {
+  if (row.transfer?.total) {
+    return (
+      <MetricCell
+        value={`${row.transfer.completed} of ${row.transfer.total}`}
+      />
+    );
+  }
   const transfer = activeTransfer(row);
-  if (!transfer) return <MetricCell value={EMPTY_METRIC} />;
-  if (transfer.fileCount && transfer.fileCount > 1)
+  if (!transfer) {
+    return <MetricCell value={EMPTY_METRIC} />;
+  }
+  if (transfer.fileCount && transfer.fileCount > 1) {
     return (
       <MetricCell value={`${transfer.fileIndex} of ${transfer.fileCount}`} />
     );
+  }
   return <MetricCell value="1" />;
 }
 
@@ -344,7 +402,7 @@ function ErrorCell({ row }: { row: DownloadViewRow }) {
   );
 }
 
-export const downloadsColumns: TableColumn<DownloadViewRow>[] = [
+export const downloadsColumns: Array<TableColumn<DownloadViewRow>> = [
   {
     id: "name",
     header: "Name",
@@ -355,19 +413,10 @@ export const downloadsColumns: TableColumn<DownloadViewRow>[] = [
     cell: (row) => <NameCell row={row} />,
   },
   {
-    id: "source",
-    header: "Source",
-    sortLabel: "Source",
-    accessor: (row) => sourceLabel(downloadBrandSource(row.source, row.url)),
-    width: "140px",
-    reorderable: true,
-    cell: (row) => <SourceCell row={row} />,
-  },
-  {
     id: "stage",
     header: "Status",
     sortLabel: "Status",
-    accessor: (row) => downloadStatusLabel(row, row.paused),
+    accessor: (row) => rowStatusLabel(row),
     width: "minmax(140px, 1fr)",
     reorderable: true,
     cell: (row) => <StatusCell row={row} />,
@@ -482,6 +531,20 @@ export function DownloadQueueRow({
   const running = row.status === "running";
   const now = useDownloadClock(running && row.activity?.state === "running");
   const measured = measuredActivity(row, now);
+  if (row.transfer) {
+    return (
+      <TransferContextMenu job={row.transfer}>
+        <div
+          {...rowProps}
+          className={`${rowProps.className} ${styles.row}`}
+          data-status={row.status}
+          data-moving={running || undefined}
+        >
+          {cells}
+        </div>
+      </TransferContextMenu>
+    );
+  }
   return (
     <DownloadContextMenu row={row}>
       <div

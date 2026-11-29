@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openExtensionAuth } from "./extension-auth";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(async () => {
   for (const path of directories.splice(0))
     await rm(path, { recursive: true, force: true });
@@ -42,9 +42,15 @@ describe("Circé extension credentials", () => {
     const bytes = await readFile(test.path, "utf8");
     expect(bytes).not.toContain(input.key);
     expect(bytes).not.toContain(pair.token);
-    if (process.platform !== "win32")
-      expect((await stat(test.path)).mode & 0o777).toBe(0o600);
   });
+  it.skipIf(process.platform === "win32")(
+    "writes the credential store with owner-only permissions",
+    async () => {
+      const test = await fixture();
+      expect(await test.auth.pair(input)).not.toBeNull();
+      expect((await stat(test.path)).mode & 0o777).toBe(0o600);
+    },
+  );
   it("binds extension identity, address and Library, and survives a host restart", async () => {
     const test = await fixture();
     const pair = await test.auth.pair(input);

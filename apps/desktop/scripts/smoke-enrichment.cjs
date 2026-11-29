@@ -3,7 +3,7 @@ const { app, BrowserWindow } = require("electron");
 app.commandLine.appendSwitch("use-mock-keychain");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const sharp = require("sharp");
 const sandbox = process.env.POND_SANDBOX;
 if (!sandbox) throw new Error("Run this check through pnpm smoke:enrichment.");
@@ -15,7 +15,7 @@ process.on("unhandledRejection", fail);
 const errors = [];
 const timer = setTimeout(
   () => fail(new Error("Enrichment integration exceeded300seconds.")),
-  300000,
+  300_000,
 );
 function fail(error) {
   if (finished) return;
@@ -24,12 +24,14 @@ function fail(error) {
   console.error("ENRICHMENT_SMOKE_FAILED", error);
   app.exit(1);
 }
-async function waitFor(read, predicate, label, timeout = 180000) {
+async function waitFor(read, predicate, label, timeout = 180_000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await read();
     if (predicate(value)) return value;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
   }
   throw new Error(`Timed out: ${label}`);
 }
@@ -85,7 +87,7 @@ async function run(contents) {
   const info = await query(contents, "library.info");
   const ids = [];
   for (let index = 0; index < 3; index++) {
-    const path = join(sandbox, `sample-${index}.png`);
+    const path = nodePath.join(sandbox, `sample-${index}.png`);
     await sharp({
       create: {
         width: 320,
@@ -114,7 +116,7 @@ async function run(contents) {
     async () => contents.isDestroyed(),
     Boolean,
     "client closure",
-    10000,
+    10_000,
   );
   const owner = await waitFor(
     async () => owners()[0],
@@ -134,7 +136,7 @@ async function run(contents) {
     assert.ok(row.sensitiveScore >= 0 && row.sensitiveScore <= 1);
     const sidecar = JSON.parse(
       readFileSync(
-        join(info.path, "items", `${row.id}.info`, "enrichment.json"),
+        nodePath.join(info.path, "items", `${row.id}.info`, "enrichment.json"),
         "utf8",
       ),
     );

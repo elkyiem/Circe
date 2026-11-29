@@ -1,12 +1,13 @@
 import prettyBytes from "pretty-bytes";
 import prettyMs from "pretty-ms";
+import { systemLocale } from "./system-locale";
 
-const numberFormatter = new Intl.NumberFormat(undefined, {
+const numberFormatter = new Intl.NumberFormat(systemLocale, {
   useGrouping: true,
   maximumFractionDigits: 0,
 });
 
-const compactFormatter = new Intl.NumberFormat(undefined, {
+const compactFormatter = new Intl.NumberFormat(systemLocale, {
   notation: "compact",
   compactDisplay: "short",
   maximumFractionDigits: 1,
@@ -18,7 +19,14 @@ export function formatNumber(n: number): string {
 }
 
 export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "-";
+  if (
+    bytes === null ||
+    bytes === undefined ||
+    !Number.isFinite(bytes) ||
+    bytes < 0
+  ) {
+    return "-";
+  }
   return prettyBytes(bytes, { binary: true });
 }
 
@@ -48,12 +56,12 @@ export function formatDuration(sec: number): string {
   });
 }
 
-const tsTime = new Intl.DateTimeFormat(undefined, {
+const tsTime = new Intl.DateTimeFormat(systemLocale, {
   hour: "numeric",
   minute: "2-digit",
 });
 
-const tsDate = new Intl.DateTimeFormat(undefined, {
+const tsDate = new Intl.DateTimeFormat(systemLocale, {
   month: "short",
   day: "numeric",
   year: "numeric",
@@ -86,4 +94,11 @@ export function formatAbsolute(
   const hh = String(d.getHours()).padStart(2, "0");
   const mi = String(d.getMinutes()).padStart(2, "0");
   return `${yyyy}/${mm}/${dd} ${hh}:${mi}`;
+}
+
+export function formatDayMonth(value: number): string {
+  const d = new Date(value);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}`;
 }

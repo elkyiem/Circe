@@ -1,3 +1,5 @@
+import { isHTMLTag } from "@pond/ui/dom";
+
 /** Observe the replay engine's current documents and open shadow roots without polling. */
 export function observeReplayLinks(input: {
   document: Document;
@@ -8,8 +10,8 @@ export function observeReplayLinks(input: {
   let scheduled = false;
   let observed = new WeakSet<ParentNode>();
   let frames = new WeakSet<HTMLIFrameElement>();
-  const observers: MutationObserver[] = [];
-  const listeners: (() => void)[] = [];
+  const observers: Array<MutationObserver> = [];
+  const listeners: Array<() => void> = [];
   const definitions = new Set<string>();
 
   function scan(root: Document | ShadowRoot) {
@@ -21,18 +23,12 @@ export function observeReplayLinks(input: {
       observers.push(observer);
       if (!("host" in root)) {
         const doc = root;
-        /** SAFETY: each same-origin Document has its own standard DOM constructors. */
-        const realm = doc.defaultView as
-          | (Window & Pick<typeof globalThis, "HTMLAnchorElement">)
-          | null;
         const click = (event: MouseEvent) => {
-          if (!realm || event.defaultPrevented || event.button !== 0) return;
+          if (event.defaultPrevented || event.button !== 0) return;
+          /** Replay documents are other realms, so the tag name identifies anchors. */
           const anchor = event
             .composedPath()
-            .find(
-              (node): node is HTMLAnchorElement =>
-                node instanceof realm.HTMLAnchorElement,
-            );
+            .find((node): node is HTMLAnchorElement => isHTMLTag(node, "a"));
           const href = anchor?.getAttribute("href");
           if (!anchor || !href || href.startsWith("#")) return;
           const url = input.resolve(anchor.href);
@@ -46,12 +42,7 @@ export function observeReplayLinks(input: {
     }
     for (const element of root.querySelectorAll("*")) {
       if (element.shadowRoot) scan(element.shadowRoot);
-      const doc = element.ownerDocument;
-      /** SAFETY: a same-origin document exposes its own standard iframe constructor. */
-      const realm = doc.defaultView as
-        | (Window & Pick<typeof globalThis, "HTMLIFrameElement">)
-        | null;
-      if (realm && element instanceof realm.HTMLIFrameElement) {
+      if (isHTMLTag(element, "iframe")) {
         if (!frames.has(element)) {
           frames.add(element);
           element.addEventListener("load", refresh);

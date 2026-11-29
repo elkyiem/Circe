@@ -23,6 +23,7 @@ import {
 import { hasUserTitle } from "../../core/user-metadata";
 import { openSavedFile } from "../../lib/open-saved-file";
 import { resolveSaveFilePath, safeHandle } from "../helpers";
+import { assertRendererTransactions } from "../renderer-transactions";
 
 const UndoStepIdSchema = z.string().min(1).max(64);
 
@@ -45,7 +46,9 @@ export function registerAppHandlers(): void {
           .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
           .join(" ");
       }
-    } catch {}
+    } catch {
+      /** `userInfo` throws for a user with no passwd entry; the default name stands. */
+    }
     return {
       name: "pond",
       version: app.getVersion(),
@@ -58,29 +61,34 @@ export function registerAppHandlers(): void {
 
   safeHandle(IPC.tx, (_, tx: Transaction) =>
     withMutationScope(async () => {
+      assertRendererTransactions([tx]);
       if (
         tx.kind === "update" &&
         tx.model === "save" &&
         tx.patch.title !== undefined &&
         !tx.titleLock
-      )
+      ) {
         tx.titleLock = { before: hasUserTitle(tx.id), after: true };
+      }
       const action = await executeTransaction(tx);
       recordForUndo(tx);
       return action;
     }),
   );
 
-  safeHandle(IPC.txBatch, (_, txs: Transaction[]) =>
+  safeHandle(IPC.txBatch, (_, txs: Array<Transaction>) =>
     withMutationScope(async () => {
-      for (const tx of txs)
+      assertRendererTransactions(txs);
+      for (const tx of txs) {
         if (
           tx.kind === "update" &&
           tx.model === "save" &&
           tx.patch.title !== undefined &&
           !tx.titleLock
-        )
+        ) {
           tx.titleLock = { before: hasUserTitle(tx.id), after: true };
+        }
+      }
       const actions = await executeBatch(txs);
       recordBatchForUndo(txs);
       return actions;
@@ -122,8 +130,8 @@ export function registerAppHandlers(): void {
       }
       await shell.openExternal(parsed.toString());
       return { ok: true };
-    } catch (err) {
-      log.warn("[pond ipc] openExternal failed", err);
+    } catch (error) {
+      log.warn("[pond ipc] openExternal failed", error);
       return { ok: false };
     }
   });

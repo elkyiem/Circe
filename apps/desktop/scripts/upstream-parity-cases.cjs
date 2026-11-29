@@ -2,9 +2,10 @@ const assert = require("node:assert/strict");
 const { createHash, randomUUID } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const JSZip = require("jszip");
 const sharp = require("sharp");
+const { createNavigation } = require("./e2e/navigation.cjs");
 const { parityScenario } = require("./e2e/parity-scenario.cjs");
 
 /** The same fixture package and renderer actions exercise native preload and HTTP. */
@@ -25,12 +26,14 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       `window.pond.query(${JSON.stringify(name)}, ${JSON.stringify(params)})`,
     );
   };
-  const waitFor = async (expression, timeout = 20000) => {
+  const waitFor = async (expression, timeout = 20_000) => {
     const start = Date.now();
     while (!(await run(expression))) {
       if (Date.now() - start > timeout)
         throw new Error(`Timed out: ${expression}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
     }
   };
   const nonce = randomUUID();
@@ -45,7 +48,9 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       `<!doctype html><title>Linked page ${nonce}</title><article><h1>Linked page ${nonce}</h1><p>Offline Are.na Link conversion verification.</p></article>`,
     );
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const linked = `http://127.0.0.1:${server.address().port}/article`;
   const zip = new JSZip();
   const stamp = "2026-10-01T12:00:00.000Z";
@@ -141,7 +146,7 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
   });
   const videoSourceId = `video-${nonce}`;
   const videoBytes = readFileSync(
-    join(__dirname, "../test/fixtures/web/video.mp4"),
+    nodePath.join(__dirname, "../test/fixtures/web/video.mp4"),
   );
   const videoFilename = "clip #100% ?.mp4";
   const videoPath = `files/${videoSourceId}/${videoFilename}`;
@@ -187,7 +192,7 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       exportedFiles,
     }),
   );
-  const archive = join(directory, `parity-${nonce}.pondpack.zip`);
+  const archive = nodePath.join(directory, `parity-${nonce}.pondpack.zip`);
   writeFileSync(archive, await zip.generateAsync({ type: "nodebuffer" }));
   const mark = async (selector, predicate) => {
     await waitFor(
@@ -202,13 +207,6 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
     mark(
       selector,
       `node.textContent.trim() === ${JSON.stringify(label)} || Array.from(node.querySelectorAll('span')).some(span=>span.textContent.trim()===${JSON.stringify(label)})`,
-    );
-  const nav = async (label) =>
-    click(
-      await textControl(
-        '[role=navigation][aria-label="Settings"] button',
-        label,
-      ),
     );
   let result;
   try {
@@ -230,7 +228,7 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       exportedFiles,
     });
     assert.equal(imported.ok, true, JSON.stringify(imported));
-    const rows = await query("saves.list", { limit: 10000 });
+    const rows = await query("saves.list", { limit: 10_000 });
     const original = rows.find((row) => row.sourceId === saves[0].sourceId);
     const batch = rows.find((row) => row.sourceId === saves[1].sourceId);
     const arena = rows.find((row) => row.sourceId === arenaSourceId);
@@ -270,7 +268,7 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       await waitFor(
         `window.pond.query('saves.list', {limit:10000}).then(rows => (() => { const slides=rows.filter(row => row.title===${JSON.stringify(name)}); return slides.length===3 && slides.every(row=>row.status==='complete' && row.files.filter(file=>file.kind==='image').length===1); })())`,
       );
-      const slides = (await query("saves.list", { limit: 10000 })).filter(
+      const slides = (await query("saves.list", { limit: 10_000 })).filter(
         (row) => row.title === name,
       );
       assert.equal(slides.length, 3);
@@ -299,7 +297,7 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       "the split carousel is listed under Split Posts",
     );
     assert.equal(
-      (await query("saves.list", { limit: 10000 })).filter(
+      (await query("saves.list", { limit: 10_000 })).filter(
         (row) => row.title === title,
       ).length,
       3,
@@ -395,9 +393,13 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
     await click("[data-save-details] video");
     await waitFor("document.querySelector('[data-save-details] video').paused");
     await click('[aria-label="Back"]');
-    await click("[data-library-menu]");
-    await click(await textControl('[role="menuitem"]', "Settings"));
-    await nav("Images");
+    // In the browser, Back is a history traversal; let it land before navigating again.
+    await waitFor("!document.querySelector('[data-save-details] video')");
+    // Since Pond 2.8.3.1 every Settings section is a route; the library menu no longer lists Settings.
+    await createNavigation({ run, waitFor, click }).navigate(
+      "/settings/images",
+      "document.body.innerText.includes('Split Existing Saves')",
+    );
     await waitFor("document.body.innerText.includes('Split Existing Saves')");
     await click(await textControl("button", "Split"));
     await waitFor(
@@ -428,8 +430,8 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       `window.pond.query('settings.get',{}).then(value=>value.imageDownload.splitPosts===${!beforeSplit})`,
     );
     await snapshot(`${mode}-images-settings`);
-    await nav("Storage");
-    await waitFor(
+    await createNavigation({ run, waitFor, click }).navigate(
+      "/settings/storage",
       "document.body.innerText.includes('Archive Web Pages Automatically')",
     );
     const archiveSwitch = await mark(
@@ -452,11 +454,11 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
     await click(await textControl("button", "Convert"));
     await waitFor(
       `window.pond.query('saves.get',{id:${JSON.stringify(arena.id)}}).then(save=>save.url===${JSON.stringify(linked)} && save.status==='complete')`,
-      60000,
+      60_000,
     );
     await waitFor(
       "window.pond.query('arenaLinks.status',{}).then(value=>value.pending===0 && !value.running)",
-      60000,
+      60_000,
     );
     const progress = await run("window.__upstreamProgress");
     assert.ok(
@@ -489,7 +491,7 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
     for (const name of parityScenario.queries)
       assert.ok(observed.has(name), `parity did not exercise ${name}`);
     writeFileSync(
-      join(directory, `${mode}-upstream-parity.json`),
+      nodePath.join(directory, `${mode}-upstream-parity.json`),
       JSON.stringify(result, null, 2),
     );
     console.log("UPSTREAM_PARITY_PASSED", mode, JSON.stringify(result));
@@ -498,7 +500,9 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
       storage: originalPrefs.storage,
       enrichment: originalPrefs.enrichment,
     });
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   }
   return result;
 };

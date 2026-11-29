@@ -44,10 +44,10 @@ exports.downloadsCases = [
       await type("not a link");
       // Enter submits the dialog's form; a synthetic keyDown has no implicit submit.
       await run(
-        "(() => { document.querySelector('[data-page=\\\"link\\\"] form').requestSubmit(); return true; })()",
+        String.raw`(() => { document.querySelector('[data-page=\"link\"] form').requestSubmit(); return true; })()`,
       );
       await waitFor(
-        'document.querySelector(\'[data-page=\\"link\\"]\').innerText.includes("That\'s not a link.")',
+        String.raw`document.querySelector('[data-page=\"link\"]').innerText.includes("That's not a link.")`,
       );
       await run(
         '(() => { const field = document.querySelector(\'[data-page="link"] [aria-label="Link"]\'); field.select(); return true; })()',
@@ -56,10 +56,10 @@ exports.downloadsCases = [
       await type("ftp://example.invalid/clip.mp4");
       // Enter submits the dialog's form; a synthetic keyDown has no implicit submit.
       await run(
-        "(() => { document.querySelector('[data-page=\\\"link\\\"] form').requestSubmit(); return true; })()",
+        String.raw`(() => { document.querySelector('[data-page=\"link\"] form').requestSubmit(); return true; })()`,
       );
       await waitFor(
-        'document.querySelector(\'[data-page=\\"link\\"]\').innerText.includes("That\'s not a link.")',
+        String.raw`document.querySelector('[data-page=\"link\"]').innerText.includes("That's not a link.")`,
       );
       await controls.snapshot(`${controls.mode}-download-dialog`);
       await press("Escape");

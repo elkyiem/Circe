@@ -4,42 +4,48 @@ import { Dialog } from "@pond/ui";
 import type { FishSummary } from "@shared/fish-contracts";
 import type { QueueSummary } from "@shared/queue-contracts";
 import type { LibrarySidebarCounts } from "@shared/sidebar-counts";
-import type { WirePrefsPatch } from "@shared/wire";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { createRoute, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { vi } from "vitest";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { createLibraryTestRouter } from "@/app/test/library-router";
+import type { LibraryTestRouter } from "@/app/test/library-router";
 import { folders } from "@/features/library/state/folders";
 import { libraryChrome } from "@/features/library/state/library-chrome";
 import { savedViews } from "@/features/library/state/saved-views";
 import { resetFilters } from "@/features/library/state/view-store";
+import { startViewUrlSync } from "@/features/library/state/view-url";
 import type { SaveDragDataTransfer } from "@/features/saves";
 import { selection } from "@/features/saves/navigation";
 import { ToastHost } from "@/shared/components/toast-host";
-import { setAppRouter } from "@/shared/lib/app-router";
-import { FolderSidebar } from ".";
+import { bridge } from "@/shared/test/pond-bridge";
+import type { QueryHandlers } from "@/shared/test/pond-bridge";
+import { FolderRail, FolderSidebar } from ".";
 
-interface SavedViewFixtures {
-  current: SavedView[];
+function RailAndSidebar() {
+  return (
+    <>
+      <FolderRail />
+      <FolderSidebar />
+    </>
+  );
 }
 
-interface FolderFixtures {
-  current: Folder[];
+interface SidebarFixtures {
+  folders: Array<Folder>;
+  savedViews: Array<SavedView>;
+  fish: Array<FishSummary>;
+  sidebarCounts: LibrarySidebarCounts;
+  queueSummary: QueueSummary;
 }
 
-interface FishFixtures {
-  current: FishSummary[];
-}
-
-interface QueueSummaryFixtures {
-  current: QueueSummary;
+interface SidebarFixturePatch {
+  folders?: Array<Folder>;
+  savedViews?: Array<SavedView>;
+  fish?: Array<FishSummary>;
+  sidebarCounts?: Partial<LibrarySidebarCounts>;
+  queueSummary?: Partial<QueueSummary>;
 }
 
 function emptyQueueSummary(): QueueSummary {
@@ -70,53 +76,93 @@ function emptySidebarCounts(): LibrarySidebarCounts {
   };
 }
 
-export const savedViewList: SavedViewFixtures = { current: [] };
-export const folderList: FolderFixtures = { current: [] };
-export const fishList: FishFixtures = { current: [] };
-export const sidebarCounts = {
-  current: emptySidebarCounts(),
-};
-export const queueSummary: QueueSummaryFixtures = {
-  current: emptyQueueSummary(),
-};
+function emptyFixtures(): SidebarFixtures {
+  return {
+    folders: [],
+    savedViews: [],
+    fish: [],
+    sidebarCounts: emptySidebarCounts(),
+    queueSummary: emptyQueueSummary(),
+  };
+}
 
+let fixtures = emptyFixtures();
 let storedPrefs = PrefsSchema.parse({});
-export const pondQuery = vi.fn(async (name: string, patch?: WirePrefsPatch) => {
-  if (name === "saves.sidebarCounts") return sidebarCounts.current;
-  if (name === "queue.summary") return queueSummary.current;
-  if (name === "savedViews.list") return savedViewList.current;
-  if (name === "accounts.list") return { accounts: [] };
-  if (name === "watches.list") return { watches: [] };
-  if (name === "tags.list" || name === "tagGroups.list") return [];
-  if (name === "canvases.list") return [];
-  if (name === "fish.list") return fishList.current;
-  if (name === "folders.list") return folderList.current;
-  if (name === "folders.create") return folder("Untitled");
-  if (name === "folders.memberships") return [];
-  if (name === "folders.metadata.get")
-    return {
-      folderId: "folder",
+
+function sidebarQueries(): QueryHandlers {
+  return {
+    "saves.sidebarCounts": () => fixtures.sidebarCounts,
+    "queue.summary": () => fixtures.queueSummary,
+    "savedViews.list": () => fixtures.savedViews,
+    "savedViews.create": () => ({ ok: true, id: "created" }),
+    "savedViews.update": () => ({ ok: true }),
+    "savedViews.rename": () => ({ ok: true }),
+    "savedViews.delete": () => ({ ok: true }),
+    "savedViews.reorder": () => ({ ok: true }),
+    "accounts.list": () => ({ accounts: [] }),
+    "watches.list": () => ({ watches: [] }),
+    "tags.list": () => [],
+    "tagGroups.list": () => [],
+    "canvases.list": () => [],
+    "fish.list": () => fixtures.fish,
+    "fish.sections": () => [],
+    "folders.list": () => fixtures.folders,
+    "folders.memberships": () => [],
+    "folders.create": ({ name, parentId }) => folder(name, parentId ?? null),
+    "folders.rename": () => ({ ok: true }),
+    "folders.setColor": () => ({ ok: true }),
+    "folders.delete": () => ({ ok: true }),
+    "folders.move": () => ({ ok: true, undoId: null }),
+    "folders.moveBatch": () => ({ ok: true, undoId: null }),
+    "folders.assign": () => ({ ok: true, undoId: null }),
+    "folders.addSaves": () => ({ ok: true, undoId: null }),
+    "folders.downloading": () => ({ count: 0 }),
+    "folders.metadata.get": ({ folderId }) => ({
+      folderId,
       description: null,
       externalLink: "https://example.com/project",
-    };
-  if (name === "library.info")
-    return { path: "/tmp/My Pond.pond", name: "My Pond" };
-  if (name === "library.recent") return [];
-  if (name === "settings.getPrefs") return storedPrefs;
-  if (name === "settings.setPrefs") {
-    const updates = new Map(Object.entries(patch ?? {}));
-    storedPrefs = PrefsSchema.parse(
-      Object.fromEntries(
-        Object.entries(storedPrefs).map(([section, value]) => [
-          section,
-          { ...value, ...updates.get(section) },
-        ]),
-      ),
-    );
-    return { ok: true, prefs: storedPrefs };
-  }
-  return { ok: true };
-});
+    }),
+    "folders.metadata.set": () => ({ ok: true }),
+    "library.info": () => ({
+      path: "/tmp/My Pond.pond",
+      name: "My Pond",
+      icon: null,
+      mark: null,
+      accent: null,
+    }),
+    "library.recent": () => [],
+    "libraryHealth.overview": () => ({
+      check: null,
+      job: null,
+      media: {
+        state: "idle",
+        prepared: 0,
+        remaining: 0,
+        currentTitle: null,
+        pauseReason: null,
+        lastError: null,
+        pendingPosters: 0,
+        activeSaveIds: [],
+        discovering: false,
+        failures: [],
+      },
+      missingVideos: [],
+    }),
+    "settings.getPrefs": () => storedPrefs,
+    "settings.setPrefs": (patch) => {
+      const updates = new Map(Object.entries(patch ?? {}));
+      storedPrefs = PrefsSchema.parse(
+        Object.fromEntries(
+          Object.entries(storedPrefs).map(([section, value]) => [
+            section,
+            { ...value, ...updates.get(section) },
+          ]),
+        ),
+      );
+      return { ok: true, prefs: storedPrefs };
+    },
+  };
+}
 
 export function folder(name: string, parentId: string | null = null): Folder {
   return {
@@ -150,13 +196,13 @@ export function savedView(
 }
 
 interface FolderTransfer extends SaveDragDataTransfer {
-  types: string[];
+  types: Array<string>;
   dropEffect: string;
 }
 
 export function folderTransfer(id = ""): FolderTransfer {
   const data = new Map<string, string>();
-  const types: string[] = [];
+  const types: Array<string> = [];
   if (id) {
     data.set("application/x-pond-folder", id);
     types.push("application/x-pond-folder");
@@ -188,6 +234,8 @@ export function fireDrag(
 export function createFolderSidebarHarness() {
   let host: HTMLDivElement | null = null;
   let root: Root | null = null;
+  let router: LibraryTestRouter | null = null;
+  let stopViewUrlSync: (() => void) | null = null;
 
   function getHost(): HTMLDivElement {
     if (!host) throw new Error("Sidebar harness isn't set up");
@@ -198,33 +246,31 @@ export function createFolderSidebarHarness() {
     get host() {
       return getHost();
     },
+    get router(): LibraryTestRouter {
+      if (!router) throw new Error("Sidebar harness isn't mounted");
+      return router;
+    },
+    /** Replaces the Library the sidebar reads; counts and queue summary merge into the current values. */
+    set(patch: SidebarFixturePatch): void {
+      fixtures = {
+        folders: patch.folders ?? fixtures.folders,
+        savedViews: patch.savedViews ?? fixtures.savedViews,
+        fish: patch.fish ?? fixtures.fish,
+        sidebarCounts: { ...fixtures.sidebarCounts, ...patch.sidebarCounts },
+        queueSummary: { ...fixtures.queueSummary, ...patch.queueSummary },
+      };
+    },
+    get fixtures(): SidebarFixtures {
+      return fixtures;
+    },
     async setup(): Promise<void> {
       storedPrefs = PrefsSchema.parse({});
-      libraryChrome.setNav({ kind: "all" });
+      fixtures = emptyFixtures();
+      libraryChrome.setSidebarPanel("library");
       resetFilters();
-      savedViewList.current = [];
-      folderList.current = [];
-      fishList.current = [];
-      sidebarCounts.current = emptySidebarCounts();
-      queueSummary.current = emptyQueueSummary();
       localStorage.removeItem("pond:collapsed-folders");
       localStorage.removeItem("pond:folder-list-sort");
-      pondQuery.mockClear();
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          observe() {}
-          unobserve() {}
-          disconnect() {}
-        },
-      );
-      vi.stubGlobal("pond", {
-        query: pondQuery,
-        onSyncAction: () => () => {},
-        onFish: () => () => {},
-        onSaveUpdated: () => () => {},
-        onSyncStatus: () => () => {},
-      });
+      bridge.use({ performHaptic: () => {}, query: sidebarQueries() });
       await folders.refresh();
       await savedViews.refresh();
       host = document.createElement("div");
@@ -233,11 +279,13 @@ export function createFolderSidebarHarness() {
     },
     async cleanup(): Promise<void> {
       if (root) await act(async () => root?.unmount());
+      stopViewUrlSync?.();
+      stopViewUrlSync = null;
       host?.remove();
       root = null;
       host = null;
+      router = null;
       selection.clear();
-      vi.unstubAllGlobals();
     },
     rowLabel(node: Element): string {
       return node.textContent?.replace(/[\d,]+$/, "").trim() ?? "";
@@ -252,61 +300,53 @@ export function createFolderSidebarHarness() {
       return match;
     },
     iconButton(label: string): HTMLElement {
-      const match = getHost().querySelector(`[aria-label="${label}"]`);
-      if (!(match instanceof HTMLElement)) {
+      const match = getHost().querySelector<HTMLElement>(
+        `[aria-label="${label}"]`,
+      );
+      if (!match) {
         throw new Error(`Missing icon button: ${label}`);
       }
       return match;
     },
     menuItem(label: string): HTMLElement {
       const node = [
-        ...document.querySelectorAll(
+        ...document.querySelectorAll<HTMLElement>(
           '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]',
         ),
       ].find((item) => item.textContent?.trim() === label);
-      if (!(node instanceof HTMLElement))
+      if (!node) {
         throw new Error(`Missing menu item: ${label}`);
+      }
       return node;
     },
-    async mount(path = "/") {
+    async mount(path = "/"): Promise<LibraryTestRouter> {
       if (!root) throw new Error("Sidebar harness isn't set up");
-      const rootRoute = createRootRoute({ component: FolderSidebar });
-      const children = [
-        "/",
-        "/sources",
-        "/tags",
-        "/fish/$fishId",
-        "/untagged",
-        "/recents",
-        "/recently-added",
-        "/downloads",
-        "/trash",
-      ].map((routePath) =>
-        createRoute({
-          getParentRoute: () => rootRoute,
-          path: routePath,
-          component: () => null,
-        }),
-      );
-      const router = createRouter({
-        routeTree: rootRoute.addChildren(children),
-        history: createMemoryHistory({ initialEntries: [path] }),
+      const next = createLibraryTestRouter(path, {
+        component: RailAndSidebar,
+        routes: (library) => [
+          createRoute({
+            getParentRoute: () => library,
+            path: "fish/$fishId",
+            staticData: { details: "fish" },
+          }),
+        ],
       });
-      setAppRouter(router);
+      router = next;
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
       });
       await act(async () => {
-        await router.load();
+        await next.load();
+        stopViewUrlSync = startViewUrlSync(next);
         root?.render(
           <QueryClientProvider client={queryClient}>
-            <RouterProvider router={router} />
+            <RouterProvider router={next} />
             <Dialog.Host />
             <ToastHost />
           </QueryClientProvider>,
         );
       });
-      return router;
+      return next;
     },
   };
 }

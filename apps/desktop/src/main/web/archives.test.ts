@@ -1,11 +1,21 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
 import { afterEach, expect, it } from "vitest";
+import { ZipFile } from "yazl";
 import { unzipWebDirectory, zipWebDirectory } from "./archives";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(async () => {
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
@@ -52,7 +62,6 @@ it("removes only its new extraction after low disk space and keeps a pre-existin
     readFile(join(out, "nested", "original.txt")),
   ).rejects.toMatchObject({ code: "ENOENT" });
   const existing = join(directory, "existing");
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(existing);
   await writeFile(join(existing, "personal.txt"), "leave untouched");
   await expect(unzipWebDirectory(source, existing)).rejects.toMatchObject({
@@ -86,7 +95,7 @@ it("checks available storage again while a single large entry is streaming and c
 it("rejects archived symlinks before unpacking their targets", async () => {
   const directory = await root();
   const zip = new JSZip();
-  zip.file("link", "../foreign", { unixPermissions: 0o120777 });
+  zip.file("link", "../foreign", { unixPermissions: 0o12_0777 });
   const source = join(directory, "input.zip");
   await writeFile(
     source,
@@ -99,9 +108,6 @@ it("rejects archived symlinks before unpacking their targets", async () => {
 
 it("reads a ZIP64 envelope without buffering it and preserves empty and Unicode files", async () => {
   const directory = await root();
-  const { ZipFile } = await import("yazl");
-  const { createWriteStream } = await import("node:fs");
-  const { pipeline } = await import("node:stream/promises");
   const archive = new ZipFile();
   archive.addBuffer(Buffer.from("ZIP64 bytes"), "nested/é #.txt", {
     forceZip64Format: true,
@@ -122,7 +128,6 @@ it("reads a ZIP64 envelope without buffering it and preserves empty and Unicode 
 });
 it("preserves an existing output and removes only its partial archive when a source is unsafe", async () => {
   const directory = await root();
-  const { symlink } = await import("node:fs/promises");
   await writeFile(join(directory, "original.txt"), "original bytes");
   const output = join(await root(), "output.zip");
   await writeFile(output, "existing personal output");

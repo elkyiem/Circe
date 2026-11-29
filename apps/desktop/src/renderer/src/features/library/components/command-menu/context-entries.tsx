@@ -1,6 +1,7 @@
 import {
   IconFolder,
   IconFolderTree,
+  IconLink2,
   IconTrashXmark,
   IconUpload,
 } from "@pond/icons";
@@ -14,19 +15,16 @@ import {
 import { selectLibraryNav } from "@/features/library/components/folder-sidebar/navigation";
 import { buildTrashMenuItems } from "@/features/library/components/folder-sidebar/trash-menu";
 import { newFolder } from "@/features/library/components/new-menu/actions";
+import { copyFolderLink } from "@/features/library/lib/copy-links";
 import { folders, useFolders } from "@/features/library/state/folders";
 import { useLibraryNav } from "@/features/library/state/library-chrome";
 import {
   setIncludeSubfolders,
   useIncludeSubfolders,
 } from "@/features/library/state/view-store";
+import { buildSaveMenu, descendantFolderIds } from "@/features/saves";
 import {
-  buildSaveMenu,
-  descendantFolderIds,
-  isSaveCollectionPath,
-} from "@/features/saves";
-import {
-  saveIdFromPath,
+  useOpenSaveId,
   useResultTotal,
   useSelectedIds,
 } from "@/features/saves/navigation";
@@ -37,6 +35,7 @@ import { offerEntries } from "./offer-entries";
 import { usePageEntries } from "./page-entries";
 import { specEntries } from "./spec-entries";
 import type { MenuEntry } from "./types";
+import { useOnCollection } from "./use-on-collection";
 
 /** Shown before a query; typing searches every action in the Save menu. */
 const SUGGESTED = new Set([
@@ -48,12 +47,12 @@ const SUGGESTED = new Set([
   "Move to Trash",
 ]);
 
-function sameSaves(a: readonly Save[], b: readonly Save[]): boolean {
+function sameSaves(a: ReadonlyArray<Save>, b: ReadonlyArray<Save>): boolean {
   return a.length === b.length && a.every((save, i) => save === b[i]);
 }
 
-function useFocusedSaves(pathname: string) {
-  const openId = saveIdFromPath(pathname);
+function useFocusedSaves() {
+  const openId = useOpenSaveId();
   const selectedIds = useSelectedIds();
   const ids = openId ? [openId] : selectedIds;
   const saves = useSelector(
@@ -69,11 +68,13 @@ function useFocusedSaves(pathname: string) {
 }
 
 function saveEntries(
-  saves: readonly Save[],
+  saves: ReadonlyArray<Save>,
   opened: boolean,
   searching: boolean,
-): MenuEntry[] {
-  if (saves.length === 0) return [];
+): Array<MenuEntry> {
+  if (saves.length === 0) {
+    return [];
+  }
   const group = opened ? "Current Save" : `${saves.length} Selected`;
   const items = buildSaveMenu(saves, {
     clipboardEmpty: tagClipboard.get().length === 0,
@@ -90,18 +91,20 @@ function saveEntries(
 
 function folderEntries(
   folder: Folder,
-  rows: readonly Folder[],
+  rows: ReadonlyArray<Folder>,
   includeSubfolders: boolean,
-): MenuEntry[] {
+): Array<MenuEntry> {
   const group = "Current Folder";
   const hasChildren = rows.some((row) => row.parentId === folder.id);
-  const entries: MenuEntry[] = [
+  const entries: Array<MenuEntry> = [
     {
       id: "folder:new-subfolder",
       group,
       label: "New Subfolder",
       icon: <IconFolder aria-hidden />,
-      run: () => newFolder(folder.id),
+      run: () => {
+        void newFolder(folder.id);
+      },
     },
   ];
   if (hasChildren) {
@@ -115,6 +118,14 @@ function folderEntries(
     });
   }
   entries.push(
+    {
+      id: "folder:copy-link",
+      group,
+      label: "Copy Folder Link",
+      keywords: "pond url share",
+      icon: <IconLink2 aria-hidden />,
+      run: () => copyFolderLink(folder.id),
+    },
     {
       id: "folder:export",
       group,
@@ -152,10 +163,10 @@ function folderEntries(
 export function useContextEntries(
   pathname: string,
   searching: boolean,
-): MenuEntry[] {
+): Array<MenuEntry> {
   const nav = useLibraryNav();
-  const { saves, opened } = useFocusedSaves(pathname);
-  const onCollection = isSaveCollectionPath(pathname);
+  const { saves, opened } = useFocusedSaves();
+  const onCollection = useOnCollection(pathname);
   const folderRows = useFolders();
   const includeSubfolders = useIncludeSubfolders();
   const trashCount = useResultTotal();
@@ -164,11 +175,12 @@ export function useContextEntries(
   return useMemo(() => {
     const entries = saveEntries(saves, opened, searching);
     entries.push(...pageEntries);
-    if (!onCollection) return entries;
+    if (!onCollection || !nav) return entries;
     if (nav.kind === "folder") {
       const folder = folderRows.find((row) => row.id === nav.id);
-      if (folder)
+      if (folder) {
         entries.push(...folderEntries(folder, folderRows, includeSubfolders));
+      }
     } else if (nav.kind === "trash") {
       entries.push(
         ...specEntries(buildTrashMenuItems(trashCount > 0), "Trash", "trash"),

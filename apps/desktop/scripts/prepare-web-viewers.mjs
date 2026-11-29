@@ -28,7 +28,7 @@ function pdf() {
   return Buffer.from(body);
 }
 function wav() {
-  const frames = 48000;
+  const frames = 48_000;
   const bytes = Buffer.alloc(44 + frames * 2);
   bytes.write("RIFF");
   bytes.writeUInt32LE(bytes.length - 8, 4);
@@ -36,15 +36,15 @@ function wav() {
   bytes.writeUInt32LE(16, 16);
   bytes.writeUInt16LE(1, 20);
   bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(24000, 24);
-  bytes.writeUInt32LE(48000, 28);
+  bytes.writeUInt32LE(24_000, 24);
+  bytes.writeUInt32LE(48_000, 28);
   bytes.writeUInt16LE(2, 32);
   bytes.writeUInt16LE(16, 34);
   bytes.write("data", 36);
   bytes.writeUInt32LE(frames * 2, 40);
   for (let index = 0; index < frames; index++)
     bytes.writeInt16LE(
-      Math.round(Math.sin((index * Math.PI * 440) / 12000) * 6000),
+      Math.round(Math.sin((index * Math.PI * 440) / 12_000) * 6000),
       44 + index * 2,
     );
   return bytes;
@@ -85,8 +85,8 @@ function glb() {
       ],
       buffers: [{ byteLength: binary.length }],
       bufferViews: [
-        { buffer: 0, byteOffset: 0, byteLength: 36, target: 34962 },
-        { buffer: 0, byteOffset: 36, byteLength: 6, target: 34963 },
+        { buffer: 0, byteOffset: 0, byteLength: 36, target: 34_962 },
+        { buffer: 0, byteOffset: 36, byteLength: 6, target: 34_963 },
       ],
       accessors: [
         {
@@ -110,11 +110,11 @@ function glb() {
   output.writeUInt32LE(2, 4);
   output.writeUInt32LE(output.length, 8);
   output.writeUInt32LE(padded.length, 12);
-  output.writeUInt32LE(0x4e4f534a, 16);
+  output.writeUInt32LE(0x4e_4f_53_4a, 16);
   padded.copy(output, 20);
   const offset = 20 + padded.length;
   output.writeUInt32LE(binary.length, offset);
-  output.writeUInt32LE(0x004e4942, offset + 4);
+  output.writeUInt32LE(0x00_4e_49_42, offset + 4);
   binary.copy(output, offset + 8);
   return output;
 }

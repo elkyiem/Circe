@@ -11,18 +11,13 @@ const {
   rmSync,
   writeFileSync,
 } = require("node:fs");
-const {
-  basename,
-  dirname,
-  join,
-  relative,
-  resolve,
-  sep,
-} = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { app } = require("electron");
 const JSZip = require("jszip");
 const sharp = require("sharp");
+
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const quote = JSON.stringify;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -51,9 +46,9 @@ async function makeFixtures(directory, nonce) {
     (name) => `${prefix} ${name}`,
   );
   const bookmarks = [
-    { source: "web", sourceId: url("one?a=1&b=2"), date: 1600000000000 },
-    { source: "web", sourceId: url("two"), date: 1700000300000 },
-    { source: "web", sourceId: url("three"), date: 1700000400000 },
+    { source: "web", sourceId: url("one?a=1&b=2"), date: 1_600_000_000_000 },
+    { source: "web", sourceId: url("two"), date: 1_700_000_300_000 },
+    { source: "web", sourceId: url("three"), date: 1_700_000_400_000 },
   ];
   const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
@@ -82,7 +77,7 @@ async function makeFixtures(directory, nonce) {
                 name: "Owned Chromium link",
                 url: bookmarks[2].sourceId,
                 date_added: String(
-                  (BigInt(bookmarks[2].date) + 11644473600000n) * 1000n,
+                  (BigInt(bookmarks[2].date) + 11_644_473_600_000n) * 1000n,
                 ),
               },
             ],
@@ -181,7 +176,7 @@ async function makeFixtures(directory, nonce) {
       ),
     },
   ].map(({ name, bytes }) => {
-    const path = join(directory, name);
+    const path = nodePath.join(directory, name);
     writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
     return { path, name, size: bytes.length, sha256: digest(bytes) };
   });
@@ -197,6 +192,8 @@ async function makeFixtures(directory, nonce) {
     files,
   };
 }
+
+const preserveQaTitle = (event) => event.preventDefault();
 
 /** Root supplies the existing host/browser. All target imports use a trusted menu and real file input. */
 exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
@@ -215,15 +212,14 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     /iris-browser-smoke-/,
   );
   const startedAt = Date.now();
-  const deadline = startedAt + 240000;
+  const deadline = startedAt + 240_000;
   const nonce = randomUUID();
   const originalTitle = win.getTitle();
   const qaTitle = `Circe import formats QA ${nonce}`;
-  const preserveQaTitle = (event) => event.preventDefault();
   win.on("page-title-updated", preserveQaTitle);
   win.setTitle(qaTitle);
   const original = await query("library.info");
-  const originalId = readJson(join(original.path, "metadata.json")).id;
+  const originalId = readJson(nodePath.join(original.path, "metadata.json")).id;
   const originalPrefs = await query("settings.getPrefs");
   const originalPipelinePaused = (await query("pipeline.status")).paused;
   assert.equal(
@@ -231,28 +227,28 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     false,
     "Leave the original watched-folder policy untouched.",
   );
-  const parent = dirname(resolve(original.path));
-  const owned = join(parent, `Circe import formats ${nonce}`);
-  const libraryPath = join(owned, "Formats.pond");
-  const directory = join(evidence, `import-formats-${startedAt}`);
+  const parent = nodePath.dirname(nodePath.resolve(original.path));
+  const owned = nodePath.join(parent, `Circe import formats ${nonce}`);
+  const libraryPath = nodePath.join(owned, "Formats.pond");
+  const directory = nodePath.join(evidence, `import-formats-${startedAt}`);
   mkdirSync(directory, { mode: 0o700 });
   const fixture = await makeFixtures(directory, nonce);
-  const appData = join(sandbox, "app-data");
-  const uploadRoot = join(appData, "web-files", "uploads");
-  const downloadRoot = join(appData, "web-files", "downloads");
+  const appData = nodePath.join(sandbox, "app-data");
+  const uploadRoot = nodePath.join(appData, "web-files", "uploads");
+  const downloadRoot = nodePath.join(appData, "web-files", "downloads");
   const initialUploads = entries(uploadRoot);
   const initialDownloads = entries(downloadRoot);
-  const initialIndexes = entries(join(appData, "indexes"));
+  const initialIndexes = entries(nodePath.join(appData, "indexes"));
   const protectedFiles = [
-    join(appData, "library-location.json"),
-    join(sandbox, "library-location.json"),
-    join(appData, "recent-libraries.json"),
+    nodePath.join(appData, "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+    nodePath.join(appData, "recent-libraries.json"),
   ].map((path) => ({
     path,
     bytes: existsSync(path) ? readFileSync(path, "utf8") : null,
   }));
   const originalMarker = await run("localStorage.getItem('pond:importedFrom')");
-  const recordPath = join(directory, "ownership-and-results.json");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const record = {
     nonce,
     browser: { pid: process.pid, windowId: win.id, title: qaTitle },
@@ -313,7 +309,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
   assert.equal(initialSessions.length, 1);
   for (const cookie of initialSessions) trackSession(cookie.value);
   let cleaning = false;
-  const waitUntil = async (read, label, timeout = 20000) => {
+  const waitUntil = async (read, label, timeout = 20_000) => {
     const end = cleaning
       ? Date.now() + timeout
       : Math.min(deadline, Date.now() + timeout);
@@ -338,7 +334,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     const cookie = `iris_session=${cookies[0].value}`;
     const session = await fetch(`${origin}/web/session`, {
       headers: { cookie },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(10_000),
     });
     assert.equal(session.status, 200);
     return {
@@ -351,7 +347,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     const options = {
       method,
       headers: { ...(await headers()), "content-type": "application/json" },
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(20_000),
     };
     if (body !== undefined) options.body = JSON.stringify(body);
     return fetch(`${origin}/web/${route}`, options);
@@ -366,11 +362,15 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     let entry = roots
       .filter(
         (candidate) =>
-          path === candidate.path || path.startsWith(`${candidate.path}${sep}`),
+          path === candidate.path ||
+          path.startsWith(`${candidate.path}${nodePath.sep}`),
       )
       .sort((a, b) => b.path.length - a.path.length)[0];
     assert(entry, "Owned setup must remain inside an advertised host root.");
-    for (const name of relative(entry.path, path).split(sep).filter(Boolean)) {
+    for (const name of nodePath
+      .relative(entry.path, path)
+      .split(nodePath.sep)
+      .filter(Boolean)) {
       const listing = await api("locations", {
         action: "list",
         purpose,
@@ -446,7 +446,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     const opened = new Promise((resolveChooser, reject) => {
       timer = setTimeout(
         () => reject(new Error("The actual browser chooser did not open.")),
-        12000,
+        12_000,
       );
       listener = (_event, method, params) => {
         if (method === "Page.fileChooserOpened") resolveChooser(params);
@@ -467,7 +467,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       // Chromium owns selection/cancellation events. A fabricated DOM cancel would conceal a hang.
       await waitFor("!document.querySelector('input[type=file]')");
       record.choices.push({
-        path: path ? basename(path) : null,
+        path: path ? nodePath.basename(path) : null,
         mode: chooser.mode,
       });
       saveRecord();
@@ -485,7 +485,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
           timer = setTimeout(() => {
             win.webContents.stop();
             reject(new Error("Finite import-format navigation timed out."));
-          }, 10000);
+          }, 10_000);
         }),
       ]);
     } finally {
@@ -499,7 +499,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         return true;
       },
       "reloaded host",
-      60000,
+      60_000,
     );
     await waitUntil(
       () =>
@@ -507,12 +507,12 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
           "Boolean(document.querySelector('#host-key-file,[data-library-search]'))",
         ),
       "login or application",
-      60000,
+      60_000,
     );
     if (await run("Boolean(document.querySelector('#host-key-file'))"))
       await choose(
         () => click('button[aria-label="Choose key file"]'),
-        join(sandbox, "web-access-key"),
+        nodePath.join(sandbox, "web-access-key"),
       );
     await waitFor(
       "Boolean(window.pond)&&Boolean(document.querySelector('[data-library-search]'))",
@@ -532,7 +532,9 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     const result = await api("library", { name, params });
     assert.equal(result.ok, true);
     if (name === "library.createAt") {
-      record.library.id = readJson(join(libraryPath, "metadata.json")).id;
+      record.library.id = readJson(
+        nodePath.join(libraryPath, "metadata.json"),
+      ).id;
       assert.notEqual(record.library.id, originalId);
       saveRecord();
     }
@@ -540,14 +542,14 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       await waitUntil(
         async () => (await instance()) !== previous,
         "native replacement host",
-        60000,
+        60_000,
       );
     await connect();
   };
   const assertOwnedLibrary = async () => {
     assert.equal((await query("library.info")).path, libraryPath);
     assert.equal(
-      readJson(join(libraryPath, "metadata.json")).id,
+      readJson(nodePath.join(libraryPath, "metadata.json")).id,
       record.library.id,
     );
     assert.notEqual(record.library.id, originalId);
@@ -649,13 +651,16 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
               (value) => value.name === record.currentFile,
             );
             assert(file);
-            const path = join(uploadRoot, token.slice("iris-upload:".length));
-            const metadata = readJson(join(path, "upload.json"));
+            const path = nodePath.join(
+              uploadRoot,
+              token.slice("iris-upload:".length),
+            );
+            const metadata = readJson(nodePath.join(path, "upload.json"));
             assert.equal(metadata.libraryId, record.library.id);
             assert.equal(metadata.filename, file.name);
             assert.equal(metadata.size, file.size);
             assert.equal(
-              digest(readFileSync(join(path, metadata.filename))),
+              digest(readFileSync(nodePath.join(path, metadata.filename))),
               file.sha256,
             );
             record.uploads.push({ ...file, token });
@@ -834,12 +839,12 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       action: "mkdir",
       purpose: "parent",
       parent: (await location(parent, "parent")).handle,
-      name: basename(owned),
+      name: nodePath.basename(owned),
     });
     const identity = lstatSync(owned);
     record.ownedIdentity = { device: identity.dev, inode: identity.ino };
     writeFileSync(
-      join(owned, "owner.json"),
+      nodePath.join(owned, "owner.json"),
       JSON.stringify({ nonce, ...record.ownedIdentity }),
       { flag: "wx", mode: 0o600 },
     );
@@ -898,7 +903,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         .filter((entry) => entry.saveId === first.id)
         .map((entry) => entry.folderId)
         .sort(),
-      [parentFolder.id, childFolder.id].sort(),
+      [parentFolder.id, childFolder.id].sort(byCodeUnit),
     );
     await edit(first);
     await perform("saves.importBookmarks", "bookmarks.html", {
@@ -989,12 +994,12 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
     await prove(
       "native-mymind-zip-notes-tags-source-identity-bytes-and-repeat",
     );
-    const ids = record.saves.map((save) => save.id).sort();
+    const ids = record.saves.map((save) => save.id).sort(byCodeUnit);
     const folderState = await query("folders.list");
     await perform("saves.importBookmarks", "empty-bookmarks.html", {
       error: emptyBookmarksError,
     });
-    assert.deepEqual(record.saves.map((save) => save.id).sort(), ids);
+    assert.deepEqual(record.saves.map((save) => save.id).sort(byCodeUnit), ids);
     assert.deepEqual(await query("folders.list"), folderState);
     await prove("empty-bookmark-error-matches-native-and-creates-nothing");
     await load(origin);
@@ -1028,7 +1033,9 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       await connect();
       if ((await query("library.info")).path !== libraryPath) return;
       if (!record.library.id)
-        record.library.id = readJson(join(libraryPath, "metadata.json")).id;
+        record.library.id = readJson(
+          nodePath.join(libraryPath, "metadata.json"),
+        ).id;
       await cleanup("Discover exact fixture identities", discover);
       const webIds = record.saves
         .filter((save) => save.source === "web")
@@ -1086,7 +1093,9 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       )) {
         await cleanup(`Discover upload ${ticket}`, async () => {
           assert.match(ticket, /^[a-f0-9-]{36}$/);
-          const metadata = readJson(join(uploadRoot, ticket, "upload.json"));
+          const metadata = readJson(
+            nodePath.join(uploadRoot, ticket, "upload.json"),
+          );
           assert.equal(metadata.libraryId, record.library.id);
           const file = fixture.files.find(
             (value) =>
@@ -1094,7 +1103,11 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
           );
           assert(file);
           assert.equal(
-            digest(readFileSync(join(uploadRoot, ticket, metadata.filename))),
+            digest(
+              readFileSync(
+                nodePath.join(uploadRoot, ticket, metadata.filename),
+              ),
+            ),
             file.sha256,
           );
           const token = `iris-upload:${ticket}`;
@@ -1106,14 +1119,20 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         await cleanup(`Upload ${upload.token}`, async () => {
           const ticket = upload.token.slice("iris-upload:".length);
           assert.match(ticket, /^[a-f0-9-]{36}$/);
-          if (!existsSync(join(uploadRoot, ticket))) return;
+          if (!existsSync(nodePath.join(uploadRoot, ticket))) return;
           assert(!initialUploads.includes(ticket));
-          const metadata = readJson(join(uploadRoot, ticket, "upload.json"));
+          const metadata = readJson(
+            nodePath.join(uploadRoot, ticket, "upload.json"),
+          );
           assert.equal(metadata.libraryId, record.library.id);
           assert.equal(metadata.filename, upload.name);
           assert.equal(metadata.size, upload.size);
           assert.equal(
-            digest(readFileSync(join(uploadRoot, ticket, metadata.filename))),
+            digest(
+              readFileSync(
+                nodePath.join(uploadRoot, ticket, metadata.filename),
+              ),
+            ),
             upload.sha256,
           );
           await api(
@@ -1138,7 +1157,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         });
       assert.deepEqual(await query("library.info"), original);
       assert.equal(
-        readJson(join(original.path, "metadata.json")).id,
+        readJson(nodePath.join(original.path, "metadata.json")).id,
         originalId,
       );
       assert.deepEqual(await query("settings.getPrefs"), originalPrefs);
@@ -1161,7 +1180,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         const current = existsSync(file.path)
           ? readFileSync(file.path, "utf8")
           : null;
-        if (basename(file.path) === "recent-libraries.json") {
+        if (nodePath.basename(file.path) === "recent-libraries.json") {
           const allowed = new Set(
             (file.bytes ? JSON.parse(file.bytes) : []).map(
               (entry) => entry.path,
@@ -1201,7 +1220,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       assert(identity.isDirectory() && !identity.isSymbolicLink());
       assert.equal(identity.dev, record.ownedIdentity.device);
       assert.equal(identity.ino, record.ownedIdentity.inode);
-      assert.deepEqual(readJson(join(owned, "owner.json")), {
+      assert.deepEqual(readJson(nodePath.join(owned, "owner.json")), {
         nonce,
         ...record.ownedIdentity,
       });
@@ -1217,7 +1236,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         "Leave an unexpected or incompletely cleaned fixture Library for inspection.",
       );
       assert.equal(
-        readJson(join(libraryPath, "metadata.json")).id,
+        readJson(nodePath.join(libraryPath, "metadata.json")).id,
         record.library.id,
       );
       assert.notEqual(record.library.id, originalId);
@@ -1227,7 +1246,7 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
       for (const suffix of [".db", ".db-wal", ".db-shm"]) {
         const name = `${record.library.id}${suffix}`;
         assert(!initialIndexes.includes(name));
-        const path = join(appData, "indexes", name);
+        const path = nodePath.join(appData, "indexes", name);
         if (existsSync(path)) {
           const file = lstatSync(path);
           assert(file.isFile() && !file.isSymbolicLink());
@@ -1258,14 +1277,14 @@ exports.verifyBrowserImportFormats = async function verifyBrowserImportFormats({
         const logout = await fetch(`${origin}/web/session`, {
           method: "DELETE",
           headers: { origin, cookie: `iris_session=${value}` },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(10_000),
         });
         proof.logoutStatus = logout.status;
         await logout.arrayBuffer();
         assert.equal(logout.status, 200);
         const verified = await fetch(`${origin}/web/session`, {
           headers: { cookie: `iris_session=${value}` },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(10_000),
         });
         proof.verificationStatus = verified.status;
         await verified.arrayBuffer();

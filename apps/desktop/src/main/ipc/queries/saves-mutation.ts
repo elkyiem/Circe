@@ -8,12 +8,11 @@ import type { Transaction } from "@pond/schema/tx";
 import { classifyLibraryFile } from "@shared/file-format";
 import { SavesDerivedPatchSchema } from "@shared/saves-contracts-shared";
 import { decodeTextBytes } from "@shared/text-encoding";
-import { eq, isNotNull, isNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
-import { mediaEmbeddingVersion } from "../../../shared/embeddings";
+import { DUPLICATE_RELATIONS } from "../../../shared/duplicate-contracts";
 import type { QueryResult } from "../../../shared/query-contracts";
 import type { OkFailure } from "../../../shared/query-contracts-shared";
-import { duplicateGroups } from "../../core/duplicate-groups";
 import { executeBatch, withMutationScope } from "../../core/executor";
 import { extractImageMetadata } from "../../core/image-metadata";
 import { extractMediaMetadata } from "../../core/media-metadata";
@@ -30,20 +29,19 @@ import {
   removeVideos,
 } from "../../core/refresh/video-downloads";
 import { replaceSaveFile } from "../../core/replace-file";
-import { findSemanticDuplicateGroups } from "../../core/semantic-duplicates";
 import { readLibraryMedia } from "../../core/storage/library-media-storage";
 import { recordForUndo } from "../../core/undo";
-import { knnVec, parseJsonVector, upsertVec } from "../../core/vec-index";
+import { parseJsonVector, upsertVec } from "../../core/vec-index";
 import { getDb } from "../../db";
 import { saveFile } from "../../paths";
 import {
   FlagParam,
   NullableStringParam,
-  type QueryHandlerMap,
   query,
   StringListParam,
   StringParam,
 } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 async function analyzeSaveMetadata(
   row: typeof saves.$inferSelect,
@@ -89,9 +87,8 @@ export const savesMutationQueries = {
       extension: z.string().trim().min(1).max(16),
     }),
     async (params) => {
-      const { batchEditExtensions } = await import(
-        "../../core/batch-extensions"
-      );
+      const { batchEditExtensions } =
+        await import("../../core/batch-extensions");
       return batchEditExtensions(params);
     },
   ),
@@ -101,8 +98,10 @@ export const savesMutationQueries = {
       .select()
       .from(saves)
       .where(isNotNull(saves.deletedAt));
-    if (rows.length === 0) return { ok: true, count: 0 };
-    const txs: Transaction[] = rows.map((row) => ({
+    if (rows.length === 0) {
+      return { ok: true, count: 0 };
+    }
+    const txs: Array<Transaction> = rows.map((row) => ({
       kind: "purge",
       model: "save",
       id: row.id,
@@ -120,8 +119,10 @@ export const savesMutationQueries = {
       .select({ id: saves.id })
       .from(saves)
       .where(isNotNull(saves.deletedAt));
-    if (rows.length === 0) return { ok: true, count: 0 };
-    const txs: Transaction[] = rows.map((row) => ({
+    if (rows.length === 0) {
+      return { ok: true, count: 0 };
+    }
+    const txs: Array<Transaction> = rows.map((row) => ({
       kind: "untrash",
       model: "save",
       id: row.id,
@@ -193,12 +194,17 @@ export const savesMutationQueries = {
   "saves.patchDerived": query(
     z.object({ id: StringParam, patch: SavesDerivedPatchSchema.catch({}) }),
     async (params): Promise<QueryResult<"saves.patchDerived">> => {
-      if (!params.id) return SAVE_NOT_FOUND;
-      if (Object.keys(params.patch).length === 0)
+      if (!params.id) {
+        return SAVE_NOT_FOUND;
+      }
+      if (Object.keys(params.patch).length === 0) {
         return { ok: false, error: "Nothing to update." };
+      }
       const updated = await withMutationScope(async () => {
         const current = await readSave(params.id);
-        if (!current) return null;
+        if (!current) {
+          return null;
+        }
         const {
           sensitiveScore: _score,
           sensitiveModel,
@@ -210,7 +216,9 @@ export const savesMutationQueries = {
           !isManualSensitiveDecision(sensitiveModel)
             ? otherDerived
             : params.patch;
-        if (Object.keys(patch).length === 0) return current;
+        if (Object.keys(patch).length === 0) {
+          return current;
+        }
         return persistSave(params.id, patch, {
           actorReason: "enrichment:derived",
         });
@@ -275,8 +283,9 @@ export const savesMutationQueries = {
         !(row.dominantColors ?? []).some(
           (candidate) => candidate.toLowerCase() === primaryColor,
         )
-      )
+      ) {
         return { ok: false, error: "Choose one of this Save's colors." };
+      }
       await persistSave(
         id,
         { primaryColor },
@@ -298,12 +307,14 @@ export const savesMutationQueries = {
       if (
         !file ||
         classifyLibraryFile(file.path, file.mimeType).mediaType !== "text"
-      )
+      ) {
         return { ok: false, error: "This Save has no text file." };
+      }
       const bytes = await readLibraryMedia(saveFile(id, file.path));
       const decoded = decodeTextBytes(bytes);
-      if (decoded.encoding === "utf-8" && !decoded.hadBom)
+      if (decoded.encoding === "utf8" && !decoded.hadBom) {
         return { ok: true, updated: false };
+      }
       const directory = await mkdtemp(join(tmpdir(), "pond-text-"));
       const path = join(directory, basename(file.path));
       try {
@@ -363,49 +374,50 @@ export const savesMutationQueries = {
   ),
 
   "saves.findDuplicates": query(
+    z.object({ ids: z.array(StringParam).max(100_000).optional() }),
+    async ({ ids }) => {
+      const { scanDuplicates } = await import("../../core/duplicates");
+      return scanDuplicates({ ids });
+    },
+  ),
+
+  "saves.duplicateIndexStatus": query(z.object({}), async () => {
+    const { fingerprintIndexStatus } = await import("../../core/duplicates");
+    return fingerprintIndexStatus((await getDb()).$raw);
+  }),
+
+  "saves.rebuildDuplicateIndex": query(z.object({}), async () => {
+    const [{ rebuildAssetIndex }, { clearFingerprints }, worker] =
+      await Promise.all([
+        import("../../core/duplicates"),
+        import("../../core/duplicates/fingerprints"),
+        import("../../core/duplicates/fingerprint-worker"),
+      ]);
+    const sqlite = (await getDb()).$raw;
+    const assets = sqlite.transaction(() => {
+      clearFingerprints(sqlite);
+      return rebuildAssetIndex(sqlite);
+    })();
+    worker.kickFingerprintWorker();
+    return { ok: true as const, assets };
+  }),
+
+  "saves.dismissDuplicates": query(
     z.object({
-      visualDistance: z.number().int().min(0).max(64).optional(),
+      pairs: z
+        .array(
+          z.object({
+            ids: z.tuple([StringParam, StringParam]),
+            relation: z.enum(DUPLICATE_RELATIONS),
+          }),
+        )
+        .min(1)
+        .max(10_000),
     }),
-    async (params) => {
-      const db = await getDb();
-      const rows = await db
-        .select({
-          id: saves.id,
-          title: saves.title,
-          phash: saves.phash,
-          files: saves.files,
-          status: saves.status,
-          clipEmbedding: saves.clipEmbedding,
-          clipModel: saves.clipModel,
-        })
-        .from(saves)
-        .where(isNull(saves.deletedAt));
-      const base = duplicateGroups(rows, {
-        visualDistance: params.visualDistance,
-      });
-      const excludedPairs: Array<[string, string]> = [];
-      for (const group of base.groups) {
-        for (let left = 0; left < group.ids.length; left++) {
-          for (let right = left + 1; right < group.ids.length; right++) {
-            const leftId = group.ids[left];
-            const rightId = group.ids[right];
-            if (leftId && rightId) excludedPairs.push([leftId, rightId]);
-          }
-        }
-      }
-      const semantic = findSemanticDuplicateGroups(
-        rows.map((row) => ({
-          id: row.id,
-          vector: parseJsonVector(row.clipEmbedding),
-          model: row.clipModel,
-          status: row.status,
-        })),
-        {
-          neighbors: (vector, limit) => knnVec(db.$raw, "clip", vector, limit),
-        },
-        { model: mediaEmbeddingVersion(), excludedPairs },
-      );
-      return { ...base, groups: [...base.groups, ...semantic] };
+    async ({ pairs }) => {
+      const { addDismissals } =
+        await import("../../core/duplicates/dismissals");
+      return { ok: true as const, dismissed: addDismissals(pairs) };
     },
   ),
 
@@ -415,10 +427,17 @@ export const savesMutationQueries = {
   ),
 
   "saves.split": query(
-    z.object({ ids: z.array(StringParam).min(1).max(1_000) }),
+    z.object({ ids: z.array(StringParam).min(1).max(1000) }),
     async ({ ids }) => {
       const { splitSaves } = await import("../../core/split-save");
       return splitSaves(ids);
+    },
+  ),
+  "saves.group": query(
+    z.object({ ids: z.array(StringParam).min(2).max(500) }),
+    async ({ ids }) => {
+      const { groupSaves } = await import("../../core/group-saves");
+      return groupSaves(ids);
     },
   ),
   "saves.splittableCount": query(z.object({}), async () => {

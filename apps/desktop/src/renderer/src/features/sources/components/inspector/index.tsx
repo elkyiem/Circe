@@ -1,24 +1,26 @@
 import {
-  IconArrowLeft,
   IconCalendar,
   IconFolder,
   IconGauge,
-  IconGear3,
   IconHistory,
   IconLink2,
+  IconNut,
   IconSliders,
 } from "@pond/icons";
-import type { IncomingSaveRule, Source } from "@pond/schema/db";
+import type { Source } from "@pond/schema/db";
+import { sourceLabel } from "@pond/schema/sources";
 import {
   watchHandleLabel,
   watchKindLabel,
   watchSourceLabel,
 } from "@pond/schema/watches";
 import { Button, Input, Settings, Sidebar, Switch } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
 import type { SourceTargetInput } from "@shared/account-contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import Fuse from "fuse.js";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useCommandContext } from "@/features/library";
 import { HeroAvatar } from "@/features/sources/components/flow/detail/hero-avatar";
 import {
@@ -28,29 +30,20 @@ import {
   useImportScopeDraft,
 } from "@/features/sources/components/flow/import-scope";
 import { SourceActivity } from "@/features/sources/components/inspector/activity";
-import { SourceOrganize } from "@/features/sources/components/inspector/organize";
-import {
-  type SourceIdentity,
-  SourceOverview,
-} from "@/features/sources/components/inspector/overview";
+import { SourceOverview } from "@/features/sources/components/inspector/overview";
+import type { SourceIdentity } from "@/features/sources/components/inspector/overview";
 import { SourceSchedule } from "@/features/sources/components/inspector/schedule";
 import { buildFolderRows } from "@/features/sources/components/page/lib/folder-menu";
-import {
-  type CardModel,
-  cardModel,
-} from "@/features/sources/components/sync-monitor/lib/helpers";
-import {
-  type AccountRow,
-  useAccounts,
-} from "@/features/sources/hooks/use-accounts";
+import { cardModel } from "@/features/sources/components/sync-monitor/lib/helpers";
+import type { CardModel } from "@/features/sources/components/sync-monitor/lib/helpers";
+import { useAccounts } from "@/features/sources/hooks/use-accounts";
+import type { AccountRow } from "@/features/sources/hooks/use-accounts";
 import {
   useWatchedFolder,
   watchedFolderName,
 } from "@/features/sources/hooks/use-watched-folder";
-import {
-  useWatches,
-  type WatchRow,
-} from "@/features/sources/hooks/use-watches";
+import { useWatches } from "@/features/sources/hooks/use-watches";
+import type { WatchRow } from "@/features/sources/hooks/use-watches";
 import type { SourceFetchPrefs } from "@/features/sources/lib/fetch-prefs";
 import {
   hasImportChoices,
@@ -62,23 +55,34 @@ import {
   accountMenuTarget,
   buildSourceActionMenu,
   buildSourceActionRows,
-  type SourceActionRow,
-  type SourceActionSections,
   watchMenuTarget,
 } from "@/features/sources/lib/source-menu";
+import type {
+  SourceActionRow,
+  SourceActionSections,
+} from "@/features/sources/lib/source-menu";
 import {
-  type SourceDetailsKind,
-  type SourceDetailsPage,
-  type SourceDetailTarget,
   sourceDetail,
   sourceDetailHref,
 } from "@/features/sources/state/source-detail";
+import type {
+  SourceDetailsKind,
+  SourceDetailsPage,
+  SourceDetailTarget,
+} from "@/features/sources/state/source-detail";
 import { useSyncByAccount } from "@/features/sources/state/sync-monitor";
-import { getAppRouter } from "@/shared/lib/app-router";
+import { SearchChrome } from "@/shared/components/search-chrome";
+import { SpecMoreMenu } from "@/shared/components/spec-context-menu";
+import { getAppHistory } from "@/shared/lib/app-router";
 import { formatNumber, formatTimestampLine } from "@/shared/lib/format";
 import { openSettings } from "@/shared/lib/open-settings";
 import { relativeTimeFromMs } from "@/shared/lib/relative-time";
 import styles from "./styles.module.css";
+
+/** Loaded on demand: Rules read Accounts and Watches from this feature, so a static import would be a cycle. */
+const OwnerRules = lazy(() =>
+  import("@/features/rules").then((module) => ({ default: module.OwnerRules })),
+);
 
 type SourceDetailGroup = "import" | "fetching" | "end";
 
@@ -96,7 +100,7 @@ export interface SourceDetailPageDef {
   group?: SourceDetailGroup;
   description?: string;
   /** Row titles on the page, so sidebar search finds the page by them. */
-  items?: string[];
+  items?: Array<string>;
   /** The page draws its own heading. */
   bare?: boolean;
   content: ReactNode;
@@ -104,13 +108,13 @@ export interface SourceDetailPageDef {
 
 interface PageResult {
   page: SourceDetailPageDef;
-  items: string[];
+  items: Array<string>;
 }
 
 function searchPages(
-  pages: readonly SourceDetailPageDef[],
+  pages: ReadonlyArray<SourceDetailPageDef>,
   needle: string,
-): PageResult[] {
+): Array<PageResult> {
   const entries = pages.flatMap((page) => [
     { page, title: page.label, description: page.description ?? "" },
     ...(page.items ?? []).map((title) => ({ page, title, description: "" })),
@@ -137,22 +141,23 @@ function searchPages(
   return [...byPage.values()];
 }
 
-function groupPages(
-  pages: readonly SourceDetailPageDef[],
-): { group: SourceDetailGroup | "top"; pages: SourceDetailPageDef[] }[] {
-  const order: (SourceDetailGroup | "top")[] = [
+function groupPages(pages: ReadonlyArray<SourceDetailPageDef>): Array<{
+  group: SourceDetailGroup | "top";
+  pages: Array<SourceDetailPageDef>;
+}> {
+  const order: Array<SourceDetailGroup | "top"> = [
     "top",
     "import",
     "fetching",
     "end",
   ];
-  return order
-    .map((group) => ({
-      group,
-      pages: pages.filter((page) => (page.group ?? "top") === group),
-    }))
-    .filter((entry) => entry.pages.length > 0);
+  return order.flatMap((group) => {
+    const grouped = pages.filter((page) => (page.group ?? "top") === group);
+    return grouped.length > 0 ? [{ group, pages: grouped }] : [];
+  });
 }
+
+const NO_PAGES: ReadonlyArray<SourceDetailPageDef> = [];
 
 export type SourceDetailModel =
   | { status: "loading" }
@@ -160,10 +165,12 @@ export type SourceDetailModel =
   | {
       status: "ready";
       name: string;
-      pages: SourceDetailPageDef[];
+      pages: Array<SourceDetailPageDef>;
       initialPage: SourceDetailsPage;
       /** Mounted beside every page so switching pages keeps shared state. */
       effect?: ReactNode;
+      /** The source's action menu, shown from the sidebar header's ⋯ button. */
+      menu?: () => Array<MenuItemSpec>;
     };
 
 export function SourceDetailSidebar({ kind, id, page }: SourceDetailTarget) {
@@ -174,9 +181,8 @@ export function SourceDetailSidebar({ kind, id, page }: SourceDetailTarget) {
           model={model}
           page={page}
           onSelect={(next) =>
-            getAppRouter()?.history.replace(sourceDetailHref(kind, id, next))
+            getAppHistory()?.replace(sourceDetailHref(kind, id, next))
           }
-          onExit={sourceDetail.close}
         />
       )}
     </SourceDetailData>
@@ -234,17 +240,15 @@ export function SourceDetailNavView({
   model,
   page,
   onSelect,
-  onExit,
 }: {
   model: SourceDetailModel;
   page?: SourceDetailsPage;
   onSelect: (page: SourceDetailsPage) => void;
-  onExit?: () => void;
 }) {
   const active = resolveSourceDetailPage(model, page);
   const [query, setQuery] = useState("");
   const needle = query.trim();
-  const pages = model.status === "ready" ? model.pages : [];
+  const pages = model.status === "ready" ? model.pages : NO_PAGES;
   const results = useMemo(
     () => (needle ? searchPages(pages, needle) : null),
     [pages, needle],
@@ -263,67 +267,52 @@ export function SourceDetailNavView({
       </Sidebar.Item>
     );
   };
+  if (model.status !== "ready") return null;
   return (
-    <Sidebar.Root
-      className={styles.sidebar}
-      width="full"
-      role="navigation"
-      aria-label="Source"
-    >
-      {onExit ? (
-        <Sidebar.Header className={styles.header}>
-          <Button variant="ghost" size="sm" onClick={onExit}>
-            <IconArrowLeft aria-hidden />
-            Back to Sources
-          </Button>
-        </Sidebar.Header>
-      ) : null}
-      {model.status === "ready" ? (
-        <>
-          <div className={styles.search}>
-            <Sidebar.Search
-              aria-label="Search source settings"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search…"
-            />
-          </div>
-          <Sidebar.Scroll>
-            {results === null ? (
-              groupPages(model.pages).map(({ group, pages }) => {
-                const label = group === "top" ? undefined : GROUP_LABELS[group];
-                return (
-                  <Sidebar.Group key={group}>
-                    {label ? (
-                      <Sidebar.GroupLabel>{label}</Sidebar.GroupLabel>
-                    ) : null}
-                    {pages.map(pageItem)}
-                  </Sidebar.Group>
-                );
-              })
-            ) : results.length === 0 ? (
-              <Sidebar.Group>
-                <Sidebar.Empty>No settings match.</Sidebar.Empty>
-              </Sidebar.Group>
-            ) : (
-              results.map(({ page: result, items }) => (
-                <Sidebar.Group key={result.id}>
-                  {pageItem(result)}
-                  {items.map((title) => (
-                    <Sidebar.ResultButton
-                      key={title}
-                      onClick={() => onSelect(result.id)}
-                    >
-                      {title}
-                    </Sidebar.ResultButton>
-                  ))}
-                </Sidebar.Group>
-              ))
-            )}
-          </Sidebar.Scroll>
-        </>
-      ) : null}
-    </Sidebar.Root>
+    <>
+      <Sidebar.GroupHeader>
+        <Sidebar.GroupLabel>{model.name}</Sidebar.GroupLabel>
+        {model.menu ? (
+          <SpecMoreMenu label="More Source Actions" buildItems={model.menu} />
+        ) : null}
+      </Sidebar.GroupHeader>
+      <SearchChrome.Root>
+        <SearchChrome.Field
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label="Search Source Settings"
+        />
+      </SearchChrome.Root>
+      {results === null ? (
+        groupPages(model.pages).map(({ group, pages }) => {
+          const label = group === "top" ? undefined : GROUP_LABELS[group];
+          return (
+            <Sidebar.Group key={group}>
+              {label ? <Sidebar.GroupLabel>{label}</Sidebar.GroupLabel> : null}
+              {pages.map(pageItem)}
+            </Sidebar.Group>
+          );
+        })
+      ) : results.length === 0 ? (
+        <Sidebar.Group>
+          <Sidebar.Empty>No settings match.</Sidebar.Empty>
+        </Sidebar.Group>
+      ) : (
+        results.map(({ page: result, items }) => (
+          <Sidebar.Group key={result.id}>
+            {pageItem(result)}
+            {items.map((title) => (
+              <Sidebar.ResultButton
+                key={title}
+                onClick={() => onSelect(result.id)}
+              >
+                {title}
+              </Sidebar.ResultButton>
+            ))}
+          </Sidebar.Group>
+        ))
+      )}
+    </>
   );
 }
 
@@ -402,7 +391,7 @@ function FolderData({
     sourceDetailModel({
       title: name,
       description:
-        lastMs == null
+        lastMs === null
           ? "Nothing imported yet"
           : `Last imported ${relativeTimeFromMs(lastMs)}`,
       source: "local",
@@ -427,22 +416,20 @@ function AccountData({
   const { accounts, loading, refetch } = useAccounts();
   const account = accounts.find((row) => row.id === id);
   const byAccount = useSyncByAccount();
-  useCommandContext(
-    "Current Source",
-    account
-      ? () =>
-          buildSourceActionMenu(
-            accountMenuTarget(account, cardModel(byAccount[account.id])),
-            {
-              accounts,
-              onChanged: () => {
-                void refetch();
-                sourceDetail.changed();
-              },
+  const menu = account
+    ? () =>
+        buildSourceActionMenu(
+          accountMenuTarget(account, cardModel(byAccount[account.id])),
+          {
+            accounts,
+            onChanged: () => {
+              void refetch();
+              sourceDetail.changed();
             },
-          )
-      : null,
-  );
+          },
+        )
+    : null;
+  useCommandContext("Current Source", menu);
   if (!account) {
     return children({ status: loading ? "loading" : "missing" });
   }
@@ -460,7 +447,7 @@ function AccountData({
   const filters = hasImportFilters(account.source);
   const lists = hasImportLists(account.source) || !filters;
   const target = { kind: "account", id: account.id } as const;
-  const pages: SourceDetailPageDef[] = [];
+  const pages: Array<SourceDetailPageDef> = [];
   if (imports) {
     pages.push({
       id: "filters",
@@ -492,7 +479,10 @@ function AccountData({
     });
   }
   pages.push(
-    organizePage(target, account.sync.incoming, changed),
+    organizePage(
+      target,
+      `${sourceLabel(account.source)} ${account.label || account.handle || ""}`.trim(),
+    ),
     schedulePage(target, account.sync, actions.fetch, model, changed),
     activityPage(account.id, account.source),
   );
@@ -517,6 +507,7 @@ function AccountData({
         await saveAccountNickname(account, value);
         changed();
       },
+      menu: menu ?? undefined,
     }),
   );
 }
@@ -537,21 +528,19 @@ function WatchData({
   const { accounts } = useAccounts();
   const watch = watches.find((row) => row.id === id);
   const byAccount = useSyncByAccount();
-  useCommandContext(
-    "Current Source",
-    watch
-      ? () =>
-          buildSourceActionMenu(
-            watchMenuTarget(watch, cardModel(byAccount[watch.id])),
-            {
-              onChanged: () => {
-                void refetch();
-                sourceDetail.changed();
-              },
+  const menu = watch
+    ? () =>
+        buildSourceActionMenu(
+          watchMenuTarget(watch, cardModel(byAccount[watch.id])),
+          {
+            onChanged: () => {
+              void refetch();
+              sourceDetail.changed();
             },
-          )
-      : null,
-  );
+          },
+        )
+    : null;
+  useCommandContext("Current Source", menu);
   if (!watch) {
     return children({ status: loading ? "loading" : "missing" });
   }
@@ -579,7 +568,10 @@ function WatchData({
         avatarUrl: watch.avatarUrl,
       }),
       pages: [
-        organizePage(target, watch.sync.incoming, changed),
+        organizePage(
+          target,
+          `${sourceLabel(watch.source)} ${watch.label || handle}`.trim(),
+        ),
         schedulePage(target, watch.sync, actions.fetch, model, changed),
         activityPage(watch.id, watch.source),
       ],
@@ -588,6 +580,7 @@ function WatchData({
         await saveWatchNickname(watch, value);
         changed();
       },
+      menu: menu ?? undefined,
     }),
   );
 }
@@ -609,10 +602,10 @@ function accountLabel(account: AccountRow): string {
 
 function watchProperties(
   watch: WatchRow,
-  accounts: readonly AccountRow[],
-): SourceInspectorProperty[] {
+  accounts: ReadonlyArray<AccountRow>,
+): Array<SourceInspectorProperty> {
   const kind = watchKindLabel(watch.kind);
-  const properties: SourceInspectorProperty[] = [
+  const properties: Array<SourceInspectorProperty> = [
     { label: "Source", value: watchSourceLabel(watch.source) },
     { label: "Type", value: kind.charAt(0).toUpperCase() + kind.slice(1) },
     { label: "Added", value: addedLabel(watch.addedAt) },
@@ -656,14 +649,15 @@ export interface SourceDetailsProps {
   avatarUrl?: string | null;
   nickname?: string;
   actions?: SourceActionSections;
-  properties?: SourceInspectorProperty[];
+  properties?: Array<SourceInspectorProperty>;
   /** Leads the sidebar, before General. */
   overview?: SourceDetailPageDef;
   /** Pages after General; Connection always comes last. */
-  pages?: SourceDetailPageDef[];
+  pages?: Array<SourceDetailPageDef>;
   initialPage?: SourceDetailsPage;
   effect?: ReactNode;
   onNicknameSave?: (value: string) => Promise<void>;
+  menu?: () => Array<MenuItemSpec>;
 }
 
 export function sourceDetailModel({
@@ -680,11 +674,12 @@ export function sourceDetailModel({
   initialPage = "general",
   effect,
   onNicknameSave,
+  menu,
 }: SourceDetailsProps): SourceDetailModel {
   const general: SourceDetailPageDef = {
     id: "general",
     label: "General",
-    icon: <IconGear3 />,
+    icon: <IconNut />,
     description,
     items: [
       ...(source !== "local" && source !== "web"
@@ -728,10 +723,11 @@ export function sourceDetailModel({
     ],
     initialPage,
     effect,
+    menu,
   };
 }
 
-function ActionRows({ rows }: { rows: SourceActionRow[] }) {
+function ActionRows({ rows }: { rows: Array<SourceActionRow> }) {
   return (
     <Settings.List>
       {rows.map((row) => (
@@ -800,23 +796,19 @@ function overviewPage(
 
 function organizePage(
   target: SourceTargetInput,
-  incoming: IncomingSaveRule | undefined,
-  onChanged: () => void,
+  ownerName: string,
 ): SourceDetailPageDef {
   return {
     id: "organize",
     label: "Organize",
     icon: <IconFolder />,
     group: "import",
-    description: "Files saves new to your library as they arrive.",
-    items: ["Add to Folder", "Add Tags"],
+    description: "Rules that file Saves new to your library as they arrive.",
+    items: ["Rules", "New Rule"],
     content: (
-      <SourceOrganize
-        key={target.id}
-        target={target}
-        incoming={incoming}
-        onChanged={onChanged}
-      />
+      <Suspense fallback={null}>
+        <OwnerRules key={target.id} ownerId={target.id} ownerName={ownerName} />
+      </Suspense>
     ),
   };
 }
@@ -824,7 +816,7 @@ function organizePage(
 function schedulePage(
   target: SourceTargetInput,
   sync: SourceFetchPrefs,
-  rows: SourceActionRow[],
+  rows: Array<SourceActionRow>,
   model: CardModel,
   onChanged: () => void,
 ): SourceDetailPageDef {
@@ -876,7 +868,7 @@ function GeneralPage({
   "handle" | "source" | "avatarUrl" | "actions" | "onNicknameSave"
 > & {
   nickname: string;
-  properties: SourceInspectorProperty[];
+  properties: Array<SourceInspectorProperty>;
 }) {
   const picture = source !== "local" && source !== "web";
   return (
@@ -989,7 +981,7 @@ function NicknameItem({
         <Settings.ItemTitle>Nickname</Settings.ItemTitle>
         {status === "error" ? (
           <span className={styles["field-status"]} role="alert">
-            Couldn't save. Focus the field and press Enter to try again.
+            Couldn&apos;t save. Focus the field and press Enter to try again.
           </span>
         ) : (
           <Settings.ItemDescription>
@@ -1009,8 +1001,9 @@ function NicknameItem({
             onChange={() => setStatus("idle")}
             onBlur={(event) => void save(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing)
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.currentTarget.blur();
+              }
             }}
           />
         </Input.Root>

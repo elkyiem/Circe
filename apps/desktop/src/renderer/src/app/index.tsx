@@ -19,19 +19,18 @@ import {
 } from "react";
 import { ConversionDialogHost } from "@/features/library/components/conversion-dialog/host";
 import { FolderPickerHost } from "@/features/library/components/folder-picker";
+import { LibrarySwitchCover } from "@/features/library/components/library-switch-cover";
 import { RenameDialogHost } from "@/features/library/components/rename-dialog/host";
 import { UpdateDialog } from "@/features/settings/components/update-dialog";
 import { isBrowserRuntime } from "@/shared/lib/platform";
 import { usePrefs } from "@/shared/state/prefs";
 import type { PondApi } from "../../../preload";
-import { bindBrowserLibraryHistory } from "../browser/library-history";
+import { legacyLibraryHref } from "../browser/library-history";
 import { ExtensionCaptureToast } from "../features/captures/effects/extension-capture-toast";
-import { NotificationStatusBridge } from "../features/downloads/effects/notification-status-bridge";
 import { EnrichmentSweep } from "../features/enrichment/effects/enrichment-sweep";
-import { CommandMenuHost } from "../features/library/components/command-menu";
 import { useHydrateFolders } from "../features/library/state/folders";
-import { libraryChrome } from "../features/library/state/library-chrome";
-import { syncPrimaryFromPath } from "../features/saves/lib/save-nav";
+import { startViewUrlSync } from "../features/library/state/view-url";
+import { syncPrimaryFromSearch } from "../features/saves/lib/save-nav";
 import { ThemeApplier } from "../features/settings/effects/theme-applier";
 import { UiSounds } from "../features/settings/effects/ui-sounds";
 import { RefreshBlockedToast } from "../features/sources/effects/refresh-blocked-toast";
@@ -40,18 +39,15 @@ import { routeTree } from "../routeTree.gen";
 import { ToastHost } from "../shared/components/toast-host";
 import { setAppRouter } from "../shared/lib/app-router";
 import { libraryScopedKey } from "../shared/lib/library-scope";
-import { ArenaLinksDialog } from "./components/arena-links-dialog";
 import { BootScreen } from "./components/boot-screen";
-import { CarouselsDialog } from "./components/carousels-dialog";
 import { ErrorBoundary } from "./components/error-boundary";
 import { ErrorScreen } from "./components/error-screen";
 import { FishIntroDialog } from "./components/fish-intro-dialog";
-import { InstagramCollectionsDialog } from "./components/instagram-collections-dialog";
-import { PromptHost } from "./components/prompts";
 import { SetupHost } from "./components/setup";
 import { SupportDialog } from "./components/support-dialog";
 import { WhatsNewDialog } from "./components/whats-new-dialog";
 import { AgentLibraryBridge } from "./effects/agent-library-bridge";
+import { DecodedImageRelease } from "./effects/decoded-image-release";
 import { FishOpenBridge } from "./effects/fish-open-bridge";
 import { LibraryIdentityBridge } from "./effects/library-identity-bridge";
 import { MachinePace } from "./effects/machine-pace";
@@ -110,16 +106,23 @@ function readStored(key: string): string | null {
 }
 
 function initialPath(): string {
+  /** The browser's own URL wins, so reloads and shared links open the view they name. */
   if (
     isBrowserRuntime() &&
     (location.pathname !== "/" || location.search || location.hash)
-  )
+  ) {
+    const legacy = legacyLibraryHref(location);
+    if (legacy) history.replaceState(history.state, "", legacy);
     return `${location.pathname}${location.search}${location.hash}`;
+  }
   const startup = readStored(STARTUP_PAGE_KEY) ?? "continue";
   if (startup === "settings") return "/settings/general";
   const startupRoute = STARTUP_ROUTES.get(startup);
   if (startup !== "continue" && startupRoute) return startupRoute;
-  const last = readStored(LAST_PATH_KEY) || "/";
+  const stored = readStored(LAST_PATH_KEY) || "/";
+  const last = isBrowserRuntime()
+    ? (legacyLibraryHref(new URL(stored, location.origin)) ?? stored)
+    : stored;
   if (last.startsWith("/dev")) return "/";
   return last;
 }
@@ -128,8 +131,9 @@ function buildRouter(entry: string) {
   const history = isBrowserRuntime()
     ? createBrowserHistory()
     : createMemoryHistory({ initialEntries: [entry] });
-  if (isBrowserRuntime() && location.pathname === "/" && entry !== "/")
+  if (isBrowserRuntime() && location.pathname === "/" && entry !== "/") {
     history.replace(entry);
+  }
   return createRouter({
     routeTree,
     history,
@@ -147,32 +151,26 @@ function AppContent() {
     return next;
   });
 
-  useLayoutEffect(() => {
-    if (!isBrowserRuntime()) return;
-    return bindBrowserLibraryHistory(router.history, {
-      getNav: () => libraryChrome.getState().nav,
-      setNav: libraryChrome.setNav,
-    });
-  }, [router]);
-
   useEffect(() => {
     const unsub = router.subscribe("onResolved", () => {
       const loc = router.state.location;
       try {
-        localStorage.setItem(
-          LAST_PATH_KEY,
-          isBrowserRuntime() ? `${loc.pathname}${loc.searchStr}` : loc.pathname,
-        );
-      } catch {}
-      syncPrimaryFromPath(loc.pathname);
+        localStorage.setItem(LAST_PATH_KEY, loc.href);
+      } catch {
+        /** Storage can be full or disabled; the next launch then opens the default page. */
+      }
+      syncPrimaryFromSearch(loc.search);
       setAppRouter(router);
     });
     return unsub;
   }, [router]);
 
+  /** Runs before paint so the first grid frame already shows the restored search and filters. */
+  useLayoutEffect(() => startViewUrlSync(router), [router]);
+
   useEffect(() => {
     setAppRouter(router);
-    syncPrimaryFromPath(router.state.location.pathname);
+    syncPrimaryFromSearch(router.state.location.search);
   }, [router]);
 
   return <RouterProvider router={router} />;
@@ -191,7 +189,9 @@ function LibraryApp() {
     if (!startupPage) return;
     try {
       localStorage.setItem(STARTUP_PAGE_KEY, startupPage);
-    } catch {}
+    } catch {
+      /** Storage can be full or disabled; the next launch then falls back to Continue. */
+    }
   }, [startupPage]);
   useEffect(
     () =>
@@ -231,7 +231,6 @@ function LibraryApp() {
               <MachinePace />
               <ThemeApplier />
               <UiSounds />
-              <NotificationStatusBridge />
               <MenuRecentsBridge />
               <LibraryIdentityBridge />
               <AgentLibraryBridge />
@@ -245,6 +244,7 @@ function LibraryApp() {
               <ErrorBoundary>
                 <AppContent />
               </ErrorBoundary>
+              <DecodedImageRelease />
               <Dialog.Host />
               <FolderPickerHost />
               <RenameDialogHost />
@@ -258,13 +258,9 @@ function LibraryApp() {
               <UpdateDialog />
               <WhatsNewDialog />
               <SupportDialog />
-              <PromptHost />
               <FishIntroDialog />
-              <ArenaLinksDialog />
-              <InstagramCollectionsDialog />
-              <CarouselsDialog />
-              <CommandMenuHost />
               <ToastHost />
+              <LibrarySwitchCover />
             </Dialog.PortalProvider>
           </Tooltip.Provider>
         </QueryClientProvider>

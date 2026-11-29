@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mergeWrittenFiles } from "./library";
 import {
   applyPatchToInfo,
-  type InfoFile,
   infoFilesFromSave,
   StoredInfoDocSchema,
 } from "./library-format";
+import type { InfoFile } from "./library-format";
 
 const original: InfoFile = {
   kind: "video",
@@ -24,7 +24,7 @@ describe("portable original manifest", () => {
       const files = infoFilesFromSave([{ ...original, frameRate }]);
       const stored = StoredInfoDocSchema.parse({
         id: "save",
-        files: JSON.parse(JSON.stringify(files)),
+        files: structuredClone(files),
       });
       expect(stored.files[0]?.frameRate).toBe(frameRate);
       const edited = StoredInfoDocSchema.parse(

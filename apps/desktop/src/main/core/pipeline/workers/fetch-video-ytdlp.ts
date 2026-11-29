@@ -10,11 +10,12 @@ import type { TransferOptions } from "../../../lib/download-transfer";
 import { probeImageDims } from "../../../lib/image-process";
 import { buildFirstFramePoster } from "../../../lib/poster-from-frame";
 import {
-  type PosterWrite,
+  platformPosterUrl,
   posterFilename,
   usesPlatformPoster,
   videoFilename,
 } from "../../../lib/poster-policy";
+import type { PosterWrite } from "../../../lib/poster-policy";
 import { probeVideoDims } from "../../../lib/video-dims";
 import { persistSave } from "../../persist-save";
 import { getVideoDownloadPrefs } from "../../prefs";
@@ -24,13 +25,16 @@ import {
   parseCaptions,
 } from "../../refresh/captions-transcript";
 import type { transcodeItems } from "../../refresh/download-transcode";
-import { type DownloadedVideoItem, downloadVideo } from "../../refresh/yt-dlp";
+import { downloadVideo } from "../../refresh/yt-dlp";
+import type { DownloadedVideoItem } from "../../refresh/yt-dlp";
 import type { downloadCaptions } from "../../refresh/yt-dlp-captions";
 import { isAutoVideoBlockedByStorageGuard } from "../../storage-watcher";
 import { TerminalError, TransientError } from "../extractors/errors";
 import { expectedVideoDownloads, resolveYtDlpTarget } from "../specs";
 import { saveAuthorFrom, withYtdlpAuthor } from "../ytdlp-author";
-import { readSave, type WriteFileArgs } from "./apply";
+import { readSave } from "./apply";
+import type { WriteFileArgs } from "./apply";
+import { fileSizeAfterMediaWrite } from "./media-file-size";
 
 export interface FetchVideoPayload {
   requested?: boolean;
@@ -148,12 +152,18 @@ export async function runFetchVideoYtdlp(
   try {
     ctx?.signal?.throwIfAborted();
     ctx?.reportActivity?.({ phase: "processing" });
-    const newFiles: WriteFileArgs[] = [];
+    const newFiles: Array<WriteFileArgs> = [];
 
     for (let i = 0; i < dl.items.length; i++) {
       const item = dl.items[i];
       if (!item) continue;
-      const files = await filesForItem(item, i, save.source);
+      const files = await filesForItem(
+        item,
+        i,
+        save.source,
+        undefined,
+        item.infoJson?.thumbnail ?? platformPosterUrl(save.rawJson, i),
+      );
       if (!files) {
         throw new TransientError(
           `fetch-video-ytdlp: could not read produced file for ${saveId}`,
@@ -265,7 +275,7 @@ async function runRequestedDownload(
     /** A clip of something already saved sits beside the full video rather than replacing it. */
     const addsBeside = !audio && (gif || Boolean(request.range)) && hasVideo;
 
-    const newFiles: WriteFileArgs[] = [];
+    const newFiles: Array<WriteFileArgs> = [];
     for (let i = 0; i < converted.items.length; i++) {
       const item = converted.items[i];
       if (!item) continue;
@@ -289,7 +299,13 @@ async function runRequestedDownload(
                 : videoFilename(i, ext || ".mp4"),
               poster: addsBeside ? "none" : "auto",
             };
-      const produced = await filesForItem(item, i, save.source, plan);
+      const produced = await filesForItem(
+        item,
+        i,
+        save.source,
+        plan,
+        item.infoJson?.thumbnail ?? platformPosterUrl(save.rawJson, i),
+      );
       if (!produced) {
         throw new TransientError(
           `fetch-video-ytdlp: could not read produced file for ${saveId}`,
@@ -315,7 +331,7 @@ async function runRequestedDownload(
 
     ctx?.signal?.throwIfAborted();
     ctx?.reportActivity?.({ phase: "saving" });
-    const replace: WriteFileArgs["kind"][] = audio
+    const replace: Array<WriteFileArgs["kind"]> = audio
       ? ["audio"]
       : addsBeside || gif
         ? []
@@ -364,7 +380,7 @@ async function runCaptionsDownload(
       );
     }
     const files = save.files ?? [];
-    const newFiles: WriteFileArgs[] = [
+    const newFiles: Array<WriteFileArgs> = [
       {
         kind: "text_file",
         filename: "transcript.txt",
@@ -376,13 +392,17 @@ async function runCaptionsDownload(
     if (captions.posterPath && !files.some((file) => file.kind === "poster")) {
       const bytes = await readPath(captions.posterPath);
       if (bytes) {
-        newFiles.push({
+        const poster: WriteFileArgs = {
           kind: "poster",
           filename: posterFilename(0, extname(captions.posterPath) || ".jpg"),
           bytes,
           mimeType: captions.posterMimeType ?? "image/jpeg",
-          ...(await probeImageDims(bytes)),
-        });
+        };
+        if (captions.infoJson?.thumbnail) {
+          poster.sourceUrl = captions.infoJson.thumbnail;
+        }
+        Object.assign(poster, await probeImageDims(bytes));
+        newFiles.push(poster);
       }
     }
     const patch: Partial<NewSave> = {
@@ -407,27 +427,6 @@ async function runCaptionsDownload(
   } finally {
     await captions.cleanup();
   }
-}
-
-/**
- * Library views display `fileSize` instead of summing files. A download
- * replaces some of those files, so the stored size has to match what remains.
- */
-function fileSizeAfterMediaWrite(
-  existing: VideoDownloadSave["files"],
-  newFiles: readonly WriteFileArgs[],
-  replaceKinds: readonly WriteFileArgs["kind"][],
-): number {
-  const replaced = new Set<WriteFileArgs["kind"]>(replaceKinds);
-  const retained = (existing ?? []).reduce(
-    (total, file) => (replaced.has(file.kind) ? total : total + file.size),
-    0,
-  );
-  const added = newFiles.reduce((total, file) => {
-    const size = file.bytes?.byteLength ?? 0;
-    return size === 0 ? total : total + size;
-  }, 0);
-  return retained + added;
 }
 
 function applyYtdlpInfo(
@@ -503,7 +502,8 @@ async function filesForItem(
     filename: videoFilename(index, extname(item.path).toLowerCase() || ".mp4"),
     poster: "auto",
   },
-): Promise<WriteFileArgs[] | null> {
+  platformSourceUrl: string | null = null,
+): Promise<Array<WriteFileArgs> | null> {
   const [mediaBuf, platformPosterBuf, ...subtitleBufs] = await Promise.all([
     readPath(item.path),
     item.posterPath && plan.poster !== "none"
@@ -519,7 +519,7 @@ async function filesForItem(
       : plan.kind === "image"
         ? await probeImageDims(mediaBuf)
         : null;
-  const out: WriteFileArgs[] = [
+  const out: Array<WriteFileArgs> = [
     {
       kind: plan.kind,
       filename: plan.filename,
@@ -537,6 +537,7 @@ async function filesForItem(
       platformPath: item.posterPath,
       platformBytes: platformPosterBuf,
       platformMimeType: item.posterMimeType,
+      platformSourceUrl,
     });
     if (poster) out.push(poster);
   } else if (
@@ -544,13 +545,15 @@ async function filesForItem(
     platformPosterBuf &&
     item.posterPath
   ) {
-    out.push({
+    const poster: WriteFileArgs = {
       kind: "poster",
       filename: posterFilename(index, extname(item.posterPath) || ".jpg"),
       bytes: platformPosterBuf,
       mimeType: item.posterMimeType ?? "image/jpeg",
-      ...(await probeImageDims(platformPosterBuf)),
-    });
+    };
+    if (platformSourceUrl) poster.sourceUrl = platformSourceUrl;
+    Object.assign(poster, await probeImageDims(platformPosterBuf));
+    out.push(poster);
   }
 
   for (let i = 0; i < item.subtitles.length; i++) {
@@ -575,6 +578,7 @@ async function resolvePoster(args: {
   platformPath: string | null;
   platformBytes: Buffer | null;
   platformMimeType: string | null;
+  platformSourceUrl: string | null;
 }): Promise<PosterWrite | null> {
   if (
     usesPlatformPoster(args.source) &&
@@ -583,13 +587,15 @@ async function resolvePoster(args: {
   ) {
     const ext = extname(args.platformPath).toLowerCase() || ".jpg";
     const dims = await probeImageDims(args.platformBytes);
-    return {
+    const poster: PosterWrite = {
       kind: "poster",
       filename: posterFilename(args.index, ext),
       bytes: args.platformBytes,
       mimeType: args.platformMimeType ?? "image/jpeg",
-      ...dims,
     };
+    if (args.platformSourceUrl) poster.sourceUrl = args.platformSourceUrl;
+    Object.assign(poster, dims);
+    return poster;
   }
   return buildFirstFramePoster(
     args.videoPath,
@@ -597,7 +603,7 @@ async function resolvePoster(args: {
   );
 }
 
-function readCaptureMedia(rawJson: RawJson | null): CaptureMedia[] | null {
+function readCaptureMedia(rawJson: RawJson | null): Array<CaptureMedia> | null {
   const media = rawJson?.capture?.media;
   return Array.isArray(media) ? media : null;
 }

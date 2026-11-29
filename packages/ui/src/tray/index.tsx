@@ -10,6 +10,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { isHTMLElement } from "../dom";
 import styles from "./styles.module.css";
 
 type Orientation = "horizontal" | "vertical";
@@ -21,10 +22,14 @@ interface PillContextValue {
 
 const PillContext = createContext<PillContextValue | null>(null);
 
-interface PillProps
-  extends Omit<Toolbar.Root.Props, "className" | "render" | "orientation"> {
+interface PillProps extends Omit<
+  Toolbar.Root.Props,
+  "className" | "render" | "orientation"
+> {
   className?: string;
   orientation?: Orientation;
+  /** `plain` drops the surface for a pill that sits in a bar instead of floating. */
+  variant?: "raised" | "plain";
 }
 
 /**
@@ -35,8 +40,9 @@ function focusEdgeItem(event: React.KeyboardEvent<HTMLDivElement>) {
   if (event.key !== "Home" && event.key !== "End") return;
   const pill = event.currentTarget;
   const target = event.target;
-  if (!(target instanceof HTMLElement) || !target.matches(`.${styles.item}`))
+  if (!isHTMLElement(target) || !target.matches(`.${styles.item}`)) {
     return;
+  }
   const items = Array.from(
     pill.querySelectorAll<HTMLElement>(`.${styles.item}:not([disabled])`),
   ).filter((item) => item.parentElement?.closest(`.${styles.pill}`) === pill);
@@ -59,6 +65,7 @@ function surfaceProps(
 function Pill({
   className,
   orientation = "horizontal",
+  variant = "raised",
   onFocus,
   onKeyDown,
   ...props
@@ -79,6 +86,7 @@ function Pill({
       <Toolbar.Root
         {...props}
         orientation={orientation}
+        data-variant={variant}
         className={cn(styles.pill, className)}
         onFocus={onFocus}
         onKeyDown={(event) => {
@@ -125,8 +133,10 @@ function Indicator({
   });
 }
 
-interface SeparatorProps
-  extends Omit<SeparatorBase.Props, "className" | "orientation"> {
+interface SeparatorProps extends Omit<
+  SeparatorBase.Props,
+  "className" | "orientation"
+> {
   className?: string;
 }
 

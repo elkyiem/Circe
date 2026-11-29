@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { inverse, type Transaction } from "@pond/schema/tx";
+import { inverse } from "@pond/schema/tx";
+import type { Transaction } from "@pond/schema/tx";
 import type { UndoLatestResult, UndoStepOutcome } from "@shared/wire";
 import log from "electron-log/main.js";
 import { IPC } from "../../shared/constants";
@@ -9,18 +10,36 @@ import { executeBatch, withMutationScope } from "./executor";
 
 const MAX_HISTORY = 200;
 
+/** Work outside the Library database that a step undoes and redoes with its transactions. */
+export interface UndoEffects {
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+}
+
 interface UndoStep {
   id: string;
-  transactions: Transaction[];
+  transactions: Array<Transaction>;
+  effects?: UndoEffects;
+}
+
+/** The transactions already committed, so a failed side effect is logged rather than reported as a failed step. */
+async function runEffect(
+  effect: (() => Promise<void>) | undefined,
+): Promise<void> {
+  try {
+    await effect?.();
+  } catch (error) {
+    log.warn("[pond undo] side effect failed", error);
+  }
 }
 
 export function createUndoHistory(
-  commit: (transactions: Transaction[]) => Promise<void>,
+  commit: (transactions: Array<Transaction>) => Promise<void>,
   changed?: (state: HistoryState) => void,
   createId: () => string = randomUUID,
 ) {
-  const undoStack: UndoStep[] = [];
-  const redoStack: UndoStep[] = [];
+  const undoStack: Array<UndoStep> = [];
+  const redoStack: Array<UndoStep> = [];
   let epoch = 0;
   let revision = 0;
   let commandTail = Promise.resolve();
@@ -77,6 +96,9 @@ export function createUndoHistory(
               meta: { ...item.meta, actorReason: "redo" },
             })),
       );
+      await runEffect(
+        kind === "undo" ? step.effects?.undo : step.effects?.redo,
+      );
       if (epoch === started) {
         to.push(step);
         pending = null;
@@ -101,25 +123,35 @@ export function createUndoHistory(
     expectedRevision?: number,
   ): Promise<UndoLatestResult> {
     return serialize(async () => {
-      if (expectedRevision !== undefined && expectedRevision !== revision)
+      if (expectedRevision !== undefined && expectedRevision !== revision) {
         return { ok: false, step: null };
+      }
       const step = (kind === "undo" ? undoStack : redoStack).pop();
       if (!step) return { ok: false, step: null };
       return { ok: await move(kind, step), step: step.id };
     });
   }
   return {
-    record(transactions: Transaction[]): string | null {
-      if (!transactions.length) return null;
+    record(
+      transactions: Array<Transaction>,
+      effects?: UndoEffects,
+    ): string | null {
+      if (!transactions.length) {
+        return null;
+      }
       const id = createId();
-      undoStack.push({ id, transactions: structuredClone(transactions) });
+      undoStack.push({
+        id,
+        transactions: structuredClone(transactions),
+        effects,
+      });
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack.length = 0;
       revision++;
       publish();
       return id;
     },
-    clear(): void {
+    clear: (): void => {
       epoch++;
       undoStack.length = 0;
       redoStack.length = 0;
@@ -128,37 +160,39 @@ export function createUndoHistory(
     },
     undoLatest: (expectedRevision?: number) => latest("undo", expectedRevision),
     redoLatest: (expectedRevision?: number) => latest("redo", expectedRevision),
-    async undo(expectedRevision?: number): Promise<boolean> {
-      return (await latest("undo", expectedRevision)).ok;
-    },
-    async redo(expectedRevision?: number): Promise<boolean> {
-      return (await latest("redo", expectedRevision)).ok;
-    },
+    undo: async (expectedRevision?: number): Promise<boolean> =>
+      (await latest("undo", expectedRevision)).ok,
+    redo: async (expectedRevision?: number): Promise<boolean> =>
+      (await latest("redo", expectedRevision)).ok,
     /** Reverses one recorded step only while it is still the latest change; an already-undone step reports `done`. */
-    undoStep(id: string): Promise<UndoStepOutcome> {
-      return serialize(async () => {
-        if (redoStack.at(-1)?.id === id) return "done";
-        if (undoStack.at(-1)?.id !== id) return "stale";
+    undoStep: (id: string): Promise<UndoStepOutcome> =>
+      serialize(async () => {
+        if (redoStack.at(-1)?.id === id) {
+          return "done";
+        }
+        if (undoStack.at(-1)?.id !== id) {
+          return "stale";
+        }
         const step = undoStack.pop();
         if (!step) return "stale";
         return (await move("undo", step)) ? "done" : "failed";
-      });
-    },
+      }),
     /** Reapplies one undone step only while it is still the latest undo; an already-redone step reports `done`. */
-    redoStep(id: string): Promise<UndoStepOutcome> {
-      return serialize(async () => {
-        if (undoStack.at(-1)?.id === id) return "done";
-        if (redoStack.at(-1)?.id !== id) return "stale";
+    redoStep: (id: string): Promise<UndoStepOutcome> =>
+      serialize(async () => {
+        if (undoStack.at(-1)?.id === id) {
+          return "done";
+        }
+        if (redoStack.at(-1)?.id !== id) {
+          return "stale";
+        }
         const step = redoStack.pop();
         if (!step) return "stale";
         return (await move("redo", step)) ? "done" : "failed";
-      });
-    },
+      }),
     canUndo,
     canRedo,
-    revision(): number {
-      return revision;
-    },
+    revision: (): number => revision,
   };
 }
 const history = createUndoHistory(
@@ -170,8 +204,11 @@ const history = createUndoHistory(
 export function recordForUndo(transaction: Transaction): string | null {
   return history.record([transaction]);
 }
-export function recordBatchForUndo(transactions: Transaction[]): string | null {
-  return history.record(transactions);
+export function recordBatchForUndo(
+  transactions: Array<Transaction>,
+  effects?: UndoEffects,
+): string | null {
+  return history.record(transactions, effects);
 }
 export const undoLatest = (expectedRevision?: number) =>
   withMutationScope(() => history.undoLatest(expectedRevision));

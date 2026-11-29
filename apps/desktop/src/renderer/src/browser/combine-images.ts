@@ -1,7 +1,5 @@
-import {
-  type CombineImagesWindowOpen,
-  CombineImagesWindowOpenSchema,
-} from "@shared/combine-images-contracts";
+import { CombineImagesWindowOpenSchema } from "@shared/combine-images-contracts";
+import type { CombineImagesWindowOpen } from "@shared/combine-images-contracts";
 import { Store } from "@tanstack/store";
 
 /** Retain an open request while the shared composition UI's lazy chunk loads. */

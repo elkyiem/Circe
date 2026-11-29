@@ -3,10 +3,11 @@ import {
   enrichmentCooldownFactor,
   enrichmentRestMs,
   enrichmentSuspended,
-  type MachinePace,
   motionPaused,
+  playbackPaused,
   THERMAL_RELIEF_MS,
 } from "./machine-pace";
+import type { MachinePace } from "./machine-pace";
 
 function pace(patch: Partial<MachinePace> = {}): MachinePace {
   return {
@@ -28,6 +29,21 @@ it("pauses decorative motion while hidden, unfocused, or hot", () => {
   expect(motionPaused(pace({ thermal: "fair" }), now)).toBe(true);
   expect(motionPaused(pace({ thermal: "serious" }), now)).toBe(true);
   expect(motionPaused(pace({ thermal: "critical" }), now)).toBe(true);
+});
+
+it("allows explicit playback under fair heat but not while hidden, unfocused, or seriously hot", () => {
+  expect(playbackPaused(pace(), now)).toBe(false);
+  expect(playbackPaused(pace({ thermal: "fair" }), now)).toBe(false);
+  expect(playbackPaused(pace({ hidden: true }), now)).toBe(true);
+  expect(playbackPaused(pace({ focused: false }), now)).toBe(true);
+  expect(playbackPaused(pace({ thermal: "serious" }), now)).toBe(true);
+  expect(playbackPaused(pace({ thermal: "critical" }), now)).toBe(true);
+  expect(
+    playbackPaused(pace({ reliefAt: now - THERMAL_RELIEF_MS + 1 }), now),
+  ).toBe(true);
+  expect(playbackPaused(pace({ reliefAt: now - THERMAL_RELIEF_MS }), now)).toBe(
+    false,
+  );
 });
 
 it("stops enrichment while hidden or hot, and keeps going in a background window", () => {
@@ -70,7 +86,7 @@ it("pauses inference under memory pressure and resumes when pressure clears", ()
 
 it("caps the rest between runs so a long inference still yields the CPU", () => {
   expect(enrichmentRestMs(100, 1)).toBe(400);
-  expect(enrichmentRestMs(2_000, 1)).toBe(1_000);
-  expect(enrichmentRestMs(20_000, 1)).toBe(3_000);
+  expect(enrichmentRestMs(2000, 1)).toBe(1000);
+  expect(enrichmentRestMs(20_000, 1)).toBe(3000);
   expect(enrichmentRestMs(20_000, 4)).toBe(12_000);
 });

@@ -15,6 +15,9 @@ import { libraryId } from "../paths";
 
 const connections = new Map<Source, BrowserWindow>();
 
+/** A popup navigation that fails leaves the sign-in window where it was. */
+function ignorePopupNavigationFailure(): void {}
+
 export function closeWebSourceConnection(source?: Source) {
   for (const [key, window] of connections)
     if (!source || key === source) window.close();
@@ -101,7 +104,7 @@ export async function openWebSourceConnection(source: Source) {
   });
   window.webContents.setWindowOpenHandler(({ url: target }) => {
     if (new URL(target).protocol === "https:")
-      void window.loadURL(target).catch(() => {});
+      void window.loadURL(target).catch(ignorePopupNavigationFailure);
     return { action: "deny" };
   });
   window.once("closed", () => {

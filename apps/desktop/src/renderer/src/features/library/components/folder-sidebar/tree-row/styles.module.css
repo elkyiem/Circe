@@ -9,9 +9,7 @@
   &[data-drop="after"]::after {
     position: absolute;
     inset-inline-start: calc(
-      var(--folder-depth, 0) *
-      var(--folder-indent) +
-      6px
+      var(--folder-depth, 0) * var(--folder-indent) + 6px
     );
     inset-inline-end: 6px;
     z-index: 3;
@@ -31,8 +29,11 @@
   }
 
   &[data-drop="into"] .row {
+    --sidebar-fill: var(--ds-accent-tint);
     color: var(--ds-accent-foreground);
-    background: var(--ds-accent-tint);
+  }
+
+  &[data-drop="into"] .row::before {
     box-shadow: inset 0 0 0 1px var(--ds-accent-border);
   }
 
@@ -42,44 +43,55 @@
 }
 
 .disclosure {
-  --ds-focus-offset: -16px;
+  --ds-focus-offset: 0px;
   position: absolute;
   inset-inline-start: calc(
-    var(--folder-depth, 0) *
-    var(--folder-indent) -
-    15px
+    var(--folder-depth, 0) * var(--folder-indent) + var(--ds-space-sm)
   );
   top: 6px;
   z-index: 2;
   width: 16px;
   min-width: 16px;
   height: 16px;
-  color: var(--ds-foreground-tertiary);
+  opacity: 0;
+  scale: 0.75;
+  transition:
+    opacity var(--ds-duration-fast) var(--ds-easing-standard),
+    scale var(--ds-duration-fast) var(--ds-easing-standard);
 
-  &:hover {
-    color: var(--ds-foreground-secondary);
+  &[data-expanded] .caret {
+    transform: rotate(90deg);
   }
 }
 
-.disclosure svg {
-  width: 8px;
-  transition: transform var(--ds-duration-bounce) var(--ds-easing-bounce);
+.caret {
+  transition: transform var(--ds-duration-fast) var(--ds-easing-standard);
 }
 
-.disclosure[aria-expanded="true"] svg {
-  transform: rotate(90deg);
+.artwork {
+  display: inline-flex;
+  transition: opacity var(--ds-duration-fast) var(--ds-easing-standard);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .disclosure svg {
-    transition: none;
-  }
+.trigger:hover .disclosure,
+.trigger:focus-within .disclosure {
+  opacity: 1;
+  scale: 1;
 }
 
-:global([data-reduce-motion]) .disclosure svg {
-  transition: none;
+.trigger[data-has-children]:hover .artwork,
+.trigger[data-has-children]:focus-within .artwork {
+  opacity: 0;
 }
 
 [data-folder-drag] .disclosure {
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disclosure,
+  .caret,
+  .artwork {
+    transition: none;
+  }
 }

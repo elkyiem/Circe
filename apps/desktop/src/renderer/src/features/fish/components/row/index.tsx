@@ -1,4 +1,4 @@
-import { IconDots, IconTriangleWarning } from "@pond/icons";
+import { IconCircleWarning, IconDots } from "@pond/icons";
 import { Badge, Menu, Sidebar } from "@pond/ui";
 import type { FishSummary } from "@shared/fish-contracts";
 import {
@@ -7,21 +7,26 @@ import {
 } from "@/shared/components/spec-context-menu";
 import { fishItems } from "../../lib/menu";
 import { rowPreview, rowTime, rowTimestamp } from "../../lib/row";
+import { useNow } from "../../lib/use-now";
 import { fish as fishStore } from "../../state/fish";
 import { FishMark, fishMood } from "../mark";
+import type { FishDragProps } from "../sortable";
 import styles from "./styles.module.css";
 
 export function FishRow({
   fish,
   active,
+  dragProps,
 }: {
   fish: FishSummary;
   active: boolean;
+  dragProps?: FishDragProps;
 }) {
   const items = () => fishItems(fish);
   const mood = fishMood(fish);
   const preview = rowPreview(fish);
   const at = fish.activity ? null : rowTimestamp(fish);
+  const now = useNow();
 
   return (
     <SpecContextMenu
@@ -29,9 +34,11 @@ export function FishRow({
       searchLabel="Search Fish operations"
       buildItems={items}
     >
-      <div className={styles.row}>
+      <div className={styles.row} data-hover-row="">
         <Sidebar.Item
+          {...dragProps}
           className={styles.item}
+          size="lg"
           data-status={active ? "active" : undefined}
           aria-current={active ? "page" : undefined}
           aria-label={fish.name}
@@ -45,17 +52,26 @@ export function FishRow({
               species={fish.species}
               activity={fish.activity}
               mood={mood}
+              size={28}
             />
           </Sidebar.Icon>
-          <Sidebar.ItemLabel>{fish.name}</Sidebar.ItemLabel>
+          <Sidebar.ItemText>
+            <Sidebar.ItemLabel>{fish.name}</Sidebar.ItemLabel>
+            <Sidebar.ItemDetail
+              className={styles.preview}
+              data-tone={preview.tone}
+            >
+              {preview.text}
+            </Sidebar.ItemDetail>
+          </Sidebar.ItemText>
           {at ? (
             <time className={styles.time} dateTime={new Date(at).toISOString()}>
-              {rowTime(at, new Date())}
+              {rowTime(at, now)}
             </time>
           ) : null}
           {mood === "worried" ? (
             <span className={styles.status}>
-              <IconTriangleWarning className={styles.failed} size={12} />
+              <IconCircleWarning className={styles.failed} size={12} />
             </span>
           ) : null}
           {mood === "pleased" ? (

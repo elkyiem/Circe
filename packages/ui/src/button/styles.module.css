@@ -1,14 +1,14 @@
 .root {
   --button-height-xs: var(--ds-size-xs);
-  --button-padding-xs: 0 var(--ds-space-md);
+  --button-padding-xs: var(--ds-space-md);
   --button-font-size-xs: var(--ds-text-small);
   --button-radius-xs: var(--ds-radius-sm);
   --button-height-sm: var(--ds-size-sm);
-  --button-padding-sm: 0 var(--ds-space-lg);
+  --button-padding-sm: calc(var(--ds-space-md) + var(--ds-space-2xs));
   --button-font-size-sm: var(--ds-text-small);
   --button-radius-sm: var(--ds-radius-sm);
   --button-height-md: var(--ds-size-md);
-  --button-padding-md: 0 var(--ds-space-lg);
+  --button-padding-md: var(--ds-space-lg);
   --button-font-size-md: var(--ds-text-body);
   --button-radius-md: var(--ds-radius-md);
 
@@ -20,11 +20,11 @@
 
   &:where([data-density="compact"]) {
     --button-height-xs: calc(var(--ds-size-xs) - 4px);
-    --button-padding-xs: 0 var(--ds-space-xs);
+    --button-padding-xs: var(--ds-space-xs);
     --button-height-sm: var(--ds-size-xs);
-    --button-padding-sm: 0 var(--ds-space-sm);
+    --button-padding-sm: var(--ds-space-sm);
     --button-height-md: var(--ds-size-sm);
-    --button-padding-md: 0 var(--ds-space-sm);
+    --button-padding-md: var(--ds-space-sm);
   }
 }
 
@@ -38,14 +38,27 @@
   line-height: 1;
   text-wrap: nowrap;
   user-select: none;
+  corner-shape: superellipse(1.125);
   transition:
-    background-color var(--ds-duration-medium) var(--ds-easing-standard),
-    color var(--ds-duration-medium) var(--ds-easing-standard),
+    background-color var(--ds-duration-snap) var(--ds-easing-in-out),
+    color var(--ds-duration-snap) var(--ds-easing-in-out),
     outline-color var(--ds-duration-snap) var(--ds-easing-snap),
     outline-offset var(--ds-duration-snap) var(--ds-easing-snap),
-    box-shadow var(--ds-duration-medium) var(--ds-easing-standard),
-    opacity var(--ds-duration-medium) var(--ds-easing-standard),
-    scale var(--ds-duration-bounce) var(--ds-easing-bounce);
+    box-shadow var(--ds-duration-snap) var(--ds-easing-in-out),
+    opacity var(--ds-duration-snap) var(--ds-easing-in-out),
+    scale var(--ds-duration-snap) var(--ds-easing-in-out);
+
+  /* Visitors' buttons give a little under the pointer. */
+  &:where(
+      :not(
+        [data-variant="bare"],
+        [data-variant="link"],
+        [data-disabled],
+        :disabled
+      )
+    ):active {
+    scale: 0.99;
+  }
 
   &:not(:focus-visible, [data-demo-state="focus"]) {
     outline: var(--ds-focus-width) solid transparent;
@@ -67,58 +80,55 @@
     opacity: var(--ds-opacity-disabled);
   }
 
-  &:active {
-    scale: 0.96;
-    transition:
-      background-color var(--ds-duration-medium) var(--ds-easing-standard),
-      color var(--ds-duration-medium) var(--ds-easing-standard),
-      outline-color var(--ds-duration-snap) var(--ds-easing-snap),
-      outline-offset var(--ds-duration-snap) var(--ds-easing-snap),
-      box-shadow var(--ds-duration-medium) var(--ds-easing-standard),
-      opacity var(--ds-duration-medium) var(--ds-easing-standard),
-      scale var(--ds-duration-fast) var(--ds-easing-decelerate);
-  }
-
-  /* Popups anchor to the trigger's transformed box, so a press scale drags an open popup through subpixel snaps. */
-  &[aria-expanded="true"] {
-    scale: none;
-    transition:
-      background-color var(--ds-duration-medium) var(--ds-easing-standard),
-      color var(--ds-duration-medium) var(--ds-easing-standard),
-      outline-color var(--ds-duration-snap) var(--ds-easing-snap),
-      outline-offset var(--ds-duration-snap) var(--ds-easing-snap),
-      box-shadow var(--ds-duration-medium) var(--ds-easing-standard),
-      opacity var(--ds-duration-medium) var(--ds-easing-standard);
-  }
-
   &:where([data-size="xs"]) {
     --button-height: var(--button-height-xs);
-    --button-icon-size: 12px;
+    --button-padding: var(--button-padding-xs);
+    --button-icon-size: 14px;
+    --button-icon-offset: var(--ds-space-2xs);
     --button-gap: var(--ds-space-xs);
 
-    padding: var(--button-padding-xs);
+    padding: 0 var(--button-padding);
     font-size: var(--button-font-size-xs);
     border-radius: var(--button-radius-xs);
   }
 
   &:where([data-size="sm"]) {
     --button-height: var(--button-height-sm);
+    --button-padding: var(--button-padding-sm);
     --button-icon-size: 14px;
+    --button-icon-offset: var(--ds-space-2xs);
     --button-gap: var(--ds-space-xs);
 
-    padding: var(--button-padding-sm);
+    padding: 0 var(--button-padding);
     font-size: var(--button-font-size-sm);
     border-radius: var(--button-radius-sm);
   }
 
   &:where([data-size="md"]) {
     --button-height: var(--button-height-md);
+    --button-padding: var(--button-padding-md);
     --button-icon-size: 16px;
-    --button-gap: var(--ds-space-sm);
+    --button-icon-offset: var(--ds-space-2xs);
+    --button-gap: var(--ds-space-xs);
 
-    padding: var(--button-padding-md);
+    padding: 0 var(--button-padding);
     font-size: var(--button-font-size-md);
     border-radius: var(--button-radius-md);
+  }
+
+  /* An icon's side bearing already reads as space, so that side of the label pulls in. */
+  &:where(
+      [data-icon-start]:not([data-variant="link"], [data-variant="bare"])
+    ):has(> svg:first-child, > .spinner:first-child + svg) {
+    padding-inline-start: calc(
+      var(--button-padding) - var(--button-icon-offset)
+    );
+  }
+
+  &:where(
+      [data-icon-end]:not([data-variant="link"], [data-variant="bare"])
+    ):has(> svg:last-child) {
+    padding-inline-end: calc(var(--button-padding) - var(--button-icon-offset));
   }
 
   &:where(:not([data-variant="bare"])) > :where(svg) {
@@ -162,51 +172,56 @@
     }
   }
 
-  &:where([data-variant="primary"]) {
-    color: var(--ds-foreground-inverse);
-    background: var(--ds-sheen), var(--ds-background-inverse);
-
-    &:where([data-icon]) {
-      background: var(--ds-sheen), var(--ds-foreground-secondary);
-    }
-
-    &:hover,
-    &[data-demo-state="hover"] {
-      opacity: 0.8;
-    }
-  }
-
+  /* The page colour with a hairline ring and no shadow; the ring firms up on hover. */
   &:where([data-variant="secondary"]) {
     color: var(--ds-foreground-primary);
-    background-color: var(--ds-background-primary);
-    box-shadow: var(--ds-shadow-raised);
+    background-color: light-dark(
+      var(--ds-background-primary),
+      var(--ds-background-tertiary)
+    );
+    box-shadow: 0 0 0 1px var(--ds-border-subtle);
 
     &:hover,
     &[data-demo-state="hover"] {
-      background-color: var(--ds-background-secondary);
+      box-shadow: 0 0 0 1px var(--ds-border-strong);
     }
   }
 
+  /* Visitors' ghost: a faint tinted fill with muted text, a step darker on hover. */
   &:where([data-variant="tertiary"]) {
     color: var(--ds-foreground-secondary);
-    background-color: var(--ds-surface-secondary);
+    background-color: color-mix(
+      in oklab,
+      var(--ds-surface-primary) 90%,
+      transparent
+    );
 
     &:hover,
     &[data-demo-state="hover"] {
       color: var(--ds-foreground-primary);
-      background-color: var(--ds-surface-tertiary);
+      background-color: var(--ds-surface-secondary);
     }
   }
 
-  &:where([data-variant="accent"]) {
-    color: var(--ds-accent-contrast);
-    background: var(--ds-sheen), var(--ds-accent);
+  /* Solid buttons are a flat fill with no gradient or shadow, easing to 90% on hover. */
+  &:where(
+    [data-variant="primary"],
+    [data-variant="accent"],
+    [data-variant="destructive"]
+  ) {
+    background-color: var(--button-solid);
 
     &:hover,
-    &:active,
     &[data-demo-state="hover"] {
-      background-color: var(--ds-accent-hover);
+      opacity: 0.9;
     }
+  }
+
+  &:where([data-variant="primary"], [data-variant="accent"]) {
+    --button-solid: var(--ds-accent);
+    --button-solid-hover: var(--ds-accent-hover);
+
+    color: var(--ds-accent-contrast);
 
     &:focus-visible,
     &[data-demo-state="focus"] {
@@ -215,14 +230,10 @@
   }
 
   &:where([data-variant="destructive"]) {
-    color: var(--ds-danger-contrast);
-    background-color: var(--ds-danger);
+    --button-solid: var(--ds-danger);
+    --button-solid-hover: var(--ds-danger-hover);
 
-    &:hover,
-    &:active,
-    &[data-demo-state="hover"] {
-      background-color: var(--ds-danger-hover);
-    }
+    color: var(--ds-danger-contrast);
 
     &:focus-visible,
     &[data-demo-state="focus"] {
@@ -234,10 +245,23 @@
     color: var(--ds-foreground-secondary);
     background-color: transparent;
 
+    &:where([data-icon]) {
+      color: var(--ds-foreground-tertiary);
+    }
+
+    /* Visitors' transparent button: no fill until the pointer arrives. */
     &:hover,
     &[data-pressed],
     &[data-demo-state="hover"] {
       color: var(--ds-foreground-primary);
+      background-color: color-mix(
+        in oklab,
+        var(--ds-surface-secondary) 70%,
+        transparent
+      );
+    }
+
+    &[data-pressed] {
       background-color: var(--ds-surface-secondary);
     }
   }
@@ -279,13 +303,11 @@
 
     &:hover,
     &[data-demo-state="hover"] {
+      color: var(--ds-foreground-primary);
+
       &::after {
         opacity: 1;
       }
-    }
-
-    &:active {
-      scale: none;
     }
   }
 
@@ -302,18 +324,11 @@
     &:where([data-icon][data-width="auto"]) {
       width: auto;
     }
-
-    &:active {
-      scale: none;
-    }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .root,
-  .root:active,
-  .root[aria-expanded="true"] {
-    scale: none;
+  .root {
     transition: none;
   }
 }

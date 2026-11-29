@@ -9,7 +9,7 @@ import styles from "./styles.module.css";
 type Connection = Awaited<ReturnType<typeof readSummary>>;
 const readSummary = () => sendMessage("irisConnection", undefined);
 
-export function ConnectionPanel({ onBack }: { onBack(): void }) {
+export function ConnectionPanel({ onBack }: { onBack: () => void }) {
   const id = useId();
   const [connection, setConnection] = useState<Connection>(null);
   const [origin, setOrigin] = useState("");

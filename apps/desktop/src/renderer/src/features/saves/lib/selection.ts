@@ -42,8 +42,9 @@ const ExportReplySchema = z
     exported: z.number().catch(0),
     count: z.number().catch(0),
     reason: z.string().nullish().catch(null),
+    path: z.string().nullish().catch(null),
   })
-  .catch({ ok: false, exported: 0, count: 0, reason: null });
+  .catch({ ok: false, exported: 0, count: 0, reason: null, path: null });
 
 const PublicUrlReplySchema = z
   .object({
@@ -57,15 +58,16 @@ export interface SelectionActionResult {
   message: string;
 }
 
-async function resolve(ids: readonly string[]): Promise<Save[]> {
+async function resolve(ids: ReadonlyArray<string>): Promise<Array<Save>> {
   await ensureSaves(ids);
-  const out: Save[] = [];
+  const out: Array<Save> = [];
   for (const id of new Set(ids)) {
     const save = pool.get(id);
-    if (!save)
+    if (!save) {
       throw new Error(
         "A selected Save is no longer available. Refresh the selection.",
       );
+    }
     out.push(save);
   }
   return out;
@@ -83,12 +85,12 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
-export function failedIdsIn(ids: readonly string[]): string[] {
+export function failedIdsIn(ids: ReadonlyArray<string>): Array<string> {
   return ids.filter((id) => pool.get(id)?.status === "failed");
 }
 
 export async function retryFailedSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   if (ids.length === 0) return;
   const result = RetryReplySchema.parse(
@@ -99,20 +101,28 @@ export async function retryFailedSelection(
   }
 }
 
-export async function trashSelection(ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
+export async function trashSelection(
+  ids: ReadonlyArray<string>,
+): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
   await trashSaves([...ids]);
   selection.clear();
 }
 
-export async function restoreSelection(ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
+export async function restoreSelection(
+  ids: ReadonlyArray<string>,
+): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
   await untrashSaves([...ids]);
   selection.clear();
 }
 
 export async function deleteSelectionForever(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   if (ids.length === 0) return;
   await purgeSaves([...ids]);
@@ -120,23 +130,28 @@ export async function deleteSelectionForever(
 }
 
 export async function addTagsToSelection(
-  ids: readonly string[],
-  tags: readonly string[],
+  ids: ReadonlyArray<string>,
+  tags: ReadonlyArray<string>,
 ): Promise<void> {
-  const clean = tags.map((t) => t.trim()).filter(Boolean);
-  if (clean.length === 0) return;
+  const clean = tags.flatMap((t) => {
+    const tag = t.trim();
+    return tag ? [tag] : [];
+  });
+  if (clean.length === 0) {
+    return;
+  }
   await bulkMutation(ids, { kind: "tags", tags: clean });
 }
 
 export async function clearTagsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   if (ids.length === 0) return;
   await bulkMutation(ids, { kind: "tags", tags: [], mode: "replace" });
 }
 
 export async function copyIdsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<SelectionActionResult> {
   if (ids.length === 0) {
     return { ok: false, message: "Nothing selected" };
@@ -151,7 +166,7 @@ export async function copyIdsForSelection(
 }
 
 export async function copyNamesForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<SelectionActionResult> {
   const saves = await resolve(ids);
   const names = saves.map(
@@ -170,7 +185,7 @@ export async function copyNamesForSelection(
 }
 
 export async function copyUrlsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<SelectionActionResult> {
   const urls = (await resolve(ids))
     .map((s) => s.url)
@@ -188,10 +203,10 @@ export async function copyUrlsForSelection(
 }
 
 export async function copyFilePathsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<SelectionActionResult> {
   const saves = (await resolve(ids)).filter(
-    (save) => resolveFileIndex(save) != null,
+    (save) => resolveFileIndex(save) !== null,
   );
   const replies = await Promise.all(
     saves.map(async (save) =>
@@ -222,12 +237,17 @@ export async function copyFilePathsForSelection(
 }
 
 export async function exportSelectionFiles(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
+  options: { zip?: boolean; fromFolders?: boolean } = {},
 ): Promise<SelectionActionResult> {
   if (ids.length === 0) return { ok: false, message: "Nothing selected" };
   const job = statusFeed.start("Exporting files");
   const result = ExportReplySchema.parse(
-    await window.pond.query("saves.exportFiles", { ids: [...ids] }),
+    await window.pond.query("saves.exportFiles", {
+      ids: [...ids],
+      zip: options.zip,
+      fromFolders: options.fromFolders,
+    }),
   );
   if (!result.ok) {
     if (result.reason === "cancelled") {
@@ -239,11 +259,66 @@ export async function exportSelectionFiles(
   }
   const message = `Exported ${formatPlural(result.exported, { one: "file", other: "files" })}`;
   statusFeed.done(job, message);
+  const { path } = result;
+  notify({
+    id: "export-files",
+    title: message,
+    action: path
+      ? {
+          label: "Show in Finder",
+          onClick: () =>
+            void window.pond.query("transferJobs.reveal", { path }),
+        }
+      : undefined,
+  });
+  return { ok: true, message };
+}
+
+/** Writes a Share Page of the Saves, or of a Folder when `folderId` names the one they came from. */
+export async function exportSelectionSharePage(
+  ids: ReadonlyArray<string>,
+  options: { folderId?: string } = {},
+): Promise<SelectionActionResult> {
+  if (ids.length === 0) return { ok: false, message: "Nothing selected" };
+  const job = statusFeed.start("Exporting Share Page");
+  const result = await window.pond.query("saves.exportSharePage", {
+    ids: [...ids],
+    folderId: options.folderId,
+  });
+  if (!result.ok) {
+    if ("reason" in result && result.reason === "cancelled") {
+      statusFeed.dismiss(job);
+      return { ok: true, message: "Export canceled" };
+    }
+    const message =
+      "error" in result && result.error
+        ? result.error
+        : "Couldn't export the Share Page.";
+    statusFeed.fail(job, message);
+    notify({ id: "export-share-page", title: message });
+    return { ok: false, message };
+  }
+  const message = `Exported a Share Page of ${formatPlural(result.exported, { one: "Save", other: "Saves" })}`;
+  statusFeed.done(job, message);
+  /** In a visiting browser the page has already downloaded as a zip; there is no host folder to show. */
+  if (isBrowserRuntime()) {
+    notify({ id: "export-share-page", title: message });
+  } else {
+    notify({
+      id: "export-share-page",
+      title: message,
+      action: {
+        label: "Show in Finder",
+        onClick: () =>
+          void window.pond.query("transferJobs.reveal", { path: result.path }),
+      },
+    });
+  }
   return { ok: true, message };
 }
 
 export async function exportSelectionCsv(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<SelectionActionResult> {
   if (ids.length === 0) return { ok: false, message: "Nothing selected" };
   const job = statusFeed.start("Exporting CSV");
@@ -264,12 +339,14 @@ export async function exportSelectionCsv(
 }
 
 export async function copyFilesForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   const files: Array<{ id: string; fileIndex: number }> = [];
   for (const save of await resolve(ids)) {
     const fileIndex = resolveFileIndex(save);
-    if (fileIndex == null) continue;
+    if (fileIndex === null) {
+      continue;
+    }
     files.push({ id: save.id, fileIndex });
   }
   if (files.length === 0) return;
@@ -288,9 +365,9 @@ export async function copyFilesForSelection(
 }
 
 export async function copyTagsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
-  let tags: string[] = [];
+  let tags: Array<string> = [];
   for (const save of await resolve(ids)) {
     tags = mergeUniqueTags(tags, save.tags);
   }
@@ -300,7 +377,7 @@ export async function copyTagsForSelection(
 }
 
 export async function pasteTagsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   const buf = tagClipboard.get();
   if (buf.length === 0) return;
@@ -308,13 +385,15 @@ export async function pasteTagsForSelection(
 }
 
 export async function openDefaultAppForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   let attempted = 0;
   let failed = 0;
   for (const save of await resolve(ids)) {
     const fileIndex = resolveFileIndex(save);
-    if (fileIndex == null) continue;
+    if (fileIndex === null) {
+      continue;
+    }
     attempted += 1;
     const result = OkSchema.parse(
       await window.pond.openSaveFile(save.id, fileIndex),
@@ -331,13 +410,15 @@ export async function openDefaultAppForSelection(
 }
 
 export async function revealFilesForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   let attempted = 0;
   let failed = 0;
   for (const save of await resolve(ids)) {
     const fileIndex = resolveFileIndex(save);
-    if (fileIndex == null) continue;
+    if (fileIndex === null) {
+      continue;
+    }
     attempted += 1;
     const result = OkSchema.parse(
       await window.pond.revealSave(save.id, fileIndex),
@@ -354,7 +435,7 @@ export async function revealFilesForSelection(
 }
 
 export async function openInBrowserForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   for (const save of await resolve(ids)) {
     const url = save.url;
@@ -364,12 +445,14 @@ export async function openInBrowserForSelection(
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
         await window.pond.openExternal(parsed.toString());
       }
-    } catch {}
+    } catch {
+      /** A malformed Save URL or a refused open skips to the next Save. */
+    }
   }
 }
 
 export async function reverseImageSearchForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
   engineKey: string,
 ): Promise<void> {
   const engine = REVERSE_SEARCH_ENGINES.find((e) => e.key === engineKey);
@@ -396,7 +479,7 @@ export async function reverseImageSearchForSelection(
 }
 
 export async function refreshDetailsForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   for (const save of await resolve(ids)) {
     if (!save.url) continue;
@@ -405,7 +488,7 @@ export async function refreshDetailsForSelection(
 }
 
 export async function archiveSitesForSelection(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
 ): Promise<void> {
   for (const save of await resolve(ids)) {
     if (!save.url || !isWebPageSave(save) || save.deletedAt) continue;

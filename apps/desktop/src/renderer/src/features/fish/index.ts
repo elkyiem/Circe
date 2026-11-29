@@ -1,4 +1,4 @@
-export { FishMark, fishMood } from "./components/mark";
+export { FishMark, fishAccent, fishMood } from "./components/mark";
 export { FishSection } from "./components/section";
 export { fishPaneItems } from "./lib/menu";
 export {
@@ -7,6 +7,7 @@ export {
   fishPath,
   useFish,
   useFishEditingId,
+  useFishList,
   useHydrateFish,
   useOpenRoutineId,
 } from "./state/fish";

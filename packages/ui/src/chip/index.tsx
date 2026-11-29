@@ -5,7 +5,8 @@ import type {
   ComponentPropsWithoutRef,
   ReactNode,
 } from "react";
-import { Button, type ButtonProps } from "../button";
+import { Button } from "../button";
+import type { ButtonProps } from "../button";
 import { cssVars } from "../css-vars";
 import { Menu } from "../menu";
 import { Action, Clear, Item, Link } from "./item";
@@ -13,22 +14,30 @@ import styles from "./styles.module.css";
 
 export type { ChipTone } from "./item";
 
-interface RootProps extends ComponentPropsWithoutRef<"div"> {}
+type RootProps = ComponentPropsWithoutRef<"div">;
 
 function Root({ className, ...props }: RootProps) {
   return <div className={cn(styles.root, className)} {...props} />;
 }
 
-interface IconProps extends ComponentPropsWithoutRef<"span"> {}
+type IconProps = ComponentPropsWithoutRef<"span">;
 
 function Icon({ className, ...props }: IconProps) {
   return <span className={cn(styles.icon, className)} aria-hidden {...props} />;
 }
 
-interface LabelProps extends ComponentPropsWithoutRef<"span"> {}
+interface LabelProps extends ComponentPropsWithoutRef<"span"> {
+  width?: "capped" | "auto";
+}
 
-function Label({ className, ...props }: LabelProps) {
-  return <span className={cn(styles.label, className)} {...props} />;
+function Label({ className, width = "capped", ...props }: LabelProps) {
+  return (
+    <span
+      className={cn(styles.label, className)}
+      data-width={width === "auto" ? width : undefined}
+      {...props}
+    />
+  );
 }
 
 function Operator({
@@ -86,8 +95,10 @@ function Swatch({ color, selected, className, style, ...props }: SwatchProps) {
   );
 }
 
-interface FilterProps
-  extends Omit<ComponentPropsWithoutRef<"div">, "children"> {
+interface FilterProps extends Omit<
+  ComponentPropsWithoutRef<"div">,
+  "children"
+> {
   icon: ReactNode;
   label: ReactNode;
   title?: string;
@@ -154,18 +165,14 @@ function Filter({
           aria-label={clearLabel}
           onClick={onClear}
         >
-          <IconXmark
-            size={12}
-            strokeWidth={2}
-            className={styles["filter-clear-icon"]}
-          />
+          <IconXmark size={12} className={styles["filter-clear-icon"]} />
         </Button>
       ) : null}
     </div>
   );
 }
 
-interface PopupProps extends ComponentProps<typeof Menu.Popup> {}
+type PopupProps = ComponentProps<typeof Menu.Popup>;
 
 function Popup({ className, ...props }: PopupProps) {
   return <Menu.Popup className={cn(styles.popup, className)} {...props} />;

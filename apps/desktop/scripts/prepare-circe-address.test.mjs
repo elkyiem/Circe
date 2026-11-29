@@ -3,24 +3,49 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after, before } from "node:test";
 import {
   proxyStartCommand,
   shellQuote,
   webOriginsFromServe,
 } from "./prepare-circe-address.mjs";
 
-test("quotes literal launcher paths without executing shell substitutions", () => {
-  const path = "/Users/a'b/Documents/Circé $USER `id` $(id)/node";
-  const result = execFileSync(
+const literalPath = "/Users/a'b/Documents/Circé $USER `id` $(id)/node";
+const temporary = mkdtempSync(join(tmpdir(), "circe-launch-test-"));
+const state = join(temporary, "User's $state $(id)");
+let quotedPath;
+let launched;
+
+before(() => {
+  quotedPath = execFileSync(
     "/bin/sh",
-    ["-c", `printf %s ${shellQuote(path)}`],
+    ["-c", `printf %s ${shellQuote(literalPath)}`],
     { encoding: "utf8" },
   );
-  assert.equal(result, path);
+  const cli = join(temporary, "Circé's `runtime` $(id).cjs");
+  writeFileSync(
+    cli,
+    "console.log(JSON.stringify({args:process.argv.slice(2),state:process.env.PORTLESS_STATE_DIR,tld:process.env.PORTLESS_TLD,user:process.env.SUDO_USER,uid:process.env.SUDO_UID,gid:process.env.SUDO_GID}))",
+  );
+  const command = proxyStartCommand(
+    { node: process.execPath, proxyState: state, hostname: "circe.elkyiem" },
+    cli,
+    { name: "test", uid: 501, gid: 20 },
+  );
+  launched = JSON.parse(
+    execFileSync("/bin/sh", ["-c", command], { encoding: "utf8" }),
+  );
 });
 
-test("keeps existing Circé HTTPS origins without admitting another app's origin", () => {
+after(() => {
+  rmSync(temporary, { recursive: true });
+});
+
+void test("quotes literal launcher paths without executing shell substitutions", () => {
+  assert.equal(quotedPath, literalPath);
+});
+
+void test("keeps existing Circé HTTPS origins without admitting another app's origin", () => {
   assert.deepEqual(
     webOriginsFromServe("circe.elkyiem", {
       Web: {
@@ -39,41 +64,22 @@ test("keeps existing Circé HTTPS origins without admitting another app's origin
   );
 });
 
-test("passes exact proxy arguments and owner environment through the administrator shell boundary", () => {
-  const temporary = mkdtempSync(join(tmpdir(), "circe-launch-test-"));
-  try {
-    const cli = join(temporary, "Circé's `runtime` $(id).cjs");
-    writeFileSync(
-      cli,
-      "console.log(JSON.stringify({args:process.argv.slice(2),state:process.env.PORTLESS_STATE_DIR,tld:process.env.PORTLESS_TLD,user:process.env.SUDO_USER,uid:process.env.SUDO_UID,gid:process.env.SUDO_GID}))",
-    );
-    const state = join(temporary, "User's $state $(id)");
-    const command = proxyStartCommand(
-      { node: process.execPath, proxyState: state, hostname: "circe.elkyiem" },
-      cli,
-      { name: "test", uid: 501, gid: 20 },
-    );
-    const result = JSON.parse(
-      execFileSync("/bin/sh", ["-c", command], { encoding: "utf8" }),
-    );
-    assert.deepEqual(result, {
-      args: [
-        "proxy",
-        "start",
-        "--port",
-        "443",
-        "--https",
-        "--tld",
-        "elkyiem",
-        "--skip-trust",
-      ],
-      state,
-      tld: "elkyiem",
-      user: "test",
-      uid: "501",
-      gid: "20",
-    });
-  } finally {
-    rmSync(temporary, { recursive: true });
-  }
+void test("passes exact proxy arguments and owner environment through the administrator shell boundary", () => {
+  assert.deepEqual(launched, {
+    args: [
+      "proxy",
+      "start",
+      "--port",
+      "443",
+      "--https",
+      "--tld",
+      "elkyiem",
+      "--skip-trust",
+    ],
+    state,
+    tld: "elkyiem",
+    user: "test",
+    uid: "501",
+    gid: "20",
+  });
 });

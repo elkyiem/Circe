@@ -1,7 +1,7 @@
 import type { ExternalSource } from "@pond/schema/sources";
 import type { BlankDocumentKind } from "./blank-documents";
 
-export const DEFAULT_INGEST_PORT = 41610;
+export const DEFAULT_INGEST_PORT = 41_610;
 
 export const DEFAULT_LIBRARY_NAME = "My Pond";
 
@@ -16,6 +16,8 @@ export const KEYCHAIN_AGENT_PREFIX = "agent";
 
 export const POND_PROTOCOL = "pond";
 
+export const RENDER_CARD_PAYLOAD_HOST = "_render-card";
+
 export const IPC = {
   tx: "pond:tx",
   txBatch: "pond:tx-batch",
@@ -28,6 +30,7 @@ export const IPC = {
   syncAction: "pond:sync-action",
   appInfo: "pond:app-info",
   rendererReady: "pond:renderer-ready",
+  devReactScan: "pond:dev-react-scan",
   nav: "pond:nav",
   windowFullScreen: "pond:window-full-screen",
   prefsChanged: "pond:prefs-changed",
@@ -65,7 +68,9 @@ export const IPC = {
   menuAction: "pond:menu-action",
   navigationSwipe: "pond:navigation-swipe",
   libraryId: "pond:library-id",
+  librarySwitch: "pond:library-switch",
   menuRecents: "pond:menu-recents",
+  haptic: "pond:haptic",
   menuOpenSave: "pond:menu-open-save",
   openFiles: "pond:open-files",
   archiveNavigate: "pond:archive-navigate",
@@ -74,6 +79,7 @@ export const IPC = {
   agentChunk: "pond:agent-chunk",
   fish: "pond:fish",
   fishOpen: "pond:fish-open",
+  notifications: "pond:notifications",
   agentStream: "pond:agent-stream",
   agentFilter: "pond:agent-filter",
   agentCite: "pond:agent-cite",
@@ -144,16 +150,12 @@ export type MenuActionId =
   | "save.copy-name"
   | "save.copy-file-path"
   | "save.copy-pond-link"
-  | "save.copy-tags"
-  | "save.paste-tags"
   | "save.rename"
   | "save.add-tag"
   | "save.refresh"
   | "save.trash"
   | "save.untrash"
   | "save.delete-forever"
-  | "save.bulk-trash"
-  | "save.bulk-refresh"
   | "save.export-files"
   | "save.export-converted"
   | "save.export-eagle-package"
@@ -199,9 +201,6 @@ export type MenuActionId =
   | "library.verify-integrity"
   | "find.search"
   | "find.search-all"
-  | "find.go-to-folder"
-  | "find.add-to-folders"
-  | "find.add-to-last-folder"
   | "find.filters.toggle"
   | "find.filters.reset"
   | "find.visual-search"

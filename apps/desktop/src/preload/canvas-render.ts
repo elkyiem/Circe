@@ -17,7 +17,10 @@ const query: QueryClient = (name, ...args) =>
   ipcRenderer.invoke(channels.query, name, args[0]);
 contextBridge.exposeInMainWorld("pond", {
   query,
-  libraryId: () => ipcRenderer.sendSync(channels.libraryId),
+  libraryId(): string {
+    const value: unknown = ipcRenderer.sendSync(channels.libraryId);
+    return String(value);
+  },
   onPrefsChanged: (_listener: (prefs: Prefs) => void) => () => {},
 });
 const api = {

@@ -1,10 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { DownloadHealthRow } from "@/features/downloads/health";
 import { rescanLibrary, runNewAction } from "@/features/library/maintenance";
-import { getAppRouter } from "@/shared/lib/app-router";
+import { getAppHistory } from "@/shared/lib/app-router";
 import { openSettings } from "@/shared/lib/open-settings";
 import type { HealthCategoryId, HealthEntry } from "./categories";
 import {
+  downloadVideos,
+  inBackground,
   recheckSaves,
   repairSaves,
   retryDownloads,
@@ -24,27 +26,27 @@ export interface HealthAction {
   run: () => void | Promise<void>;
 }
 
-function ids(entries: readonly HealthEntry[]): string[] {
+function ids(entries: ReadonlyArray<HealthEntry>): Array<string> {
   return [...new Set(entries.map((entry) => entry.saveId))];
 }
 
 export function healthActions(
   category: HealthCategoryId,
-  entries: readonly HealthEntry[],
-  context: { qc: QueryClient; downloads: readonly DownloadHealthRow[] },
-): HealthAction[] {
+  entries: ReadonlyArray<HealthEntry>,
+  context: { qc: QueryClient; downloads: ReadonlyArray<DownloadHealthRow> },
+): Array<HealthAction> {
   const { qc, downloads } = context;
   const action = (
     id: string,
     label: string,
-    targets: readonly HealthEntry[],
+    targets: ReadonlyArray<HealthEntry>,
     run: HealthAction["run"],
     options: {
       primary?: boolean;
       navigates?: boolean;
       bulkOnly?: boolean;
     } = {},
-  ): HealthAction[] =>
+  ): Array<HealthAction> =>
     targets.length === 0
       ? []
       : [
@@ -62,16 +64,19 @@ export function healthActions(
     case "originals":
     case "previews":
     case "records":
-    case "file-names": {
-      const repairable = entries.filter((entry) => entry.repair != null);
+    case "file-names":
+    case "duplicates": {
+      const repairable = entries.filter((entry) => entry.repair !== null);
       const kind = repairable[0]?.repair;
       return [
         ...(kind
           ? action(
               "repair",
-              "Repair",
+              category === "duplicates" || kind === "invalid-content"
+                ? "Move to Trash"
+                : "Repair",
               repairable,
-              () => repairSaves(qc, kind, ids(repairable)),
+              () => repairSaves(qc, category, kind, ids(repairable)),
               { primary: true },
             )
           : []),
@@ -85,7 +90,7 @@ export function healthActions(
         "rescan",
         "Rescan Library",
         entries.filter((entry) => entry.resolution === "repair"),
-        () => runNewAction(rescanLibrary),
+        () => inBackground("index", () => runNewAction(rescanLibrary)),
         { primary: true, bulkOnly: true },
       );
     case "posters": {
@@ -118,21 +123,29 @@ export function healthActions(
         ),
       ];
     case "downloads": {
+      const videos = entries.filter((entry) => entry.resolution === "download");
       const retryable = entries.filter((entry) => entry.resolution === "retry");
       return [
+        ...action(
+          "download-video",
+          "Download Video",
+          videos,
+          () => downloadVideos(qc, ids(videos)),
+          { primary: true },
+        ),
         ...action(
           "retry",
           "Retry",
           retryable,
           () => retryDownloads(downloads, ids(retryable)),
-          { primary: true },
+          { primary: videos.length === 0 },
         ),
         ...action(
           "open-downloads",
           "Open Downloads",
           entries,
           () => {
-            getAppRouter()?.history.push("/downloads");
+            getAppHistory()?.push("/downloads");
           },
           { navigates: true },
         ),

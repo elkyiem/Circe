@@ -3,8 +3,10 @@ import { expect, it } from "vitest";
 import { TerminalError, TransientError } from "../extractors/errors";
 import {
   collectMediaUrls,
+  exhaustedMediaUrls,
   requireFetchedMedia,
   settleMediaFetches,
+  unfetchedMediaUrls,
 } from "./fetch-blobs";
 
 const previewFile = {
@@ -39,6 +41,16 @@ it("retries a GitHub star's generated card, then uses the text cover", () => {
     { optionalGeneratedCard: true },
   );
   expect(gone).toEqual({
+    fetched: [],
+    transientMisses: 1,
+    generatedCardMissed: false,
+  });
+
+  const goneFinal = settleMediaFetches(
+    [{ url: generated, file: null, miss: "permanent" }],
+    { optionalGeneratedCard: true, finalAttempt: true },
+  );
+  expect(goneFinal).toEqual({
     fetched: [],
     transientMisses: 0,
     generatedCardMissed: true,
@@ -115,6 +127,16 @@ it("keeps oversized media distinct from unavailable media", () => {
   ).toThrow("1/1 media exceed the download size limit");
 });
 
+it("fails with a bot protection error when a challenge blocks every download", () => {
+  const mediaUrl = "https://site.example/_next/image?url=%2Fa.png&w=3840";
+
+  expect(() =>
+    requireFetchedMedia([{ url: mediaUrl, file: null, miss: "challenged" }], 1),
+  ).toThrow(
+    new TerminalError("fetch-blobs: 1/1 media blocked by bot protection"),
+  );
+});
+
 const tweetWithVideo = storedAsRawJson({
   capture: {
     media: [
@@ -167,4 +189,42 @@ it("skips the author's avatar stored as tweet media", () => {
   });
 
   expect(collectMediaUrls(withAvatar, { includeVideo: false })).toEqual([]);
+});
+
+it("records only settled misses as exhausted", () => {
+  const mediaUrl = "https://i.pinimg.com/originals/96/1a/da/a.jpg";
+  const other = "https://i.pinimg.com/originals/96/1a/da/b.jpg";
+
+  expect(
+    exhaustedMediaUrls([
+      { url: mediaUrl, file: null, miss: "permanent" },
+      { url: other, file: null, miss: "transient" },
+      {
+        url: "https://i.pinimg.com/originals/96/1a/da/c.jpg",
+        file: previewFile,
+      },
+    ]),
+  ).toEqual([mediaUrl]);
+
+  expect(
+    exhaustedMediaUrls([{ url: mediaUrl, file: null, miss: "challenged" }]),
+  ).toEqual([mediaUrl]);
+
+  expect(
+    exhaustedMediaUrls([{ url: mediaUrl, file: null, miss: "transient" }]),
+  ).toEqual([]);
+});
+
+it("records every unfetched url for the final generated-card fallback", () => {
+  const generated = "https://opengraph.githubassets.com/1/vercel/next.js";
+
+  expect(
+    unfetchedMediaUrls([
+      { url: generated, file: null, miss: "transient" },
+      {
+        url: "https://i.pinimg.com/originals/96/1a/da/c.jpg",
+        file: previewFile,
+      },
+    ]),
+  ).toEqual([generated]);
 });

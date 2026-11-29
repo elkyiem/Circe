@@ -1,8 +1,6 @@
 import { z } from "zod";
-import {
-  type WebFileQuerySchema,
-  WebUploadTokenSchema,
-} from "../../shared/web-files-contracts";
+import { WebUploadTokenSchema } from "../../shared/web-files-contracts";
+import type { WebFileQuerySchema } from "../../shared/web-files-contracts";
 import {
   CreateManualParamsSchema,
   normalizeManualSaveInput,
@@ -12,7 +10,7 @@ const Input = CreateManualParamsSchema.omit({
   filePaths: true,
   sourceId: true,
 }).extend({
-  filePaths: z.array(WebUploadTokenSchema).max(10000).default([]),
+  filePaths: z.array(WebUploadTokenSchema).max(10_000).default([]),
 });
 
 /** Keep the native Save fields; only the host resolves files and assigns upload identity. */

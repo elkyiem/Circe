@@ -1,4 +1,5 @@
-import { type FSWatcher, watch } from "node:fs";
+import { watch } from "node:fs";
+import type { FSWatcher } from "node:fs";
 import log from "electron-log/main.js";
 import {
   onLibraryDisplaced,
@@ -8,11 +9,13 @@ import { libraryRoot } from "../paths";
 import { libraryAccess } from "./library-access";
 import { reconcileLibrary } from "./scan";
 
-const WATCH_INTERVAL_MS = 5_000;
+const WATCH_INTERVAL_MS = 5000;
+
+function noop(): void {}
 
 /** Notice when the open library folder disappears or is replaced while Pond is running. */
 export function startLibraryDisplacementWatch(): () => void {
-  let stop = () => {};
+  let stop: () => void = noop;
   const start = () => {
     stop();
     stop = watchOpenLibrary();
@@ -33,8 +36,8 @@ function watchOpenLibrary(): () => void {
   const stopNotices = onLibraryDisplaced(() => {
     if (!libraryAccess.isOpen()) return;
     awaitingReturn = true;
-    void reconcileLibrary().catch((error) =>
-      log.warn("[pond library] couldn't mark saves with missing files", error),
+    void reconcileLibrary().catch((cause: unknown) =>
+      log.warn("[pond library] couldn't mark saves with missing files", cause),
     );
   });
 
@@ -44,10 +47,10 @@ function watchOpenLibrary(): () => void {
     const placement = refreshLibraryPlacement(root);
     if (placement === "present" && awaitingReturn) {
       awaitingReturn = false;
-      void reconcileLibrary().catch((error) =>
+      void reconcileLibrary().catch((cause: unknown) =>
         log.warn(
           "[pond library] couldn't restore saves after the folder returned",
-          error,
+          cause,
         ),
       );
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createWebSessions } from "./auth";
+import type { SavedWebSession } from "./auth";
 
 describe("web sessions", () => {
   it("expires, revokes and isolates credentials", () => {
@@ -33,7 +34,7 @@ describe("web sessions", () => {
 it("closes admission before awaiting durable writes and keeps records for the next host", async () => {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  let rows: import("./auth").SavedWebSession[] = [];
+  let rows: Array<SavedWebSession> = [];
   const sessions = createWebSessions("fixture-key", () => 1000, {
     restored: [],
     warn: () => {},
@@ -65,7 +66,7 @@ it("closes admission before awaiting durable writes and keeps records for the ne
 });
 
 it("retries the same logout after a failed durable write without another login", async () => {
-  let rows: import("./auth").SavedWebSession[] = [];
+  let rows: Array<SavedWebSession> = [];
   let fail = false;
   const sessions = createWebSessions("fixture-key", () => 1000, {
     restored: [],

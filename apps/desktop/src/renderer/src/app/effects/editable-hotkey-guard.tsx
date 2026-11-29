@@ -1,11 +1,13 @@
+import { isElement } from "@pond/ui/dom";
 import { useLayoutEffect } from "react";
 import { appHotkeyBlockedByEditable } from "@/shared/lib/editable-target";
 
 /** Base UI popups close on a document Escape listener, even from their own fields. */
 function dismissesOpenPopup(event: KeyboardEvent): boolean {
   if (event.key !== "Escape") return false;
-  const target = event.target instanceof Element ? event.target : null;
-  return target?.closest("[data-open]") != null;
+  return (
+    isElement(event.target) && event.target.closest("[data-open]") !== null
+  );
 }
 
 export function EditableHotkeyGuard() {

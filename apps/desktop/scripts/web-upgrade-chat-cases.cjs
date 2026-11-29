@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { realpathSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
-const { join, sep } = require("node:path");
+const nodePath = require("node:path");
+const { setTimeout: pause } = require("node:timers/promises");
 
 exports.verifyUpgradeChat = async function verifyUpgradeChat({
   win,
@@ -18,11 +19,10 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
   assert.ok(sandboxRoot.includes("upgrade-220"));
   assert.ok(
     realpathSync((await query("library.info")).path).startsWith(
-      `${sandboxRoot}${sep}`,
+      `${sandboxRoot}${nodePath.sep}`,
     ),
   );
   const proofs = [];
-  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let releaseMiddle;
   let releaseEnd;
   const middle = new Promise((resolve) => {
@@ -44,7 +44,7 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
     ...paragraphs,
     "\n\n```js\nconst browser = 'Circé';\n```\n\n| Feature | Result |\n| --- | --- |\n| Streaming | Complete |\n\n[Unsafe](javascript:alert(1))\n\n<img src=\"https://example.invalid/private.png\"/>\n\nFixture response complete.",
   ];
-  const server = createServer(async (request, response) => {
+  const handleFixture = async (request, response) => {
     try {
       const url = new URL(request.url, "http://fixture.invalid");
       const observed = { method: request.method, path: url.pathname };
@@ -71,7 +71,7 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
             capabilities: ["completion", "tools"],
             model_info: {
               "general.architecture": "llama",
-              "llama.context_length": 32768,
+              "llama.context_length": 32_768,
             },
           }),
         );
@@ -159,8 +159,13 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
       if (!response.headersSent) response.writeHead(500);
       response.end(error.message);
     }
+  };
+  const server = createServer((request, response) => {
+    void handleFixture(request, response);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const base = `http://127.0.0.1:${server.address().port}`;
   const debuggerApi = win.webContents.debugger;
   const rawClick = async (selector) => {
@@ -384,7 +389,7 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
     await win.loadURL(`${origin}/?q=`);
     await waitFor(
       "[...document.querySelectorAll('[data-slot=toasts] button')].some(button=>button.textContent.trim()==='Not Now')",
-      35000,
+      35_000,
     );
     await run(
       "[...document.querySelectorAll('[data-slot=toasts] button')].find(button=>button.textContent.trim()==='Not Now').setAttribute('data-upgrade-not-now','')",
@@ -406,14 +411,14 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
       "Real 20-second startup ask appears as a toast and its visible Not Now control dismisses it",
     );
     writeFileSync(
-      join(evidence, "upgrade220-chat-results.json"),
+      nodePath.join(evidence, "upgrade220-chat-results.json"),
       JSON.stringify({ proofs, streamingRequests, fixtureOnly: true }, null, 2),
       { mode: 0o600 },
     );
     console.log("UPGRADE_220_CHAT_PASSED", JSON.stringify(proofs));
   } finally {
     writeFileSync(
-      join(evidence, "upgrade220-chat-fixture-requests.json"),
+      nodePath.join(evidence, "upgrade220-chat-fixture-requests.json"),
       JSON.stringify(fixtureRequests, null, 2),
       { mode: 0o600 },
     );
@@ -421,6 +426,8 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
     releaseEnd();
     if (debuggerApi.isAttached()) debuggerApi.detach();
     server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   }
 };

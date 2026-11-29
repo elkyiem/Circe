@@ -3,9 +3,9 @@ import type { HostLocationsRequest } from "@shared/web-host-locations";
 import {
   HostLocationEntrySchema,
   HostLocationListingSchema,
-  type HostLocationPurpose,
   HostRecentLibrariesSchema,
 } from "@shared/web-host-locations";
+import type { HostLocationPurpose } from "@shared/web-host-locations";
 import type { WebLibraryRequest } from "@shared/web-library-contracts";
 import { WebLibraryRequestSchema } from "@shared/web-library-contracts";
 import { WebLibraryCopySchema } from "@shared/web-library-copy-contracts";
@@ -45,6 +45,16 @@ const names = new Set([
   "library.openInFinder",
   "saves.copyToLibrary",
 ]);
+async function readInstance(remainingMs = 5000) {
+  const response = await fetch("/web/ready", {
+    cache: "no-store",
+    signal: AbortSignal.timeout(Math.max(1, Math.min(5000, remainingMs))),
+  });
+  if (!response.ok) throw new Error("The host is restarting.");
+  return z.object({ instance: z.string().min(1) }).parse(await response.json())
+    .instance;
+}
+
 export function createBrowserLibrary(
   request: (path: string, body?: string) => Promise<WebValue>,
 ) {
@@ -75,16 +85,6 @@ export function createBrowserLibrary(
         JSON.stringify({ name: "library.info", params: {} }),
       ),
     );
-  async function readInstance(remainingMs = 5000) {
-    const response = await fetch("/web/ready", {
-      cache: "no-store",
-      signal: AbortSignal.timeout(Math.max(1, Math.min(5000, remainingMs))),
-    });
-    if (!response.ok) throw new Error("The host is restarting.");
-    return z
-      .object({ instance: z.string().min(1) })
-      .parse(await response.json()).instance;
-  }
   async function transition(input: WebLibraryRequest) {
     const previous = await readInstance();
     const result = await request(
@@ -102,9 +102,12 @@ export function createBrowserLibrary(
         await waitForHostRestart({
           previous,
           readInstance,
-          pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          pause: (ms) =>
+            new Promise((resolve) => {
+              setTimeout(resolve, ms);
+            }),
           attempts: 120,
-          timeoutMs: 60000,
+          timeoutMs: 60_000,
         });
       location.reload();
     }

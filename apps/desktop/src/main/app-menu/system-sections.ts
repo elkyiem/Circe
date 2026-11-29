@@ -12,8 +12,10 @@ export function buildSettingsItem(context: AppMenuContext): AppMenuItem {
 export function buildApplicationSections(
   context: AppMenuContext,
   settingsItem: AppMenuItem,
-): AppMenuItem[] {
-  if (!context.isMac) return [];
+): Array<AppMenuItem> {
+  if (!context.isMac) {
+    return [];
+  }
 
   return [
     {
@@ -49,17 +51,30 @@ export function buildWindowSection(context: AppMenuContext): AppMenuItem {
     submenu: [
       { role: "minimize" },
       { role: "zoom" },
-      { role: "close" },
-      { role: "togglefullscreen" },
+      ...(!context.isMac
+        ? ([{ role: "close" }] satisfies Array<AppMenuItem>)
+        : []),
+      { type: "separator" },
+      {
+        label: "Library Window",
+        click: context.openLibraryWindow,
+      },
       ...(context.isMac
-        ? ([{ type: "separator" }, { role: "front" }] satisfies AppMenuItem[])
+        ? ([
+            { type: "separator" },
+            { role: "front" },
+          ] satisfies Array<AppMenuItem>)
         : []),
     ],
   };
 }
 
-export function buildDeveloperSections(context: AppMenuContext): AppMenuItem[] {
-  if (context.isPackaged) return [];
+export function buildDeveloperSections(
+  context: AppMenuContext,
+): Array<AppMenuItem> {
+  if (context.isPackaged) {
+    return [];
+  }
 
   return [
     {
@@ -69,7 +84,10 @@ export function buildDeveloperSections(context: AppMenuContext): AppMenuItem[] {
         { role: "forceReload" },
         { role: "toggleDevTools" },
         { type: "separator" },
-        { label: "Download Lab", click: context.navTo("/lab/download") },
+        {
+          label: "Toggle React Scan",
+          click: context.developer.toggleReactScan,
+        },
       ],
     },
   ];
@@ -87,18 +105,12 @@ export function buildHelpSection(context: AppMenuContext): AppMenuItem {
               label: `About ${context.appName}`,
             },
             { type: "separator" },
-          ] satisfies AppMenuItem[])
+          ] satisfies Array<AppMenuItem>)
         : []),
       {
         label: "Help Center",
         click: context.openExternalUrl(
-          "https://github.com/raphaelsalaja/pond#readme",
-        ),
-      },
-      {
-        label: "Responsible Use",
-        click: context.openExternalUrl(
-          "https://github.com/raphaelsalaja/pond/blob/main/RESPONSIBLE-USE.md",
+          "https://github.com/raphaelsalaja/pond/wiki",
         ),
       },
       {
@@ -106,8 +118,8 @@ export function buildHelpSection(context: AppMenuContext): AppMenuItem {
         click: context.sendMenuAction("help.shortcuts"),
       },
       {
-        label: "Export Debug Report",
-        click: context.sendMenuAction("help.export-debug-report"),
+        label: "What's New",
+        click: context.sendMenuAction("help.whats-new"),
       },
       { type: "separator" },
       {
@@ -117,25 +129,21 @@ export function buildHelpSection(context: AppMenuContext): AppMenuItem {
         ),
       },
       {
-        label: "What's New",
-        click: context.sendMenuAction("help.whats-new"),
+        label: "Export Debug Report",
+        click: context.sendMenuAction("help.export-debug-report"),
       },
-      {
-        label: "Email",
-        click: context.openExternalUrl("mailto:raphaelsalaja@gmail.com"),
-      },
-      {
-        label: "Buy Me a Coffee",
-        click: context.openExternalUrl(
-          "https://buymeacoffee.com/raphaelsalaja",
-        ),
-      },
-      { type: "separator" },
       {
         label: context.isMac
           ? "Show Logs in Finder"
           : "Show Logs in File Explorer",
         click: context.showLogs,
+      },
+      { type: "separator" },
+      {
+        label: "Responsible Use",
+        click: context.openExternalUrl(
+          "https://pond.raphaelsalaja.com/responsible-use",
+        ),
       },
     ],
   };

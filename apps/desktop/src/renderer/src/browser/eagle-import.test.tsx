@@ -18,7 +18,7 @@ function fixture(
 ) {
   const removed: Array<{ token: string; keepalive?: boolean }> = [];
   const calls: Array<ReturnType<typeof WebEagleImportSchema.parse>> = [];
-  const progress: number[] = [];
+  const progress: Array<number> = [];
   let uploads = 0;
   const input = {
     pick: async () => files,
@@ -93,7 +93,9 @@ it("waits for other uploads after one fails, then cleans the late success withou
   if (!picked.path) throw new Error("Missing selected folder.");
   const result = client
     .import({ path: picked.path })
-    .catch((error: Error) => error.message);
+    .catch((cause: unknown) =>
+      cause instanceof Error ? cause.message : cause,
+    );
   await Promise.resolve();
   expect(test.removed).toEqual([]);
   waiting.resolve(ticket(2));
@@ -113,7 +115,9 @@ it("cleans an upload that completes after pagehide and prevents a late native im
   if (!picked.path) throw new Error("Missing selected folder.");
   const result = client
     .import({ path: picked.path })
-    .catch((error: Error) => error.message);
+    .catch((cause: unknown) =>
+      cause instanceof Error ? cause.message : cause,
+    );
   window.dispatchEvent(new Event("pagehide"));
   waiting.resolve(ticket(1));
   expect(await result).toContain("interrupted");
@@ -133,7 +137,9 @@ it("continues to retire late uploads after a page is restored and hidden again",
   if (!picked.path) throw new Error("Missing selected folder.");
   const result = client
     .import({ path: picked.path })
-    .catch((error: Error) => error.message);
+    .catch((cause: unknown) =>
+      cause instanceof Error ? cause.message : cause,
+    );
   window.dispatchEvent(new Event("pagehide"));
   waiting.resolve(ticket(1));
   expect(await result).toContain("interrupted");

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { userEvent } from "vitest/browser";
 import { Message } from ".";
 
 const ANSWER = "Three saves fit the cabin.";
 
 describe("Message actions keyboard", () => {
   it("reaches Copy and Quote with Tab and runs them with Enter", async () => {
-    const copied: string[] = [];
+    const copied: Array<string> = [];
     let quoted = 0;
     const screen = await render(
       <Message.View
@@ -56,6 +56,25 @@ describe("Message actions keyboard", () => {
     await expect
       .element(screen.getByRole("button", { name: "After" }))
       .toHaveFocus();
+  });
+
+  it("offers Retry only when the reply can run again", async () => {
+    let retried = 0;
+    const screen = await render(
+      <Message.ActionBar
+        text={ANSWER}
+        onRetry={() => {
+          retried += 1;
+        }}
+      />,
+    );
+    await screen.getByRole("button", { name: "Retry" }).click();
+    await expect.poll(() => retried).toBe(1);
+
+    await screen.rerender(<Message.ActionBar text={ANSWER} />);
+    await expect
+      .element(screen.getByRole("button", { name: "Retry" }))
+      .not.toBeInTheDocument();
   });
 
   it("keeps the HTML role attribute free", async () => {

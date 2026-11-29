@@ -27,7 +27,7 @@ export async function connectWebHost() {
       method: body === undefined ? "GET" : "POST",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(180000),
+      signal: AbortSignal.timeout(180_000),
       ...extra,
     });
   const call = async (path, body) => {

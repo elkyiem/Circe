@@ -1,13 +1,12 @@
 import { clsx as cn } from "clsx";
-import {
-  type ComponentPropsWithoutRef,
-  forwardRef,
-  type ReactNode,
-} from "react";
+import { forwardRef } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import styles from "./styles.module.css";
 
-interface HeaderProps
-  extends Omit<ComponentPropsWithoutRef<"header">, "title"> {
+interface HeaderProps extends Omit<
+  ComponentPropsWithoutRef<"header">,
+  "title"
+> {
   title: ReactNode;
 }
 
@@ -28,17 +27,23 @@ function Header({ title, children, className, ...props }: HeaderProps) {
   );
 }
 
-const Body = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<"div">>(
-  function Body({ className, ...props }, ref) {
-    return (
-      <div
-        {...props}
-        ref={ref}
-        className={cn(styles.body, className)}
-        data-slot="pane-body"
-      />
-    );
-  },
-);
+interface BodyProps extends ComponentPropsWithoutRef<"div"> {
+  density?: "default" | "compact";
+}
+
+const Body = forwardRef<HTMLDivElement, BodyProps>(function Body(
+  { density = "default", className, ...props },
+  ref,
+) {
+  return (
+    <div
+      {...props}
+      ref={ref}
+      className={cn(styles.body, className)}
+      data-slot="pane-body"
+      data-density={density === "compact" ? density : undefined}
+    />
+  );
+});
 
 export const Pane = { Header, Body };

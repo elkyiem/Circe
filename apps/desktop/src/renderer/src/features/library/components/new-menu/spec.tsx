@@ -1,25 +1,28 @@
 import {
   IconArchiveDownload,
-  IconArrowRotateClockwise,
   IconBulletList,
   IconCheckboxChecked,
+  IconClipboardArrowIn,
   IconCopy,
   IconDownload,
+  IconDuplicate,
   IconEye,
   IconFile,
   IconFileAlert,
   IconFileSettings,
-  IconFiles2,
   IconFolder,
   IconFolderImport,
   IconFolderOpen,
   IconFolderRefresh,
   IconFolderSearch,
+  IconFolderTree,
   IconGlobe,
   IconImage,
   IconImageSparkle,
+  IconLibrary,
   IconLink2,
   IconNotepad,
+  IconRefresh,
   IconRename,
   IconReportFile,
   IconScan,
@@ -29,11 +32,12 @@ import {
   IconUserPlus,
   IconWindow,
 } from "@pond/icons";
-import { Dialog, type MenuItemSpec } from "@pond/ui";
-import {
-  BLANK_DOCUMENTS,
-  type BlankDocumentIcons,
-  type BlankDocumentKind,
+import { Dialog } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
+import { BLANK_DOCUMENTS } from "@shared/blank-documents";
+import type {
+  BlankDocumentIcons,
+  BlankDocumentKind,
 } from "@shared/blank-documents";
 import { downloadDialog } from "@/features/downloads";
 import { newMenuDialog } from "@/features/library/state/new-menu-dialog";
@@ -44,6 +48,7 @@ import {
 } from "@/features/sources";
 import { openSettings } from "@/shared/lib/open-settings";
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
+import { openFolderTemplateDialog } from "../../state/folder-template-dialog";
 import {
   createBlankDocument,
   createNote,
@@ -72,11 +77,11 @@ import {
 const DOCUMENT_LOGO_STYLE = { width: 22, height: 22 } as const;
 
 export function buildNewMenuItems(
-  installedDocuments: readonly BlankDocumentKind[] = [],
+  installedDocuments: ReadonlyArray<BlankDocumentKind> = [],
   documentIcons: BlankDocumentIcons = {},
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   const installed = new Set(installedDocuments);
-  const documents: MenuItemSpec[] = [
+  const documents: Array<MenuItemSpec> = [
     {
       id: "note",
       label: "New Note",
@@ -118,7 +123,17 @@ export function buildNewMenuItems(
           icon: <IconFolder />,
           keywords: "organize directory",
           shortcut: shortcutGlyphs("library.new-folder"),
-          onClick: () => newFolder(),
+          onClick: () => {
+            void newFolder();
+          },
+        },
+        {
+          id: "folder-template",
+          label: "New Folder from Template",
+          icon: <IconFolderTree />,
+          keywords: "organize template preset structure",
+          onClick: () =>
+            openFolderTemplateDialog({ mode: "apply", parentId: null }),
         },
         {
           id: "smart-folder",
@@ -195,7 +210,7 @@ export function buildNewMenuItems(
         {
           id: "clipboard",
           label: "Import from Clipboard",
-          icon: <IconCopy />,
+          icon: <IconClipboardArrowIn />,
           keywords: "paste image files",
           onClick: () => void runNewAction(importClipboard),
         },
@@ -309,145 +324,161 @@ export function buildNewMenuItems(
       type: "submenu",
       id: "library",
       label: "Library",
-      icon: <IconFiles2 />,
+      icon: <IconLibrary />,
       keywords: "duplicates rescan verify repair diagnostics",
+      items: libraryMenuItems(),
+    },
+  ];
+}
+
+/** Library-wide maintenance, shared by the New menu and the sidebar's Library header. */
+export function libraryMenuItems(): Array<MenuItemSpec> {
+  return [
+    {
+      type: "submenu",
+      id: "find-duplicates",
+      label: "Find Duplicates",
+      icon: <IconDuplicate />,
+      keywords: "scan similar exact",
       items: [
         {
-          type: "submenu",
-          id: "find-duplicates",
-          label: "Find Duplicates",
-          icon: <IconFiles2 />,
-          keywords: "scan similar exact",
-          items: [
-            {
-              id: "duplicates-all",
-              label: "Scan All",
-              icon: <IconScan />,
-              keywords: "library",
-              onClick: () => findDuplicates("all"),
-            },
-            {
-              id: "duplicates-list",
-              label: "Current List",
-              icon: <IconBulletList />,
-              keywords: "folder view filter",
-              onClick: () => findDuplicates("list"),
-            },
-            {
-              id: "duplicates-selected",
-              label: "Selected",
-              icon: <IconCheckboxChecked />,
-              keywords: "selection",
-              onClick: () => findDuplicates("selected"),
-            },
-          ],
+          id: "duplicates-all",
+          label: "Scan All",
+          icon: <IconScan />,
+          keywords: "library",
+          onClick: () => findDuplicates("all"),
         },
         {
-          type: "submenu",
-          id: "review-organization",
-          label: "Review Organization",
-          icon: <IconFolderSearch />,
-          keywords: "cluster classify labels folders related",
-          items: [
-            {
-              id: "organization-all",
-              label: "All Saves",
-              icon: <IconFiles2 />,
-              onClick: () => reviewOrganization("all"),
-            },
-            {
-              id: "organization-list",
-              label: "Current List",
-              icon: <IconBulletList />,
-              onClick: () => reviewOrganization("list"),
-            },
-            {
-              id: "organization-selected",
-              label: "Selected",
-              icon: <IconCheckboxChecked />,
-              onClick: () => reviewOrganization("selected"),
-            },
-          ],
+          id: "duplicates-list",
+          label: "Current List",
+          icon: <IconBulletList />,
+          keywords: "folder view filter",
+          onClick: () => findDuplicates("list"),
         },
         {
-          id: "rescan",
-          label: "Rescan Library",
-          icon: <IconArrowRotateClockwise />,
-          keywords: "reconcile index files disk",
-          shortcut: shortcutGlyphs("library.rescan"),
-          onClick: () => void runNewAction(rescanLibrary),
-        },
-        {
-          id: "health",
-          label: "Library Health",
-          icon: <IconShieldCheck />,
-          keywords: "status problems failed missing thumbnails posters check",
-          onClick: () => openSettings("health"),
-        },
-        {
-          id: "verify",
-          label: "Verify Integrity",
-          icon: <IconShieldCheck />,
-          keywords: "check missing orphan files disk",
-          onClick: () => void runNewAction(verifyIntegrity),
-        },
-        {
-          type: "submenu",
-          id: "repair-library",
-          label: "Repair Library",
-          icon: <IconSettingsWrench />,
-          keywords: "fix maintenance metadata filenames thumbnails content",
-          items: [
-            {
-              id: "repair-thumbnails",
-              label: "Repair Thumbnails",
-              icon: <IconImage />,
-              onClick: () =>
-                newMenuDialog.open({
-                  kind: "repair",
-                  repair: "thumbnails",
-                }),
-            },
-            {
-              id: "repair-physical-file-names",
-              label: "Repair Physical File Names",
-              icon: <IconRename />,
-              onClick: () =>
-                newMenuDialog.open({
-                  kind: "repair",
-                  repair: "physical-file-names",
-                }),
-            },
-            {
-              id: "repair-invalid-content",
-              label: "Repair Invalid Content",
-              icon: <IconFileAlert />,
-              onClick: () =>
-                newMenuDialog.open({
-                  kind: "repair",
-                  repair: "invalid-content",
-                }),
-            },
-            {
-              id: "repair-save-metadata",
-              label: "Repair Save Metadata",
-              icon: <IconFileSettings />,
-              onClick: () =>
-                newMenuDialog.open({
-                  kind: "repair",
-                  repair: "save-metadata",
-                }),
-            },
-          ],
-        },
-        {
-          id: "debug-report",
-          label: "Export Debug Report",
-          icon: <IconReportFile />,
-          keywords: "diagnostics support privacy redacted",
-          onClick: () => void runNewAction(exportDebugReport),
+          id: "duplicates-selected",
+          label: "Selected",
+          icon: <IconCheckboxChecked />,
+          keywords: "selection",
+          onClick: () => findDuplicates("selected"),
         },
       ],
+    },
+    {
+      type: "submenu",
+      id: "review-organization",
+      label: "Review Organization",
+      icon: <IconFolderSearch />,
+      keywords: "cluster classify labels folders related",
+      items: [
+        {
+          id: "organization-all",
+          label: "All Saves",
+          icon: <IconLibrary />,
+          onClick: () => reviewOrganization("all"),
+        },
+        {
+          id: "organization-list",
+          label: "Current List",
+          icon: <IconBulletList />,
+          onClick: () => reviewOrganization("list"),
+        },
+        {
+          id: "organization-selected",
+          label: "Selected",
+          icon: <IconCheckboxChecked />,
+          onClick: () => reviewOrganization("selected"),
+        },
+      ],
+    },
+    {
+      id: "rescan",
+      label: "Rescan Library",
+      icon: <IconRefresh />,
+      keywords: "reconcile index files disk",
+      shortcut: shortcutGlyphs("library.rescan"),
+      onClick: () => void runNewAction(rescanLibrary),
+    },
+    {
+      id: "health",
+      label: "Library Health",
+      icon: <IconShieldCheck />,
+      keywords: "status problems failed missing thumbnails posters check",
+      onClick: () => openSettings("health"),
+    },
+    {
+      id: "verify",
+      label: "Verify Integrity",
+      icon: <IconShieldCheck />,
+      keywords: "check missing orphan files disk",
+      onClick: () => void runNewAction(verifyIntegrity),
+    },
+    {
+      type: "submenu",
+      id: "repair-library",
+      label: "Repair Library",
+      icon: <IconSettingsWrench />,
+      keywords: "fix maintenance metadata filenames thumbnails content",
+      items: [
+        {
+          id: "repair-thumbnails",
+          label: "Repair Thumbnails",
+          icon: <IconImage />,
+          onClick: () =>
+            newMenuDialog.open({
+              kind: "repair",
+              repair: "thumbnails",
+            }),
+        },
+        {
+          id: "repair-physical-file-names",
+          label: "Repair Physical File Names",
+          icon: <IconRename />,
+          onClick: () =>
+            newMenuDialog.open({
+              kind: "repair",
+              repair: "physical-file-names",
+            }),
+        },
+        {
+          id: "repair-invalid-content",
+          label: "Repair Invalid Content",
+          icon: <IconFileAlert />,
+          onClick: () =>
+            newMenuDialog.open({
+              kind: "repair",
+              repair: "invalid-content",
+            }),
+        },
+        {
+          id: "repair-save-metadata",
+          label: "Repair Save Metadata",
+          icon: <IconFileSettings />,
+          onClick: () =>
+            newMenuDialog.open({
+              kind: "repair",
+              repair: "save-metadata",
+            }),
+        },
+        {
+          id: "repair-eagle-previews",
+          label: "Remove Duplicate Eagle Previews",
+          icon: <IconCopy />,
+          keywords: "eagle thumbnail duplicate",
+          onClick: () =>
+            newMenuDialog.open({
+              kind: "repair",
+              repair: "eagle-previews",
+            }),
+        },
+      ],
+    },
+    {
+      id: "debug-report",
+      label: "Export Debug Report",
+      icon: <IconReportFile />,
+      keywords: "diagnostics support privacy redacted",
+      onClick: () => void runNewAction(exportDebugReport),
     },
   ];
 }

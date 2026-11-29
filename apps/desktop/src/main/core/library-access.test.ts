@@ -5,7 +5,7 @@ it("closes admission before cancellation and waits for admitted asynchronous rea
   const access = createLibraryAccess();
   const read = Promise.withResolvers<void>();
   const began = Promise.withResolvers<void>();
-  const events: string[] = [];
+  const events: Array<string> = [];
   const pending = access.run(async () => {
     events.push("read");
     await read.promise;

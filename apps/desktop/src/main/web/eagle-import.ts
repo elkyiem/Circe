@@ -16,7 +16,7 @@ export function createWebEagleImport(input: {
     params: QueryInput<"saves.importEagleLibrary">,
     progress: (value: EagleImportProgress) => void,
   ): Promise<QueryResult<"saves.importEagleLibrary">>;
-  progress(value: EagleImportProgress): void;
+  progress: (value: EagleImportProgress) => void;
 }) {
   const work = createPrivateWorkDirectories(input.root, "eagle-import");
   return async (

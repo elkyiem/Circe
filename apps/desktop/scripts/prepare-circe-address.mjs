@@ -83,7 +83,7 @@ async function proxyReady(config) {
 function execute(command, args, options = {}) {
   const result = spawnSync(command, args, {
     stdio: "inherit",
-    timeout: 30000,
+    timeout: 30_000,
     ...options,
   });
   if (result.error) throw result.error;
@@ -100,14 +100,14 @@ async function main() {
   const readTailnet = () => {
     const status = spawnSync(config.tailscale, ["status", "--json"], {
       encoding: "utf8",
-      timeout: 10000,
+      timeout: 10_000,
     });
     if (status.error) throw status.error;
     assert.equal(status.status, 0, "Tailscale is not available");
     return JSON.parse(status.stdout);
   };
   if (readTailnet().BackendState !== "Running") {
-    execute(config.tailscale, ["up"], { timeout: 30000 });
+    execute(config.tailscale, ["up"], { timeout: 30_000 });
     assert.equal(
       readTailnet().BackendState,
       "Running",
@@ -129,7 +129,7 @@ async function main() {
         "-e",
         `do shell script ${JSON.stringify(command)} with administrator privileges`,
       ],
-      { timeout: 120000 },
+      { timeout: 120_000 },
     );
     assert.ok(
       await proxyReady(config),
@@ -150,8 +150,10 @@ async function main() {
   );
 }
 
+function fail(error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main().catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
+  main().catch(fail);

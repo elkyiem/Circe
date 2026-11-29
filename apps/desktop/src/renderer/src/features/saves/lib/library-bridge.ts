@@ -7,47 +7,54 @@ export interface SaveFolderReference {
   parentId?: string | null;
 }
 
+export interface DuplicateReviewRequest {
+  saveId?: string;
+  ids?: ReadonlyArray<string>;
+}
+
 /** `recent` lists recent destinations for one-key assignment; `multiple` opens straight into staged selection. */
 export type FolderPickerMode = "all" | "multiple" | "recent";
 
 export interface SaveCanvasReference {
   id: string;
   name: string;
-  saveIds: readonly string[];
+  saveIds: ReadonlyArray<string>;
 }
 
 export interface SaveLibraryBridge {
-  getNav(): LibraryNav;
-  setNav(nav: LibraryNav): void;
+  getNav(): LibraryNav | null;
+  /** Opens the collection fresh, without the current search. */
+  showNav(nav: LibraryNav): void;
   resetFilters(): void;
   openTaggedItems(name: string): void;
-  showPost(post: { key: string; title: string }): void;
+  showPost(key: string): void;
   closeDetails(): void;
-  openFolderPicker(ids: readonly string[], mode?: FolderPickerMode): void;
-  openRename(ids: readonly string[]): void;
+  openFolderPicker(ids: ReadonlyArray<string>, mode?: FolderPickerMode): void;
+  openRename(ids: ReadonlyArray<string>): void;
   openConversion(
-    ids: readonly string[],
+    ids: ReadonlyArray<string>,
     fileIndex: number,
     mode?: "files" | "converted",
   ): void;
-  openDuplicateReview(saveId: string): void;
+  openDuplicateReview(request: DuplicateReviewRequest): void;
   findSimilarColor(color: string): void;
   showMatching(predicate: Predicate): void;
-  showSaves(ids: readonly string[], folderId?: string): void;
+  showSaves(ids: ReadonlyArray<string>, folderId?: string): void;
+  showLibrary(nav: LibraryNav, predicate?: Predicate): void;
   setVisualProbe(input: { id: string; label: string }): void;
-  foldersForSave(id: string): readonly SaveFolderReference[];
-  foldersSnapshot(): readonly SaveFolderReference[];
+  foldersForSave(id: string): ReadonlyArray<SaveFolderReference>;
+  foldersSnapshot(): ReadonlyArray<SaveFolderReference>;
   lastUsedFolderId(): string | null;
-  rememberFolderDestinations(ids: string[]): void;
+  rememberFolderDestinations(ids: Array<string>): void;
   refreshFolders(): Promise<void>;
   startEditingFolder(id: string): void;
   saveFolderPresentation(
     folderId: string,
-    patch: { pinnedIds?: string[]; coverSaveId?: string | null },
+    patch: { pinnedIds?: Array<string>; coverSaveId?: string | null },
   ): Promise<void>;
-  canvasesSnapshot(): readonly SaveCanvasReference[];
-  addSavesToCanvas(canvasId: string, ids: readonly string[]): void;
-  createCanvasWithSaves(ids: readonly string[]): void;
+  canvasesSnapshot(): ReadonlyArray<SaveCanvasReference>;
+  addSavesToCanvas(canvasId: string, ids: ReadonlyArray<string>): void;
+  createCanvasWithSaves(ids: ReadonlyArray<string>): void;
 }
 
 function unavailable(): never {
@@ -56,7 +63,7 @@ function unavailable(): never {
 
 let current: SaveLibraryBridge = {
   getNav: unavailable,
-  setNav: unavailable,
+  showNav: unavailable,
   resetFilters: unavailable,
   openTaggedItems: unavailable,
   showPost: unavailable,
@@ -68,6 +75,7 @@ let current: SaveLibraryBridge = {
   findSimilarColor: unavailable,
   showMatching: unavailable,
   showSaves: unavailable,
+  showLibrary: unavailable,
   setVisualProbe: unavailable,
   foldersForSave: unavailable,
   foldersSnapshot: unavailable,
@@ -87,19 +95,20 @@ export function registerSaveLibraryBridge(bridge: SaveLibraryBridge): void {
 
 export const saveLibraryBridge: SaveLibraryBridge = {
   getNav: () => current.getNav(),
-  setNav: (nav) => current.setNav(nav),
+  showNav: (nav) => current.showNav(nav),
   resetFilters: () => current.resetFilters(),
   openTaggedItems: (name) => current.openTaggedItems(name),
-  showPost: (post) => current.showPost(post),
+  showPost: (key) => current.showPost(key),
   closeDetails: () => current.closeDetails(),
   openFolderPicker: (ids, mode) => current.openFolderPicker(ids, mode),
   openRename: (ids) => current.openRename(ids),
   openConversion: (ids, fileIndex, mode) =>
     current.openConversion(ids, fileIndex, mode),
-  openDuplicateReview: (saveId) => current.openDuplicateReview(saveId),
+  openDuplicateReview: (request) => current.openDuplicateReview(request),
   findSimilarColor: (color) => current.findSimilarColor(color),
   showMatching: (predicate) => current.showMatching(predicate),
   showSaves: (ids, folderId) => current.showSaves(ids, folderId),
+  showLibrary: (nav, predicate) => current.showLibrary(nav, predicate),
   setVisualProbe: (input) => current.setVisualProbe(input),
   foldersForSave: (id) => current.foldersForSave(id),
   foldersSnapshot: () => current.foldersSnapshot(),

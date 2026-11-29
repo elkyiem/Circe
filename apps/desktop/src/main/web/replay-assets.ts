@@ -31,9 +31,9 @@ export function replayAssets(input: { browser: string; resources: string }) {
         workerAsset: `/assets/${worker}`,
         bootstrapAsset: `/assets/${bootstrap}`,
       };
-    })().catch((error: Error) => {
+    })().catch((cause: unknown) => {
       loaded = null;
-      throw error;
+      throw cause;
     });
     return loaded;
   };

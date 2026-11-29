@@ -32,7 +32,7 @@ export async function openExtensionAuth({
   key: string;
   now?: () => number;
 }) {
-  let pairs: z.infer<typeof PairSchema>[] = [];
+  let pairs: Array<z.infer<typeof PairSchema>> = [];
   try {
     pairs = StoredSchema.parse(JSON.parse(await readFile(path, "utf8"))).pairs;
   } catch (error) {
@@ -44,7 +44,7 @@ export async function openExtensionAuth({
       throw error;
   }
   let tail = Promise.resolve();
-  const change = (update: () => z.infer<typeof PairSchema>[]) => {
+  const change = (update: () => Array<z.infer<typeof PairSchema>>) => {
     const write = tail.then(async () => {
       const next = update();
       const temporary = `${path}.${randomUUID()}.tmp`;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const Port = z.coerce.number().int().min(1).max(65535);
+const Port = z.coerce.number().int().min(1).max(65_535);
 const Origin = z.string().refine((value) => {
   try {
     const url = new URL(value);
@@ -28,9 +28,9 @@ export function webHostConfig(env: NodeJS.ProcessEnv) {
     ...(env.CIRCE_WEB_ORIGINS ?? env.IRIS_WEB_ORIGINS ?? "").split(","),
     env.PORTLESS_URL,
     env.PORTLESS_TAILSCALE_URL,
-  ]
-    .map((value) => value?.trim())
-    .filter((value): value is string => Boolean(value))
-    .map((value) => Origin.parse(value));
+  ].flatMap((value) => {
+    const trimmed = value?.trim();
+    return trimmed ? [Origin.parse(trimmed)] : [];
+  });
   return { port, origin, origins: [...new Set(origins)] };
 }

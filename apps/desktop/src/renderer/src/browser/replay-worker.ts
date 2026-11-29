@@ -5,10 +5,8 @@ import {
   SWReplay,
 } from "@webrecorder/wabac/swlib";
 import { z } from "zod";
-import {
-  type ReplayPin,
-  ReplayPinSchema,
-} from "../../../shared/web-replay-contracts";
+import { ReplayPinSchema } from "../../../shared/web-replay-contracts";
+import type { ReplayPin } from "../../../shared/web-replay-contracts";
 
 /** Supplied by the exact-Host worker response, then validated before engine setup. */
 declare const __CIRCE_REPLAY_PIN: ReplayPin;
@@ -137,7 +135,8 @@ class PinnedCollections extends SWCollections {
   override async loadColl(name: string) {
     if (name !== pin.collection) return undefined;
     try {
-      return await super.loadColl(name);
+      const collection: unknown = await super.loadColl(name);
+      return collection;
     } catch {
       return undefined;
     }
@@ -194,23 +193,32 @@ class PinnedCollections extends SWCollections {
       return;
     // The installed supported hook reads data and source; force idempotence before
     // its existing-collection branch can delete a collection supplied by a caller.
-    return super._handleMessage({
-      ...event,
-      source: event.source,
-      data: {
-        msg_type: "addColl",
-        name: pin.collection,
-        skipExisting: true,
-        file: {
-          sourceUrl: pin.source,
-          loadUrl: pin.source,
-          name: "source.warc.gz",
-          headers: { Authorization: pin.authorization },
-        },
-        extraConfig: policy(),
+    const data = {
+      msg_type: "addColl",
+      name: pin.collection,
+      skipExisting: true,
+      file: {
+        sourceUrl: pin.source,
+        loadUrl: pin.source,
+        name: "source.warc.gz",
+        headers: { Authorization: pin.authorization },
+      },
+      extraConfig: policy(),
+    };
+    /** The hook reads only the event's data and source, so the forwarded event exposes exactly those. */
+    const forwarded = new Proxy(event, {
+      get: (target, key) => {
+        if (key === "data") return data;
+        if (key === "source") return target.source;
+        return key === "isTrusted" ? target.isTrusted : undefined;
       },
     });
+    return super._handleMessage(forwarded);
   }
+}
+
+function isRequest(value: RequestInfo | URL): value is Request {
+  return Object.prototype.toString.call(value) === "[object Request]";
 }
 
 class PinnedReplay extends SWReplay {
@@ -219,7 +227,7 @@ class PinnedReplay extends SWReplay {
     options: RequestInit = {},
   ): Promise<Response> {
     const url = new URL(
-      request instanceof Request ? request.url : String(request),
+      isRequest(request) ? request.url : String(request),
       location.href,
     );
     if (

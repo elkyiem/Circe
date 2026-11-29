@@ -1,10 +1,11 @@
-import { IconXmark } from "@pond/icons";
-import { Button, Empty } from "@pond/ui";
+import { IconFileExport, IconXmark } from "@pond/icons";
+import { Button, Empty, EmptyPreview, HoverHighlight } from "@pond/ui";
 import type { ConversionPreset } from "@shared/conversion-contracts";
 import { typeLabelForPath } from "@shared/file-format";
 import { CardThumb } from "@/features/saves";
 import type { Save, SaveFile } from "@/features/saves/types";
-import { type Dimensions, fitInside } from "../export-plan";
+import { fitInside } from "../export-plan";
+import type { Dimensions } from "../export-plan";
 import styles from "./styles.module.css";
 
 export interface ExportRow {
@@ -57,7 +58,11 @@ function Row({
         ? `Can't convert to ${target.label}`
         : null;
   return (
-    <li className={styles.row} data-skipped={row.skipped || undefined}>
+    <li
+      className={styles.row}
+      data-hover-row=""
+      data-skipped={row.skipped || undefined}
+    >
       <span className={styles.frame}>
         {row.save ? <CardThumb save={row.save} width={96} /> : null}
       </span>
@@ -98,19 +103,32 @@ export function FileList({
   disabled,
   onRemove,
 }: {
-  rows: readonly ExportRow[];
+  rows: ReadonlyArray<ExportRow>;
   target: ExportTarget | null;
   disabled: boolean;
   onRemove: (id: string) => void;
 }) {
-  if (rows.length === 0)
+  if (rows.length === 0) {
     return (
       <div className={styles.empty}>
-        <Empty.Root>
-          <Empty.Title>No saves to export</Empty.Title>
+        <Empty.Root size="card">
+          <Empty.Media>
+            <EmptyPreview.Root>
+              <EmptyPreview.Row>
+                <EmptyPreview.Icon>
+                  <IconFileExport size={12} />
+                </EmptyPreview.Icon>
+                <EmptyPreview.Line width={46} />
+                <EmptyPreview.Space />
+                <EmptyPreview.Line width={24} tone="mid" />
+              </EmptyPreview.Row>
+            </EmptyPreview.Root>
+          </Empty.Media>
+          <Empty.Title>No Saves to Export</Empty.Title>
         </Empty.Root>
       </div>
     );
+  }
   return (
     <ul
       className={styles.list}
@@ -126,6 +144,7 @@ export function FileList({
           onRemove={() => onRemove(row.id)}
         />
       ))}
+      <HoverHighlight render={<li />} />
     </ul>
   );
 }

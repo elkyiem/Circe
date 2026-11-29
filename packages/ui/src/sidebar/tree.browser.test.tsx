@@ -1,11 +1,11 @@
 import type { TreeItemData, TreeProps } from "@ui-sdk/react/tree";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { userEvent } from "vitest/browser";
 import { Sidebar } from ".";
 
-const folders: TreeItemData[] = [
+const folders: Array<TreeItemData> = [
   { value: "inbox", label: "Inbox" },
   {
     value: "design",
@@ -18,7 +18,7 @@ const folders: TreeItemData[] = [
   { value: "archive", label: "Archive" },
 ];
 
-function Rows({ items }: { items: TreeItemData[] }) {
+function Rows({ items }: { items: Array<TreeItemData> }) {
   return items.map((item) => (
     <Sidebar.TreeItem key={item.value} value={item.value}>
       <Sidebar.TreeRow>
@@ -42,6 +42,28 @@ function Folders(props: Partial<TreeProps>) {
         <Rows items={folders} />
       </Sidebar.Tree>
       <button type="button">After</button>
+    </>
+  );
+}
+
+function Controlled() {
+  const [expanded, setExpanded] = useState<Array<string>>([]);
+  const [value, setValue] = useState<string | null>(null);
+  return (
+    <>
+      <button type="button" onClick={() => setExpanded(["design"])}>
+        Open Design
+      </button>
+      <button type="button" onClick={() => setValue("design/typography")}>
+        Select Typography
+      </button>
+      <Folders
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+        value={value}
+        onValueChange={setValue}
+      />
+      <output aria-label="Selection">{value ?? "None"}</output>
     </>
   );
 }
@@ -168,27 +190,6 @@ describe("Sidebar.Tree state", () => {
   });
 
   it("follows controlled expanded and selected state", async () => {
-    function Controlled() {
-      const [expanded, setExpanded] = useState<string[]>([]);
-      const [value, setValue] = useState<string | null>(null);
-      return (
-        <>
-          <button type="button" onClick={() => setExpanded(["design"])}>
-            Open Design
-          </button>
-          <button type="button" onClick={() => setValue("design/typography")}>
-            Select Typography
-          </button>
-          <Folders
-            expanded={expanded}
-            onExpandedChange={setExpanded}
-            value={value}
-            onValueChange={setValue}
-          />
-          <output aria-label="Selection">{value ?? "None"}</output>
-        </>
-      );
-    }
     const { screen, item, has } = await mount(<Controlled />);
     await expect.element(item("Typography")).not.toBeInTheDocument();
 
@@ -243,7 +244,9 @@ describe("Sidebar.TreeItem slots", () => {
           ref={(element) => {
             node = element;
           }}
-          onKeyDown={(event) => onKey(event.key)}
+          onKeyDown={(event) => {
+            onKey(event.key);
+          }}
         >
           <Sidebar.TreeRow>
             {(state) => (

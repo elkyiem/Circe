@@ -1,5 +1,6 @@
 import { Notification, shell } from "electron";
-import { FEEDBACK_MESSAGES, type FeedbackEvent } from "../../shared/feedback";
+import { FEEDBACK_MESSAGES } from "../../shared/feedback";
+import type { FeedbackEvent } from "../../shared/feedback";
 import { getPrefs } from "./prefs";
 
 interface FeedbackServicePorts {
@@ -70,8 +71,11 @@ export async function openNotificationSettings(): Promise<boolean> {
 export function notificationSettingsUrl(
   platform: NodeJS.Platform,
 ): string | null {
-  if (platform === "darwin")
+  if (platform === "darwin") {
     return "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
-  if (platform === "win32") return "ms-settings:notifications";
+  }
+  if (platform === "win32") {
+    return "ms-settings:notifications";
+  }
   return null;
 }

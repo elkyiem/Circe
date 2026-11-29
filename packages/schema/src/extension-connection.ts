@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { CHROMIUM_EXTENSION_IDS, type NativeRequest } from "./native";
+import { CHROMIUM_EXTENSION_IDS } from "./native";
+import type { NativeRequest } from "./native";
 
 /** New native operations require an explicit remote-access decision. */
 export const EXTENSION_REQUEST_ACCESS = {

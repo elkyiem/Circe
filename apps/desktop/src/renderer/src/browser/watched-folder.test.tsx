@@ -1,18 +1,21 @@
 import { HostLocationEntrySchema } from "@shared/web-host-locations";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { finishHostLocation, hostLocationPickerStore } from "./host-locations";
 import { createBrowserWatchedFolder } from "./watched-folder";
 
 afterEach(() => finishHostLocation(null));
 
 it("cancels choosing a watched folder without enabling or changing the native watcher", async () => {
-  const request = vi.fn(async () => ({ ok: true }));
-  const client = createBrowserWatchedFolder(request);
+  const requests: Array<[string, string | undefined]> = [];
+  const client = createBrowserWatchedFolder(async (path, body) => {
+    requests.push([path, body]);
+    return { ok: true };
+  });
   const selection = client.query("autoImport.pickFolder", {});
   expect(hostLocationPickerStore.state?.purpose).toBe("watch");
   finishHostLocation(null);
   await expect(selection).resolves.toEqual({ ok: false, reason: "cancelled" });
-  expect(request).not.toHaveBeenCalled();
+  expect(requests).toEqual([]);
 });
 
 it("sends the operation-scoped handle instead of the displayed Mac path", async () => {
@@ -22,23 +25,25 @@ it("sends the operation-scoped handle instead of the displayed Mac path", async 
     name: "Incoming",
     kind: "directory",
   });
-  const request = vi.fn(async (_path: string, _body?: string) => ({
-    ok: true,
-    path: entry.path,
-  }));
-  const client = createBrowserWatchedFolder(request);
+  const requests: Array<[string, string | undefined]> = [];
+  const client = createBrowserWatchedFolder(async (path, body) => {
+    requests.push([path, body]);
+    return { ok: true, path: entry.path };
+  });
   const selected = client.query("autoImport.pickFolder", {});
   finishHostLocation({ entry });
   await expect(selected).resolves.toEqual({ ok: true, path: entry.path });
-  expect(request).toHaveBeenCalledWith(
-    "watched-folder",
-    JSON.stringify({
-      name: "autoImport.pickFolder",
-      params: { folder: entry.handle },
-    }),
-  );
+  expect(requests).toEqual([
+    [
+      "watched-folder",
+      JSON.stringify({
+        name: "autoImport.pickFolder",
+        params: { folder: entry.handle },
+      }),
+    ],
+  ]);
   await expect(
     client.query("autoImport.set", { path: entry.path, enabled: true }),
   ).rejects.toThrow();
-  expect(request).toHaveBeenCalledOnce();
+  expect(requests).toHaveLength(1);
 });

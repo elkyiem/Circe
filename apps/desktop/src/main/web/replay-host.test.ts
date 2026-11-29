@@ -7,16 +7,29 @@ import { afterEach, expect, it } from "vitest";
 import {
   REPLAY_WORKER_POLICY,
   ReplayPinSchema,
-  type WebReplayTicket,
   WebReplayTicketSchema,
 } from "../../shared/web-replay-contracts";
+import type { WebReplayTicket } from "../../shared/web-replay-contracts";
 import { libraryAccess } from "../core/library-access";
 import { createWebSessions } from "./auth";
 import { createReplayCache } from "./replay-cache";
-import { createReplayHost, type ReplayScope } from "./replay-host";
+import { createReplayHost } from "./replay-host";
+import type { ReplayScope } from "./replay-host";
 
 type Dependencies = Parameters<typeof createReplayHost>[0];
 const cleanups: Array<() => Promise<void>> = [];
+
+/** Fills one header unless the caller's own headers already set it. */
+function withDefaultHeader(
+  init: HeadersInit | undefined,
+  name: string,
+  value: string,
+) {
+  const headers = new Headers({ [name]: value });
+  for (const [key, entry] of new Headers(init)) headers.set(key, entry);
+  return headers;
+}
+
 const parentOrigin = "https://circe.test";
 const hostKey = "FAKE_PRIVATE_HOST_ACCESS_KEY_CANARY";
 const parentCookie = "FAKE_PRIVATE_PARENT_COOKIE_CANARY";
@@ -27,6 +40,9 @@ const assets = {
   workerAsset: "/assets/replay-worker-fixture.js",
   bootstrapAsset: "/assets/replay-bootstrap-fixture.js",
 };
+
+const loadFixtureAssets: Dependencies["assets"] = async () => assets;
+const ignoreDirectory = async (_directory: string) => {};
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -46,20 +62,20 @@ async function fixture(bytes = Buffer.from("PRIVATE SANITIZED DERIVATIVE")) {
   const pending = new Set<Promise<Response | null>>();
   const responses = new Set<Response>();
   const removing = new Set<Promise<void>>();
-  const warnings: Error[] = [];
-  const directories: string[] = [];
-  const preparedSignals: AbortSignal[] = [];
+  const warnings: Array<Error> = [];
+  const directories: Array<string> = [];
+  const preparedSignals: Array<AbortSignal> = [];
   const allRoutes = new Set(["circe.test", "nono.test"]);
   const owned = new Set<string>();
-  const removed: string[] = [];
+  const removed: Array<string> = [];
   let serial = 0;
   let routeCloseCalls = 0;
   let library = "library-a";
   let current = true;
-  let clock = 1_000;
-  let loadAssets: Dependencies["assets"] = async () => assets;
-  let created = async (_directory: string) => {};
-  let beforeRemove = async (_directory: string) => {};
+  let clock = 1000;
+  let loadAssets = loadFixtureAssets;
+  let created = ignoreDirectory;
+  let beforeRemove = ignoreDirectory;
   const defaultPrepare: Dependencies["prepare"] = async (input) => {
     input.signal.throwIfAborted();
     preparedSignals.push(input.signal);
@@ -173,7 +189,11 @@ async function fixture(bytes = Buffer.from("PRIVATE SANITIZED DERIVATIVE")) {
     const call = host.handle(
       new Request(ticket.origin + path, {
         ...init,
-        headers: { host: new URL(ticket.origin).host, ...init.headers },
+        headers: withDefaultHeader(
+          init.headers,
+          "host",
+          new URL(ticket.origin).host,
+        ),
       }),
     );
     pending.add(call);
@@ -332,17 +352,17 @@ it("serves only the canonical worker URL with its own global CSP and no parent a
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-    if (path.includes("sw.js")) {
-      expect(response.headers.get("content-security-policy")).toBe(
-        REPLAY_WORKER_POLICY,
-      );
-      expect(response.headers.get("service-worker-allowed")).toBe("/replay/");
-    } else
-      expect(
-        response.headers
-          .get("content-security-policy")
-          ?.includes("connect-src 'self' data: blob:"),
-      ).toBe(true);
+    const policy = path.includes("sw.js")
+      ? {
+          "content-security-policy": REPLAY_WORKER_POLICY,
+          "service-worker-allowed": "/replay/",
+        }
+      : {
+          "content-security-policy": expect.stringContaining(
+            "connect-src 'self' data: blob:",
+          ),
+        };
+    expect(Object.fromEntries(response.headers)).toMatchObject(policy);
   }
   for (const query of [
     "",
@@ -467,7 +487,8 @@ it.each(["Library", "revision"])(
       const response = await test.request(item.ticket, item.path, {
         headers: { authorization: item.pin.authorization },
       });
-      if (response) expect((await test.read(response)).status).not.toBe(200);
+      const status = response ? (await test.read(response)).status : null;
+      expect(status).not.toBe(200);
     }
   },
 );
@@ -566,7 +587,7 @@ it("drains a cancelled opening preparation before closing its route registry", a
   const test = await fixture();
   const waiting = test.gate();
   const entered = test.gate();
-  const signals: AbortSignal[] = [];
+  const signals: Array<AbortSignal> = [];
   test.setPrepare(async (input) => {
     signals.push(input.signal);
     entered.release();
@@ -610,7 +631,7 @@ it("aborts an HTTP opening during preparation and removes its partial private de
   const waiting = test.gate();
   const entered = test.gate();
   const request = new AbortController();
-  const signals: AbortSignal[] = [];
+  const signals: Array<AbortSignal> = [];
   test.setPrepare(async (input) => {
     signals.push(input.signal);
     await writeFile(

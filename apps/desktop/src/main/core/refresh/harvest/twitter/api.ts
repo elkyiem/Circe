@@ -23,18 +23,21 @@ interface BookmarksVariables {
   cursor?: string;
 }
 
+/** Legacy responses name fields `entryId` and `type`; x-web responses name them `entry_id` and `__typename`. */
 interface TimelineEntry {
   entryId?: string;
+  entry_id?: string;
   content?: { value?: string };
 }
 
 interface TimelineInstruction {
   type?: string;
-  entries?: TimelineEntry[];
+  __typename?: string;
+  entries?: Array<TimelineEntry>;
 }
 
 interface Timeline {
-  timeline?: { instructions?: TimelineInstruction[] };
+  timeline?: { instructions?: Array<TimelineInstruction> };
 }
 
 interface BookmarksResponse {
@@ -42,6 +45,9 @@ interface BookmarksResponse {
     bookmark_timeline_v2?: Timeline;
     bookmark_collection_timeline?: Timeline;
     user?: { result?: { timeline_v2?: Timeline; timeline?: Timeline } };
+    user_result_by_rest_id?: {
+      result?: { favorites_by_time_timeline_v2?: Timeline };
+    };
   };
 }
 
@@ -119,13 +125,20 @@ async function inPageBookmarksApi(
   if (
     location.pathname.startsWith("/i/flow/login") ||
     location.pathname.startsWith("/login") ||
-    location.pathname.startsWith("/i/flow/signup")
+    location.pathname.startsWith("/i/flow/signup") ||
+    location.pathname.startsWith("/i/jf/onboarding")
   ) {
     return { ok: false, reason: "auth_required" };
   }
 
   const sleep = (ms: number): Promise<void> =>
-    new Promise((r) => setTimeout(r, ms));
+    new Promise((r) => {
+      setTimeout(r, ms);
+    });
+  const isVariables = (value: unknown): value is BookmarksVariables =>
+    Object(value) === value;
+  const isResponse = (value: unknown): value is BookmarksResponse =>
+    Object(value) === value;
 
   const retryAfterFromHeaders = (res: Response): number | null => {
     const retryAfter = res.headers.get("retry-after");
@@ -158,15 +171,19 @@ async function inPageBookmarksApi(
     return req?.url ? req : null;
   };
 
+  /** x-web renders the first page on the server, so the page only sends a request Pond can copy once it scrolls toward the second page. */
   let template = getRequest();
-  const waitDeadline = Date.now() + 20_000;
-  let nudged = false;
+  const waitStart = Date.now();
+  const waitDeadline = waitStart + 20_000;
+  let lastNudge = waitStart;
   while (!template && Date.now() < waitDeadline) {
-    if (!nudged && Date.now() - (waitDeadline - 20_000) > 4_000) {
-      nudged = true;
+    if (Date.now() - lastNudge > 1500) {
+      lastNudge = Date.now();
       try {
-        window.scrollBy({ top: 600, behavior: "instant" });
-      } catch {}
+        window.scrollBy({ top: 2000, behavior: "instant" });
+      } catch {
+        /** The nudge only hurries the page; the wait loop still times out without it. */
+      }
     }
     await sleep(250);
     template = getRequest();
@@ -185,8 +202,15 @@ async function inPageBookmarksApi(
   let baseVariables: BookmarksVariables = {};
   try {
     const raw = base.searchParams.get("variables");
-    if (raw) baseVariables = JSON.parse(raw);
-  } catch {}
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (isVariables(parsed)) {
+        baseVariables = parsed;
+      }
+    }
+  } catch {
+    /** Unparseable variables start the walk from the first page. */
+  }
 
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(template.headers ?? {})) {
@@ -203,17 +227,22 @@ async function inPageBookmarksApi(
     return u.toString();
   };
 
-  const addedEntries = (json: BookmarksResponse): TimelineEntry[] => {
+  const addedEntries = (json: BookmarksResponse): Array<TimelineEntry> => {
     const user = json.data?.user?.result;
     const ins =
       json.data?.bookmark_timeline_v2?.timeline?.instructions ??
       json.data?.bookmark_collection_timeline?.timeline?.instructions ??
+      json.data?.user_result_by_rest_id?.result?.favorites_by_time_timeline_v2
+        ?.timeline?.instructions ??
       user?.timeline_v2?.timeline?.instructions ??
       user?.timeline?.timeline?.instructions;
-    if (!Array.isArray(ins)) return [];
-    const out: TimelineEntry[] = [];
+    if (!Array.isArray(ins)) {
+      return [];
+    }
+    const out: Array<TimelineEntry> = [];
     for (const ix of ins) {
-      if (ix.type !== "TimelineAddEntries" || !Array.isArray(ix.entries)) {
+      const kind = ix.type ?? ix.__typename;
+      if (kind !== "TimelineAddEntries" || !Array.isArray(ix.entries)) {
         continue;
       }
       out.push(...ix.entries);
@@ -222,16 +251,17 @@ async function inPageBookmarksApi(
   };
   const extractCursor = (json: BookmarksResponse): string | null => {
     for (const e of addedEntries(json)) {
-      if (!e.entryId?.startsWith("cursor-bottom")) continue;
+      if (!(e.entryId ?? e.entry_id)?.startsWith("cursor-bottom")) continue;
       if (e.content?.value !== undefined) return e.content.value;
     }
     return null;
   };
-  const pageTweetIds = (json: BookmarksResponse): string[] => {
-    const ids: string[] = [];
+  const pageTweetIds = (json: BookmarksResponse): Array<string> => {
+    const ids: Array<string> = [];
     for (const e of addedEntries(json)) {
-      if (e.entryId?.startsWith("tweet-")) {
-        ids.push(e.entryId.slice("tweet-".length));
+      const entryId = e.entryId ?? e.entry_id;
+      if (entryId?.startsWith("tweet-")) {
+        ids.push(entryId.slice("tweet-".length));
       }
     }
     return ids;
@@ -248,13 +278,14 @@ async function inPageBookmarksApi(
   };
   globalThis.__pondHarvestStats = stats;
 
-  const captures: BookmarksCapture[] = [];
+  const captures: Array<BookmarksCapture> = [];
   const deadline = Date.now() + args.deadlineMs;
   const known = new Set<string>((args.knownIds ?? []).map(String));
   const earlyStopEnabled = known.size > 0;
   const STOP_AFTER_KNOWN_PAGES = 2;
   let knownPageStreak = 0;
-  let cursor: string | null = baseVariables.cursor ?? null;
+  /** The copied request may already be for a later page; start from the first so server-rendered posts aren't skipped. */
+  let cursor: string | null = null;
   let prevCursor: string | null = null;
   let pages = 0;
   let tweetTotal = 0;
@@ -300,7 +331,8 @@ async function inPageBookmarksApi(
     const body = await res.text();
     let json: BookmarksResponse;
     try {
-      json = JSON.parse(body);
+      const parsed: unknown = JSON.parse(body);
+      json = isResponse(parsed) ? parsed : {};
     } catch {
       if (pages === 0) {
         return { ok: false, reason: "fallback", detail: "parse_error" };

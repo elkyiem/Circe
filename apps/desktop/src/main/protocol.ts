@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
-import { Readable } from "node:stream";
 import { app, net, protocol } from "electron";
 import log from "electron-log/main.js";
 import mime from "mime-types";
 import { isValid as isUlid } from "ulid";
-import { POND_PROTOCOL } from "../shared/constants";
+import { POND_PROTOCOL, RENDER_CARD_PAYLOAD_HOST } from "../shared/constants";
+import { renderCardPayloadResponse } from "./core/render-card/payload-store";
 import {
   libraryMediaMetadata,
   readLibraryMediaRange,
@@ -17,6 +17,7 @@ import { byteRange } from "./lib/byte-range";
 import { isPathInside } from "./lib/path-identity";
 import { canonicalPondSaveId } from "./lib/pond-url";
 import { clampThumbWidth } from "./lib/thumbnail";
+import { webByteStream } from "./lib/web-stream";
 import { libraryRoot, resolvePaths, saveFile } from "./paths";
 
 const ONE_YEAR_SECONDS = 31_536_000;
@@ -61,8 +62,25 @@ export function registerScheme() {
 }
 
 export function registerProtocol() {
-  protocol.handle(POND_PROTOCOL, servePondMedia);
+  /** Render-card payloads are one-shot handoffs to the hidden render window, so the browser host's media routes never serve them. */
+  protocol.handle(POND_PROTOCOL, (request) => {
+    const token = renderCardPayloadToken(request.url);
+    return token === null
+      ? servePondMedia(request)
+      : renderCardPayloadResponse(token, request.method);
+  });
   void net;
+}
+
+function renderCardPayloadToken(requestUrl: string): string | null {
+  try {
+    const url = new URL(requestUrl);
+    if (url.hostname !== RENDER_CARD_PAYLOAD_HOST) return null;
+    return decodeURIComponent(url.pathname.replace(/^\//, ""));
+  } catch {
+    /** A malformed URL falls through to the media handler, which answers it. */
+    return null;
+  }
 }
 
 export async function servePondMedia(request: Request): Promise<Response> {
@@ -156,12 +174,13 @@ export async function servePondMedia(request: Request): Promise<Response> {
       status: 200,
       headers,
     });
-  } catch (err) {
-    const isMissing = err instanceof Error && /ENOENT/.test(err.message ?? "");
+  } catch (error) {
+    const isMissing =
+      error instanceof Error && /ENOENT/.test(error.message ?? "");
     if (isMissing) {
       log.debug("[pond://] not found", request.url);
     } else {
-      log.warn("[pond://] resolve failed", request.url, err);
+      log.warn("[pond://] resolve failed", request.url, error);
     }
     return new Response("not found", { status: 404 });
   }
@@ -182,10 +201,7 @@ function fileBody(path: string, range?: { start: number; end: number }) {
           endExclusive: metadata.originalSize,
         });
       })();
-  /** SAFETY: `bounded` yields only byte buffers, while `Readable.toWeb` omits that specialization. */
-  return Readable.toWeb(Readable.from(bounded)) as ReadableStream<
-    Uint8Array<ArrayBufferLike>
-  >;
+  return webByteStream(bounded);
 }
 
 interface ProtocolTarget {

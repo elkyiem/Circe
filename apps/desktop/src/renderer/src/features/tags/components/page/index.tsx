@@ -1,8 +1,17 @@
 import { IconFolder, IconPlus, IconStar, IconTag } from "@pond/icons";
-import { Button, Empty, Input, Sidebar, Tooltip } from "@pond/ui";
+import {
+  Button,
+  Empty,
+  EmptyPreview,
+  HoverHighlight,
+  Input,
+  Tooltip,
+} from "@pond/ui";
 import { DataTable } from "@pond/ui/data-table";
+import { isElement, isNode } from "@pond/ui/dom";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { TagsIntro } from "@/features/tags/components/intro";
 import { TagsBulkActionBar } from "@/features/tags/components/manager/bulk-actions";
 import { DraftRow } from "@/features/tags/components/manager/draft-row";
 import { TagItem } from "@/features/tags/components/manager/item";
@@ -17,6 +26,8 @@ import {
   tagCreation,
   useTagCreationRequest,
 } from "@/features/tags/state/creation";
+import { useTagsLoaded } from "@/features/tags/state/tags";
+import { tagsScope, useTagsScope } from "@/features/tags/state/tags-scope";
 import { MatchesEmpty } from "@/shared/components/matches-empty";
 import { SearchChrome } from "@/shared/components/search-chrome";
 import { findScrollParent } from "@/shared/lib/dom";
@@ -24,18 +35,17 @@ import { usePrefs } from "@/shared/state/prefs";
 import { TagSortMenu } from "./sort-menu";
 import styles from "./styles.module.css";
 
-type Scope = "all" | "ungrouped" | "starred" | string;
 type TagData = Extract<TagsRowData, { kind: "tag" }>;
 
 interface AlphabetGroup {
   letter: string;
-  rows: TagData[];
+  rows: Array<TagData>;
 }
 
 function alphabetKey(name: string): string {
   const first = name
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replaceAll(/[\u0300-\u036f]/g, "")
     .trim()
     .charAt(0)
     .toUpperCase();
@@ -43,10 +53,10 @@ function alphabetKey(name: string): string {
 }
 
 function groupAlphabetically(
-  rows: TagData[],
+  rows: Array<TagData>,
   direction: "asc" | "desc",
-): AlphabetGroup[] {
-  const grouped = new Map<string, TagData[]>();
+): Array<AlphabetGroup> {
+  const grouped = new Map<string, Array<TagData>>();
   for (const row of rows) {
     const key = alphabetKey(row.tag.name);
     const group = grouped.get(key);
@@ -69,7 +79,7 @@ function groupAlphabetically(
 
 type IndexLine =
   | { kind: "header"; key: string; letter: string; count: number }
-  | { kind: "tags"; key: string; rows: TagData[]; groupEnd: boolean };
+  | { kind: "tags"; key: string; rows: Array<TagData>; groupEnd: boolean };
 
 /** Must match the .grid breakpoints in styles.module.css. */
 function readColumns(): number {
@@ -94,11 +104,11 @@ function useGridColumns(): number {
 }
 
 function chunkTags(
-  rows: TagData[],
+  rows: Array<TagData>,
   columns: number,
   closesGroup: boolean,
-): IndexLine[] {
-  const lines: IndexLine[] = [];
+): Array<IndexLine> {
+  const lines: Array<IndexLine> = [];
   for (let start = 0; start < rows.length; start += columns) {
     const chunk = rows.slice(start, start + columns);
     lines.push({
@@ -115,7 +125,7 @@ function chunkTags(
  * Every TagItem carries two menus, so mounting thousands at once stalls the page; the focused line stays mounted to keep a rename draft.
  * @remarks The scroller comes from the list, since a ref on the parent <main> is unattached at the first measure.
  */
-function VirtualTagIndex({ lines }: { lines: IndexLine[] }) {
+function VirtualTagIndex({ lines }: { lines: Array<IndexLine> }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const pinned =
@@ -126,20 +136,17 @@ function VirtualTagIndex({ lines }: { lines: IndexLine[] }) {
     const list = listRef.current;
     if (!list) return;
     const onFocusIn = (event: FocusEvent) => {
-      const item =
-        event.target instanceof Element
-          ? event.target.closest(`.${styles.item}`)
-          : null;
+      const item = isElement(event.target)
+        ? event.target.closest(`.${styles.item}`)
+        : null;
       setFocusedKey(
         lines[Number(item?.getAttribute("data-index"))]?.key ?? null,
       );
     };
     const onFocusOut = (event: FocusEvent) => {
-      if (
-        !(event.relatedTarget instanceof Node) ||
-        !list.contains(event.relatedTarget)
-      )
+      if (!isNode(event.relatedTarget) || !list.contains(event.relatedTarget)) {
         setFocusedKey(null);
+      }
     };
     list.addEventListener("focusin", onFocusIn);
     list.addEventListener("focusout", onFocusOut);
@@ -149,20 +156,11 @@ function VirtualTagIndex({ lines }: { lines: IndexLine[] }) {
     };
   }, [lines]);
   const [scrollMargin, setScrollMargin] = useState(0);
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const scroller = findScrollParent(list);
-    if (!list || !scroller) return;
-    const next =
-      list.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top +
-      scroller.scrollTop;
-    setScrollMargin((prev) => (prev === next ? prev : next));
-  });
+  // oxlint-disable-next-line react/incompatible-library -- TanStack Virtual returns unstable methods by design; the compiler skips memoizing this component.
   const virtual = useVirtualizer({
     count: lines.length,
     getScrollElement: () => findScrollParent(listRef.current),
-    estimateSize: (index) => (lines[index]?.kind === "header" ? 46 : 34),
+    estimateSize: (index) => (lines[index]?.kind === "header" ? 44 : 34),
     getItemKey: (index) => lines[index]?.key ?? index,
     scrollMargin,
     overscan: 10,
@@ -172,13 +170,23 @@ function VirtualTagIndex({ lines }: { lines: IndexLine[] }) {
       return [...indexes, pinned].sort((a, b) => a - b);
     },
   });
+  const { scrollOffset } = virtual;
+  const totalSize = virtual.getTotalSize();
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const scroller = findScrollParent(list);
+    if (!list || !scroller) {
+      return;
+    }
+    const next =
+      list.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop;
+    setScrollMargin((prev) => (prev === next ? prev : next));
+  }, [lines, scrollOffset, totalSize]);
 
   return (
-    <div
-      ref={listRef}
-      className={styles.virtual}
-      style={{ height: virtual.getTotalSize() }}
-    >
+    <div ref={listRef} className={styles.virtual} style={{ height: totalSize }}>
       {virtual.getVirtualItems().map((item) => {
         const line = lines[item.index];
         if (!line) return null;
@@ -213,27 +221,20 @@ function VirtualTagIndex({ lines }: { lines: IndexLine[] }) {
           </div>
         );
       })}
+      <HoverHighlight />
     </div>
   );
 }
 
 export function TagsPage() {
-  const {
-    q,
-    setQ,
-    data,
-    namesFromIds,
-    groupOptions,
-    groupSummaries,
-    ungroupedTotal,
-    starredTotal,
-    total,
-  } = useTagsData();
+  const { q, setQ, data, namesFromIds, groupOptions, groupSummaries, total } =
+    useTagsData();
+  const tagsLoaded = useTagsLoaded();
   const [allTags, patchAllTags] = usePrefs("allTags");
-  const [scope, setScope] = useState<Scope>("all");
+  const scope = useTagsScope();
   const { creating, startCreate, cancelCreate, saveCreate } = useTagCreation();
   const creationRequest = useTagCreationRequest();
-  const [creationGroup, setCreationGroup] = useState<string | null>(null);
+  const creationGroupRef = useRef<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState("");
   const cancelDescriptionRef = useRef(false);
   const clearRef = useRef<() => void>(() => {});
@@ -244,8 +245,11 @@ export function TagsPage() {
     const request = tagCreation.takeRequest();
     if (!request) return;
     const group = groupSummaries.find((candidate) => candidate.id === scope);
-    setScope(request.kind === "group" ? "all" : group ? scope : "ungrouped");
-    setCreationGroup(request.kind === "tag" ? (group?.name ?? null) : null);
+    tagsScope.set(
+      request.kind === "group" ? "all" : group ? scope : "ungrouped",
+    );
+    creationGroupRef.current =
+      request.kind === "tag" ? (group?.name ?? null) : null;
     startCreate(request.kind);
   }, [creationRequest, groupSummaries, scope, startCreate]);
   const contextValue = useMemo(
@@ -273,7 +277,7 @@ export function TagsPage() {
       scope !== "starred" &&
       !groupSummaries.some((group) => group.id === scope)
     ) {
-      setScope("all");
+      tagsScope.set("all");
     }
   }, [scope, groupSummaries]);
 
@@ -308,16 +312,18 @@ export function TagsPage() {
   const orderedRows = useMemo(() => {
     const direction = allTags.sortDirection === "asc" ? 1 : -1;
     return visibleRows.toSorted((a, b) => {
-      if (allTags.sort === "count")
+      if (allTags.sort === "count") {
         return (
           (a.saves - b.saves) * direction ||
           a.tag.name.localeCompare(b.tag.name)
         );
-      if (allTags.sort === "recent")
+      }
+      if (allTags.sort === "recent") {
         return (
           ((a.tag.lastUsedAt ?? 0) - (b.tag.lastUsedAt ?? 0)) * direction ||
           a.tag.name.localeCompare(b.tag.name)
         );
+      }
       return (
         a.tag.name.localeCompare(b.tag.name, undefined, {
           sensitivity: "base",
@@ -335,7 +341,7 @@ export function TagsPage() {
   );
   const indexLines = useMemo(
     () =>
-      alphabet.flatMap((group): IndexLine[] => [
+      alphabet.flatMap((group): Array<IndexLine> => [
         {
           kind: "header",
           key: `letter:${group.letter}`,
@@ -347,10 +353,14 @@ export function TagsPage() {
     [alphabet, columns],
   );
 
-  useEffect(() => {
-    cancelDescriptionRef.current = false;
-    setDescriptionDraft(activeGroupRow?.group.description ?? "");
-  }, [activeGroupRow?.group.description]);
+  const groupDescription = activeGroupRow?.group.description;
+  const [syncedDescription, setSyncedDescription] = useState<
+    string | null | undefined
+  >(undefined);
+  if (syncedDescription !== groupDescription) {
+    setSyncedDescription(groupDescription);
+    setDescriptionDraft(groupDescription ?? "");
+  }
 
   const scopeLabel =
     scope === "all"
@@ -363,17 +373,17 @@ export function TagsPage() {
             "All Tags");
 
   function beginCreate(kind: "tag" | "group") {
-    setCreationGroup(null);
+    creationGroupRef.current = null;
     startCreate(kind);
   }
 
   async function commitCreate(name: string) {
-    const groupName = creationGroup;
+    const groupName = creationGroupRef.current;
     try {
       await saveCreate(name);
       if (groupName) await tagOperations.addToGroup(name, groupName);
     } finally {
-      setCreationGroup(null);
+      creationGroupRef.current = null;
     }
   }
 
@@ -384,6 +394,16 @@ export function TagsPage() {
       name: group.name,
       patch: { description: descriptionDraft },
     });
+  }
+
+  if (
+    tagsLoaded &&
+    total === 0 &&
+    groupSummaries.length === 0 &&
+    !q &&
+    !creating
+  ) {
+    return <TagsIntro onCreate={() => beginCreate("tag")} />;
   }
 
   return (
@@ -399,20 +419,49 @@ export function TagsPage() {
       <div className={styles.page}>
         <SearchChrome.Root
           actions={
-            <TagSortMenu
-              sort={allTags.sort}
-              direction={allTags.sortDirection}
-              onChange={(sort, sortDirection) =>
-                void patchAllTags({ sort, sortDirection })
-              }
-            />
+            <>
+              {activeGroupRow ? (
+                <TagPicker.Root
+                  target={{ kind: "group", group: activeGroupRow.group }}
+                >
+                  <Tooltip label="Add Tags" side="bottom">
+                    <TagPicker.Trigger
+                      icon
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Add Tags to ${activeGroupRow.group.name}`}
+                    >
+                      <IconPlus />
+                    </TagPicker.Trigger>
+                  </Tooltip>
+                  <TagPicker.Content align="end" />
+                </TagPicker.Root>
+              ) : (
+                <Tooltip label="New Tag" side="bottom">
+                  <Button
+                    icon
+                    variant="ghost"
+                    size="sm"
+                    aria-label="New Tag"
+                    onClick={() => beginCreate("tag")}
+                  >
+                    <IconPlus />
+                  </Button>
+                </Tooltip>
+              )}
+              <TagSortMenu
+                sort={allTags.sort}
+                direction={allTags.sortDirection}
+                onChange={(sort, sortDirection) =>
+                  void patchAllTags({ sort, sortDirection })
+                }
+              />
+            </>
           }
         >
-          <SearchChrome.Input
+          <SearchChrome.Field
             value={q}
             onChange={(event) => setQ(event.target.value)}
-            spellCheck={false}
-            placeholder="Search…"
             aria-label="Search Tags"
             data-tags-search=""
           />
@@ -420,143 +469,12 @@ export function TagsPage() {
 
         <TagsTableContext value={contextValue}>
           <div className={styles.workspace}>
-            <aside className={styles.sidebar} aria-label="Tag Collections">
-              <Sidebar.Root width="full">
-                <Sidebar.Scroll>
-                  <nav>
-                    <Sidebar.Group className={styles["scope-group"]}>
-                      <Sidebar.Item
-                        type="button"
-                        data-status={scope === "all" ? "active" : undefined}
-                        aria-current={scope === "all" ? "page" : undefined}
-                        onClick={() => setScope("all")}
-                      >
-                        <Sidebar.Icon>
-                          <IconTag size={12} aria-hidden="true" />
-                        </Sidebar.Icon>
-                        <Sidebar.ItemLabel>All</Sidebar.ItemLabel>
-                        <Sidebar.Count>{total}</Sidebar.Count>
-                      </Sidebar.Item>
-                      <Sidebar.Item
-                        type="button"
-                        data-status={
-                          scope === "ungrouped" ? "active" : undefined
-                        }
-                        aria-current={
-                          scope === "ungrouped" ? "page" : undefined
-                        }
-                        onClick={() => setScope("ungrouped")}
-                      >
-                        <Sidebar.Icon>
-                          <IconFolder size={12} aria-hidden="true" />
-                        </Sidebar.Icon>
-                        <Sidebar.ItemLabel>Uncategorized</Sidebar.ItemLabel>
-                        <Sidebar.Count>{ungroupedTotal}</Sidebar.Count>
-                      </Sidebar.Item>
-                      <Sidebar.Item
-                        type="button"
-                        data-status={scope === "starred" ? "active" : undefined}
-                        aria-current={scope === "starred" ? "page" : undefined}
-                        onClick={() => setScope("starred")}
-                      >
-                        <Sidebar.Icon>
-                          <IconStar size={12} aria-hidden="true" />
-                        </Sidebar.Icon>
-                        <Sidebar.ItemLabel>Starred</Sidebar.ItemLabel>
-                        {starredTotal > 0 ? (
-                          <Sidebar.Count>{starredTotal}</Sidebar.Count>
-                        ) : null}
-                      </Sidebar.Item>
-                    </Sidebar.Group>
-                  </nav>
-
-                  <Sidebar.Group>
-                    <Sidebar.GroupHeader>
-                      <Sidebar.GroupLabel>
-                        Groups
-                        <Sidebar.Count>{groupSummaries.length}</Sidebar.Count>
-                      </Sidebar.GroupLabel>
-                      <Tooltip label="New Group" side="right">
-                        <Button
-                          icon
-                          variant="ghost"
-                          size="xs"
-                          aria-label="New Group"
-                          onClick={() => beginCreate("group")}
-                        >
-                          <IconPlus size={12} />
-                        </Button>
-                      </Tooltip>
-                    </Sidebar.GroupHeader>
-                    {creating === "group" ? (
-                      <div className={styles["group-draft"]}>
-                        <DraftRow
-                          creating="group"
-                          onSave={saveCreate}
-                          onFinish={cancelCreate}
-                        />
-                      </div>
-                    ) : null}
-                    {groupSummaries.length > 0 ? (
-                      <nav
-                        className={styles.navigation}
-                        aria-label="Tag Groups"
-                      >
-                        {groupSummaries.map((group) => (
-                          <Sidebar.Item
-                            key={group.id}
-                            type="button"
-                            data-status={
-                              scope === group.id ? "active" : undefined
-                            }
-                            aria-current={
-                              scope === group.id ? "page" : undefined
-                            }
-                            onClick={() => setScope(group.id)}
-                          >
-                            <Sidebar.Icon>
-                              <IconFolder size={12} aria-hidden="true" />
-                            </Sidebar.Icon>
-                            <Sidebar.ItemLabel>{group.name}</Sidebar.ItemLabel>
-                            <Sidebar.Count>{group.count}</Sidebar.Count>
-                          </Sidebar.Item>
-                        ))}
-                      </nav>
-                    ) : null}
-                  </Sidebar.Group>
-                </Sidebar.Scroll>
-              </Sidebar.Root>
-            </aside>
-
             <main className={styles.main} data-scroll-fade="vertical">
               {activeGroupRow ? (
                 <section className={styles.detail}>
-                  <div className={styles.title}>
-                    <h1>
-                      {activeGroupRow.group.name}
-                      <span className={styles.count}>
-                        ({visibleRows.length})
-                      </span>
-                    </h1>
-                    <TagPicker.Root
-                      target={{ kind: "group", group: activeGroupRow.group }}
-                    >
-                      <Tooltip label="Add Tags">
-                        <TagPicker.Trigger
-                          icon
-                          variant="ghost"
-                          size="xs"
-                          aria-label={`Add Tags to ${activeGroupRow.group.name}`}
-                        >
-                          <IconPlus size={12} />
-                        </TagPicker.Trigger>
-                      </Tooltip>
-                      <TagPicker.Content align="start" />
-                    </TagPicker.Root>
-                  </div>
                   <Input.Root
                     className={styles.description}
-                    size="xs"
+                    size="sm"
                     variant="borderless"
                   >
                     <Input.Field
@@ -580,8 +498,9 @@ export function TagsPage() {
                         if (
                           event.key === "Enter" &&
                           !event.nativeEvent.isComposing
-                        )
+                        ) {
                           event.currentTarget.blur();
+                        }
                         if (event.key === "Escape") {
                           cancelDescriptionRef.current = true;
                           setDescriptionDraft(
@@ -595,46 +514,10 @@ export function TagsPage() {
                 </section>
               ) : null}
 
-              {scope === "all" && total > 0 ? (
-                <section className={styles.detail}>
-                  <div className={styles.title}>
-                    <h1>
-                      All Tags
-                      <span className={styles.count}>({total})</span>
-                    </h1>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => beginCreate("tag")}
-                    >
-                      New Tag
-                    </Button>
-                  </div>
-                </section>
-              ) : null}
-
-              {scope === "ungrouped" && ungrouped.length > 0 ? (
-                <section className={styles.detail}>
-                  <div className={styles.title}>
-                    <h1>
-                      Uncategorized
-                      <span className={styles.count}>({ungrouped.length})</span>
-                    </h1>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => beginCreate("tag")}
-                    >
-                      New Tag
-                    </Button>
-                  </div>
-                </section>
-              ) : null}
-
-              {creating === "tag" ? (
+              {creating ? (
                 <div className={styles.draft}>
                   <DraftRow
-                    creating="tag"
+                    creating={creating}
                     onSave={commitCreate}
                     onFinish={cancelCreate}
                   />
@@ -648,18 +531,25 @@ export function TagsPage() {
                 </div>
               ) : alphabet.length > 0 ? (
                 <VirtualTagIndex lines={indexLines} />
-              ) : total === 0 && !q ? (
+              ) : !tagsLoaded ? null : total === 0 && !q ? (
                 <Empty.Root className={styles.empty}>
                   <Empty.Media>
-                    <IconTag size={32} />
+                    <EmptyPreview.Root kind="chip">
+                      <EmptyPreview.Row>
+                        <EmptyPreview.Icon>
+                          <IconTag size={12} />
+                        </EmptyPreview.Icon>
+                        <EmptyPreview.Line width={44} />
+                      </EmptyPreview.Row>
+                    </EmptyPreview.Root>
                   </Empty.Media>
-                  <Empty.Title>No tags yet</Empty.Title>
+                  <Empty.Title>No Tags Yet</Empty.Title>
                   <Empty.Description>
                     Create your first tag to start organizing your library.
                   </Empty.Description>
                   <Empty.Action>
                     <Button
-                      variant="primary"
+                      variant="secondary"
                       size="sm"
                       onClick={() => beginCreate("tag")}
                     >
@@ -669,11 +559,7 @@ export function TagsPage() {
                 </Empty.Root>
               ) : q ? (
                 <div className={styles.matches}>
-                  <MatchesEmpty
-                    actionLabel="Clear Search"
-                    description="Try a different tag name."
-                    onReset={() => setQ("")}
-                  />
+                  <MatchesEmpty query={q} onReset={() => setQ("")} />
                 </div>
               ) : (
                 <Empty.Root
@@ -682,15 +568,33 @@ export function TagsPage() {
                   aria-live="polite"
                 >
                   <Empty.Media>
-                    {scope === "starred" ? (
-                      <IconStar size={32} />
-                    ) : scope === "ungrouped" ? (
-                      <IconTag size={32} />
-                    ) : (
-                      <IconFolder size={32} />
-                    )}
+                    <EmptyPreview.Root
+                      kind="chip"
+                      layout={
+                        scope === "starred"
+                          ? "single"
+                          : scope === "ungrouped"
+                            ? "stack"
+                            : "list"
+                      }
+                    >
+                      <EmptyPreview.Row>
+                        <EmptyPreview.Icon>
+                          {scope === "starred" ? (
+                            <IconStar size={12} />
+                          ) : scope === "ungrouped" ? (
+                            <IconTag size={12} />
+                          ) : (
+                            <IconFolder size={12} />
+                          )}
+                        </EmptyPreview.Icon>
+                        <EmptyPreview.Line
+                          width={scope === "starred" ? 40 : 46}
+                        />
+                      </EmptyPreview.Row>
+                    </EmptyPreview.Root>
                   </Empty.Media>
-                  <Empty.Title>No tags in {scopeLabel}</Empty.Title>
+                  <Empty.Title>No Tags in {scopeLabel}</Empty.Title>
                   <Empty.Description>
                     {scope === "starred"
                       ? "Starred tags appear here."
@@ -706,14 +610,14 @@ export function TagsPage() {
                           group: activeGroupRow.group,
                         }}
                       >
-                        <TagPicker.Trigger variant="primary" size="sm">
+                        <TagPicker.Trigger variant="secondary" size="sm">
                           Add Tags
                         </TagPicker.Trigger>
                         <TagPicker.Content align="center" />
                       </TagPicker.Root>
                     ) : scope === "ungrouped" ? (
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         size="sm"
                         onClick={() => beginCreate("tag")}
                       >
@@ -721,9 +625,9 @@ export function TagsPage() {
                       </Button>
                     ) : (
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         size="sm"
-                        onClick={() => setScope("all")}
+                        onClick={() => tagsScope.set("all")}
                       >
                         View All Tags
                       </Button>

@@ -50,9 +50,9 @@ export function createReplayRoutes(input: {
         store = next;
         return next;
       })
-      .catch((error: Error) => {
+      .catch((cause: unknown) => {
         opening = null;
-        throw error;
+        throw cause;
       });
     return opening;
   }
@@ -73,7 +73,7 @@ export function createReplayRoutes(input: {
     },
     close() {
       closed = true;
-      const errors: Error[] = [];
+      const errors: Array<Error> = [];
       for (const hostname of owned) {
         try {
           store?.removeRoute(hostname, process.pid);

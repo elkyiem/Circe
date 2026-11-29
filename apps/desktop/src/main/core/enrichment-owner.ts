@@ -6,13 +6,15 @@ import log from "electron-log/main.js";
 import { z } from "zod";
 import {
   ENRICHMENT_IPC,
-  type EnrichmentCommandValue,
   EnrichmentOwnerReplySchema,
-  type EnrichmentStatus,
   EnrichmentStatusSchema,
-  type EnrichmentTask,
-  type HostInference,
   HostInferenceResultSchema,
+} from "../../shared/enrichment-contracts";
+import type {
+  EnrichmentCommandValue,
+  EnrichmentStatus,
+  EnrichmentTask,
+  HostInference,
 } from "../../shared/enrichment-contracts";
 import { getDb } from "../db";
 import { safeHandle } from "../ipc/helpers";
@@ -186,8 +188,8 @@ function register(): void {
   powerMonitor.on("suspend", () => stopEnrichmentOwner());
   powerMonitor.on("resume", () => {
     if (libraryAccess.isOpen())
-      void startEnrichmentOwner().catch((error) =>
-        log.error("[enrichment] resume failed", error),
+      void startEnrichmentOwner().catch((cause: unknown) =>
+        log.error("[enrichment] resume failed", cause),
       );
   });
 }
@@ -207,12 +209,7 @@ export async function startEnrichmentOwner(): Promise<void> {
       backgroundThrottling: false,
     },
   });
-  let resolve: () => void = () => {};
-  let reject: (error: Error) => void = () => {};
-  const ready = new Promise<void>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
+  const { promise: ready, resolve, reject } = Promise.withResolvers<void>();
   const active = {
     window,
     library: libraryId(),
@@ -228,7 +225,7 @@ export async function startEnrichmentOwner(): Promise<void> {
       fail(
         new Error("The enrichment owner did not start. Retry Check Library."),
       );
-  }, 30000);
+  }, 30_000);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("console-message", (event) => {
@@ -334,7 +331,7 @@ async function command(
           "Enrichment request timed out. Check processing status and retry.",
         ),
       );
-    }, 180000);
+    }, 180_000);
     pending.set(id, { resolve, reject, timer, bytes });
     const active = owner;
     if (!active) {

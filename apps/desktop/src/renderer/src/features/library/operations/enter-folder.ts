@@ -1,29 +1,41 @@
+import type { Query } from "@pond/schema/filters/types";
 import { folders } from "@/features/library/state/folders";
-import { libraryChrome } from "@/features/library/state/library-chrome";
-import { resetFilters, setQuery } from "@/features/library/state/view-store";
 import { descendantFolderIds } from "@/features/saves";
-import { getAppRouter } from "@/shared/lib/app-router";
+import { getAppHistory, getAppRouter } from "@/shared/lib/app-router";
+import { pathForLibraryNav } from "@/shared/lib/library-nav";
 
-export function enterFolder(folderId: string): void {
-  resetFilters();
-  libraryChrome.setNav({ kind: "folder", id: folderId });
-  getAppRouter()?.history.push("/");
+function go(path: string, filters?: Query): void {
+  const router = getAppRouter();
+  const history = getAppHistory();
+  if (!router || !history) {
+    return;
+  }
+  history.push(
+    `${path}${router.options.stringifySearch(filters ? { filters } : {})}`,
+  );
 }
 
-export function enterFolders(ids: string[], includeSubfolders: boolean): void {
+export function enterAll(filters?: Query): void {
+  go("/", filters);
+}
+
+export function enterFolder(folderId: string): void {
+  go(pathForLibraryNav({ kind: "folder", id: folderId }));
+}
+
+export function enterFolders(
+  ids: Array<string>,
+  includeSubfolders: boolean,
+): void {
   if (ids.length === 0) {
-    resetFilters();
-    libraryChrome.setNav({ kind: "all" });
-    getAppRouter()?.history.push("/");
+    enterAll();
     return;
   }
   if (ids.length === 1 && ids[0]) {
     enterFolder(ids[0]);
     return;
   }
-  resetFilters();
-  libraryChrome.setNav({ kind: "all" });
-  setQuery({
+  enterAll({
     combinator: "and",
     rules: [
       {
@@ -41,5 +53,4 @@ export function enterFolders(ids: string[], includeSubfolders: boolean): void {
       },
     ],
   });
-  getAppRouter()?.history.push("/");
 }

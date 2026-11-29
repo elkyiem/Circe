@@ -1,21 +1,17 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreBinaries": ["iconutil", "cl", "lipo", "ffmpeg", "ffprobe", "mkfifo"],
+  "ignoreBinaries": ["iconutil", "cl", "lipo", "mkfifo", "ffmpeg"],
   "workspaces": {
     "apps/desktop": {
       "entry": [
         "src/renderer/src/routes/**/*.{ts,tsx}",
-        "src/renderer/src/main.tsx",
-        "src/renderer/src/capture.tsx",
-        "src/renderer/src/combine-images.tsx",
-        "src/renderer/src/file-ring.tsx",
-        "src/renderer/src/missing-library.tsx",
-        "src/renderer/src/preview.ts",
         "scripts/*.{mjs,cjs,ts}",
         "scripts/sandbox-import-scope/{index,preload}.cjs",
         "scripts/proof-scenarios/*.cjs",
+        "scripts/journeys/*.cjs",
         "src/main/core/media-warm/service.ts",
         "src/main/core/enrichment-sidecar.ts",
+        "src/main/core/duplicates/fingerprint-worker.ts",
         "src/renderer/src/browser/index.tsx",
         "vite.browser.config.ts"
       ],
@@ -23,7 +19,8 @@
       "ignoreDependencies": [
         "@types/better-sqlite3",
         "app-builder-lib",
-        "drizzle-kit"
+        "drizzle-kit",
+        "ffprobe-static"
       ]
     },
     "apps/website": {
@@ -43,29 +40,26 @@
       ],
       "project": ["src/**/*.{ts,tsx}", "scripts/*.mjs", "tests/**/*.ts"]
     },
-    "packages/video": {
-      "entry": [
-        "src/index.ts",
-        "cli/*.{mjs,cjs}",
-        "stage/main.tsx",
-        "videos/*/index.tsx"
-      ],
-      "project": ["**/*.{ts,tsx,mjs,cjs}"],
+    "packages/share-page": {
+      "entry": ["src/main.tsx"],
+      "project": ["**/*.{ts,tsx}"],
       "ignoreDependencies": ["@pond/theme"]
     },
-    "packages/schema": {
-      "entry": ["scripts/*.ts"]
+    "packages/icons": {
+      "entry": ["src/**/*.mjs", "scripts/*.mjs"]
     },
     "packages/cli": {
       "project": ["src/**/*.ts"],
       "ignoreDependencies": ["tsx"]
     },
     "packages/api": {
-      "project": ["src/**/*.ts"],
-      "ignoreDependencies": ["zod"]
+      "project": ["src/**/*.ts"]
+    },
+    "packages/core": {
+      "entry": ["index.cjs", "scripts/*.mjs"]
     },
     ".": {
-      "entry": ["scripts/*.{mjs,cjs,ts}", "tools/**/*.{ts,mjs}"]
+      "entry": ["scripts/*.{mjs,cjs,ts}", "tools/**/*.ts"]
     }
   },
   "ignoreExportsUsedInFile": {

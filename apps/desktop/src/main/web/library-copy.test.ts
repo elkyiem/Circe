@@ -12,7 +12,7 @@ import { afterEach, expect, it } from "vitest";
 import { createHostLocations } from "./host-locations";
 import { createWebLibraryCopy } from "./library-copy";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
@@ -34,7 +34,7 @@ async function setup() {
     roots: async () => [{ name: "Libraries", path: root }],
   });
   const destination = (await locations.known(target, "copy", scope)).handle;
-  const calls: Array<{ ids: string[]; target: string }> = [];
+  const calls: Array<{ ids: Array<string>; target: string }> = [];
   const copy = createWebLibraryCopy({
     locations,
     libraryId: () => "source",

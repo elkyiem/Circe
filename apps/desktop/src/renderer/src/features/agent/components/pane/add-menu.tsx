@@ -7,7 +7,7 @@ import { notify } from "@/shared/lib/toast";
 
 interface AddMenuProps {
   disabled?: boolean;
-  onAttach: (files: AssistantFileAttachment[]) => void | Promise<void>;
+  onAttach: (files: Array<AssistantFileAttachment>) => void | Promise<void>;
   onAddSaves: () => void;
 }
 
@@ -46,14 +46,14 @@ export function AddMenu({
       <Tooltip label="Add" side="top">
         <Menu.Trigger
           icon
-          size="md"
-          variant="ghost"
+          size="sm"
+          variant="secondary"
           rounding="full"
           aria-label="Add"
           aria-busy={busy || undefined}
           disabled={disabled || busy}
         >
-          <IconPlus size={16} />
+          <IconPlus size={14} />
         </Menu.Trigger>
       </Tooltip>
       <Menu.Portal>

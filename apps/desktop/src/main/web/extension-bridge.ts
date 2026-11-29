@@ -28,7 +28,7 @@ export function createExtensionBridge(auth: ExtensionAuth) {
     open: (payload) => broadcast(IPC.fishOpen, payload),
     now: Date.now,
   });
-  const stopHandoff = onCaptureComplete(handoff.complete);
+  const stopHandoff = onCaptureComplete((receipt) => handoff.complete(receipt));
   const host: ExtensionHost = {
     auth,
     libraryId,

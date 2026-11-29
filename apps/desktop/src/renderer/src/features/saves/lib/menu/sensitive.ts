@@ -1,4 +1,4 @@
-import { IconEye } from "@pond/icons";
+import { IconTriangleWarning } from "@pond/icons";
 import type { MenuItemSpec } from "@pond/ui";
 import {
   saveHasSensitiveResult,
@@ -9,15 +9,15 @@ import type { Save } from "@/features/saves/types";
 import { glyph } from "./shared";
 
 export function sensitiveContentMenuItem(input: {
-  ids: readonly string[];
-  saves: readonly Save[];
+  ids: ReadonlyArray<string>;
+  saves: ReadonlyArray<Save>;
   allTrashed: boolean;
 }): MenuItemSpec {
   const visible = !input.allTrashed && input.saves.some(saveHasSensitiveResult);
   return {
     type: "checkbox",
     label: "Sensitive Content",
-    icon: glyph(IconEye),
+    icon: glyph(IconTriangleWarning),
     indicator: "check",
     keywords: "sensitive nsfw safety not sensitive override clear",
     hidden: !visible,

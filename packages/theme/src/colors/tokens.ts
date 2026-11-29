@@ -63,7 +63,7 @@ const HUE_RAMPS = {
 const GRAY_TARGETS = {
   light: [1.07, 1.15, 1.26, 1.42, 1.7, 2.1, 2.79, 4.02, 6.36, 10.77],
   dark: [1.03, 1.08, 1.16, 1.3, 1.57, 2.03, 2.86, 4.31, 6.76, 10.75],
-} as const satisfies Record<ThemeMode, readonly number[]>;
+} as const satisfies Record<ThemeMode, ReadonlyArray<number>>;
 
 const TINT_CHROMA = [0.16, 0.32, 0.51, 0.69, 0.85, 0.95, 1, 1] as const;
 
@@ -85,7 +85,7 @@ const CONTRAST_STRETCH = 1.6;
 const FALLBACK: Omit<ThemeInput, "contrast"> = {
   background: "#ffffff",
   foreground: "#1b1b1b",
-  accent: "#008fff",
+  accent: "#0090ff",
 };
 
 const WHITE: Lch = { l: 1, c: 0, h: 0 };
@@ -306,12 +306,12 @@ function readableSolid(solid: Lch, gamut: Gamut): Lch {
 }
 
 interface Scale {
-  steps: Lch[];
+  steps: Array<Lch>;
   contrast: Lch;
 }
 
 interface ScaleTargets {
-  tints: readonly number[];
+  tints: ReadonlyArray<number>;
   text: number;
   textStrong: number;
   textAgainst: Rgb;
@@ -417,6 +417,7 @@ const GRAY_ROLES = {
   "background-primary": "gray-1",
   "background-secondary": "gray-2",
   "background-tertiary": "gray-3",
+  "background-elevated": "gray-1",
   "background-inverse": "gray-12",
   "surface-primary": "gray-a2",
   "surface-secondary": "gray-a3",
@@ -427,6 +428,12 @@ const GRAY_ROLES = {
   "foreground-secondary": "gray-11",
   "foreground-tertiary": "gray-10",
   "foreground-inverse": "gray-1",
+} as const;
+
+/** A shadow can't darken a near-black page, so dark layers above it lift a few gray steps instead. */
+const DARK_GRAY_ROLES = {
+  ...GRAY_ROLES,
+  "background-elevated": "gray-4",
 } as const;
 
 const DANGER_ROLES = {
@@ -457,7 +464,8 @@ export function buildThemeTokens(input: ThemeInput, gamut: Gamut): ThemeTokens {
   const { mode, tokens: steps } = solveScales(input, gamut);
   const step = (name: string) => steps[`--ds-${name}`] ?? "";
   const tokens: Record<ThemeTokenName, string> = {};
-  for (const [role, source] of Object.entries(GRAY_ROLES)) {
+  const grayRoles = mode === "dark" ? DARK_GRAY_ROLES : GRAY_ROLES;
+  for (const [role, source] of Object.entries(grayRoles)) {
     tokens[`--ds-${role}`] = step(source);
   }
   const pick = (name: string, ramp: string, roles: Record<string, string>) => {
@@ -490,7 +498,7 @@ export function solveScales(input: ThemeInput, gamut: Gamut): ThemeTokens {
   const solveGray = (target: number, against: Rgb) =>
     along(bisect((t) => wcag(along(t), against) >= target));
 
-  const gray: Rgb[] = [bgLinear];
+  const gray: Array<Rgb> = [bgLinear];
   let previous = 1;
   for (let i = 0; i < 9; i++) {
     const target = Math.min(
@@ -538,7 +546,7 @@ export function solveScales(input: ThemeInput, gamut: Gamut): ThemeTokens {
   );
 
   const tokens: Record<ThemeTokenName, string> = {};
-  const writeSteps = (name: string, steps: Rgb[], alpha: boolean) => {
+  const writeSteps = (name: string, steps: Array<Rgb>, alpha: boolean) => {
     steps.forEach((color, i) => {
       tokens[`--ds-${name}-${i + 1}`] = emitColor(color, gamut);
     });

@@ -1,4 +1,5 @@
-import { constants, type ReadStream } from "node:fs";
+import { constants } from "node:fs";
+import type { ReadStream } from "node:fs";
 import { lstat, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Transform } from "node:stream";
@@ -17,7 +18,7 @@ export async function zipWebDirectory(directory: string, destination: string) {
   const inputs = new Map<ReadStream, Promise<void>>();
   const opening = new Set<Promise<void>>();
   const file = await open(destination, "wx", 0o600);
-  const identity = await file.stat().catch(async (cause) => {
+  const identity = await file.stat().catch(async (cause: unknown) => {
     await file.close();
     throw cause;
   });
@@ -44,7 +45,7 @@ export async function zipWebDirectory(directory: string, destination: string) {
     file.createWriteStream(),
     { signal: controller.signal },
   );
-  void output.catch((cause) => controller.abort(cause));
+  void output.catch((cause: unknown) => controller.abort(cause));
   async function visit(path: string, prefix: string) {
     checkTransferCancellation();
     controller.signal.throwIfAborted();
@@ -94,12 +95,12 @@ export async function zipWebDirectory(directory: string, destination: string) {
                 const input = handle.createReadStream();
                 inputs.set(
                   input,
-                  new Promise<void>((resolveClosed) =>
+                  new Promise<void>((resolveClosed) => {
                     input.once("close", () => {
                       inputs.delete(input);
                       resolveClosed();
-                    }),
-                  ),
+                    });
+                  }),
                 );
                 input.once("error", (cause) => zip.emit("error", cause));
                 callback(null, input);
@@ -128,7 +129,7 @@ export async function zipWebDirectory(directory: string, destination: string) {
     await output;
     succeeded = true;
   } catch (cause) {
-    const failure = controller.signal.aborted
+    const failure: unknown = controller.signal.aborted
       ? controller.signal.reason
       : cause;
     controller.abort(failure);
@@ -142,12 +143,15 @@ export async function zipWebDirectory(directory: string, destination: string) {
     await file.close();
     controller.signal.removeEventListener("abort", stopInputs);
     if (!succeeded) {
-      const current = await lstat(destination).catch(
-        (cause: NodeJS.ErrnoException) => {
-          if (cause.code === "ENOENT") return null;
-          throw cause;
-        },
-      );
+      const current = await lstat(destination).catch((cause: unknown) => {
+        if (
+          cause instanceof Error &&
+          "code" in cause &&
+          cause.code === "ENOENT"
+        )
+          return null;
+        throw cause;
+      });
       if (
         current?.isFile() &&
         current.dev === identity.dev &&

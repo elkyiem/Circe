@@ -1,4 +1,5 @@
-import { type NativeImage, nativeImage } from "electron";
+import { nativeImage } from "electron";
+import type { NativeImage } from "electron";
 import type { LogoSource } from "../../shared/logo-crop";
 
 /** Caps the image sent to the renderer for cropping; the logo itself is only 256px. */

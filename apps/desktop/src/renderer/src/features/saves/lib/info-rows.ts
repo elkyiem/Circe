@@ -1,9 +1,10 @@
-import { formatListKinds } from "@pond/schema/list-kinds";
+import { normalizeListKinds } from "@pond/schema/list-kinds";
 import {
   deriveTypeLabel,
   pickPrimaryFile,
 } from "@/features/saves/lib/media/units";
 import type { Save } from "@/features/saves/types";
+import { listKindLabel } from "@/features/sources/list-kind";
 import {
   formatBytes,
   formatCount,
@@ -18,8 +19,8 @@ interface PaneRow {
   value: string;
 }
 
-export function collectInfoRows(save: Save): PaneRow[] {
-  const out: PaneRow[] = [];
+export function collectInfoRows(save: Save): Array<PaneRow> {
+  const out: Array<PaneRow> = [];
 
   const primary = pickPrimaryFile(save);
   const type = deriveTypeLabel(primary, save);
@@ -31,12 +32,12 @@ export function collectInfoRows(save: Save): PaneRow[] {
     });
   }
 
-  const list = formatListKinds(save.listKinds);
-  if (list) {
+  const kinds = normalizeListKinds(save.listKinds);
+  if (kinds.length) {
     out.push({
       id: "list",
-      label: "Saved To",
-      value: list,
+      label: "List",
+      value: kinds.map((kind) => listKindLabel(save.source, kind)).join(", "),
     });
   }
 

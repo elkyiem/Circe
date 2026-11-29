@@ -1,9 +1,5 @@
-import {
-  type NewTag,
-  saves as savesTable,
-  type Tag,
-  tags as tagsTable,
-} from "@pond/schema/db";
+import { saves as savesTable, tags as tagsTable } from "@pond/schema/db";
+import type { NewTag, Tag } from "@pond/schema/db";
 import { labelKey, normalizeLabelName } from "@pond/schema/label-name";
 import type { Transaction } from "@pond/schema/tx";
 import type { OkResult } from "@shared/query-contracts-shared";
@@ -17,27 +13,22 @@ interface CreateTagInput {
   name: string;
 }
 
+/** SQLite's lower() only folds ASCII, so names compare in JS. */
 async function tagByLowerName(db: Db, lowered: string) {
-  // SQLite lower() only folds ASCII; use the same Unicode identity as tag writes.
   const rows = await db.select().from(tagsTable);
-  return rows.find((row) => labelKey(row.name) === lowered);
+  return rows.find((tag) => labelKey(tag.name) === lowered);
 }
 
+/** Saves can hold tags written before normalization, so they match by label key in JS. */
 async function savesWithTag(
   db: Db,
-  lowerKey: string,
-): Promise<Array<{ id: string; tags: string[] | null }>> {
-  // Keep ASCII filtering in SQLite; Unicode casing must use the label normalizer.
-  const nativeFilter = /[^\p{ASCII}]/u.test(lowerKey)
-    ? undefined
-    : sql`lower(${savesTable.tags}) LIKE ${`%"${lowerKey}"%`}`;
+  key: string,
+): Promise<Array<{ id: string; tags: Array<string> | null }>> {
   const rows = await db
     .select({ id: savesTable.id, tags: savesTable.tags })
     .from(savesTable)
-    .where(nativeFilter);
-  return rows.filter((row) =>
-    row.tags?.some((tag) => labelKey(tag) === lowerKey),
-  );
+    .where(sql`${savesTable.tags} != '[]'`);
+  return rows.filter((row) => row.tags?.some((tag) => labelKey(tag) === key));
 }
 
 export async function listTags() {
@@ -84,13 +75,13 @@ export async function renameTag(
   }
 
   const all = await savesWithTag(db, fromKey);
-  const txs: Transaction[] = [];
+  const txs: Array<Transaction> = [];
   for (const row of all) {
     const current = (row.tags ?? []).slice();
-    const idx = current.findIndex((t) => t.toLowerCase() === fromKey);
+    const idx = current.findIndex((t) => labelKey(t) === fromKey);
     if (idx === -1) continue;
     const collidesWithExistingTarget =
-      fromKey !== toKey && current.some((t) => t.toLowerCase() === toKey);
+      fromKey !== toKey && current.some((t) => labelKey(t) === toKey);
     if (collidesWithExistingTarget) {
       current.splice(idx, 1);
     } else {
@@ -139,12 +130,12 @@ export async function mergeTags(
   const toRow = await tagByLowerName(db, toKey);
 
   const all = await savesWithTag(db, fromKey);
-  const txs: Transaction[] = [];
+  const txs: Array<Transaction> = [];
   for (const row of all) {
     const current = (row.tags ?? []).slice();
-    const idx = current.findIndex((t) => t.toLowerCase() === fromKey);
+    const idx = current.findIndex((t) => labelKey(t) === fromKey);
     if (idx === -1) continue;
-    if (current.some((t) => t.toLowerCase() === toKey)) {
+    if (current.some((t) => labelKey(t) === toKey)) {
       current.splice(idx, 1);
     } else {
       current[idx] = toStored;
@@ -222,9 +213,9 @@ export async function deleteTag(
   const key = labelKey(name) || name.trim().toLowerCase();
   const db = await getDb();
   const all = await savesWithTag(db, key);
-  const txs: Transaction[] = [];
+  const txs: Array<Transaction> = [];
   for (const row of all) {
-    const current = (row.tags ?? []).filter((t) => t.toLowerCase() !== key);
+    const current = (row.tags ?? []).filter((t) => labelKey(t) !== key);
     if (current.length === (row.tags?.length ?? 0)) continue;
     txs.push({
       kind: "update",
@@ -250,9 +241,9 @@ export async function deleteTag(
   return { ok: true, affected: txs.length };
 }
 
-export function normalizeTagList(names: string[]): string[] {
+export function normalizeTagList(names: Array<string>): Array<string> {
   const seen = new Set<string>();
-  const out: string[] = [];
+  const out: Array<string> = [];
   for (const raw of names) {
     const n = normalizeLabelName(raw);
     if (!n) continue;
@@ -266,7 +257,7 @@ export function normalizeTagList(names: string[]): string[] {
 
 export async function setSaveTags(
   saveId: string,
-  next: string[],
+  next: Array<string>,
 ): Promise<OkResult> {
   const db = await getDb();
   const rows = await db
@@ -293,14 +284,14 @@ export async function setSaveTags(
 
 /** Adds tags to each save, keeping the tags it already has. */
 export async function addTagsToSaves(
-  saveIds: readonly string[],
-  names: string[],
+  saveIds: ReadonlyArray<string>,
+  names: Array<string>,
   actorReason: string,
 ): Promise<number> {
   const add = normalizeTagList(names);
   if (add.length === 0 || saveIds.length === 0) return 0;
   const db = await getDb();
-  const txs: Transaction[] = [];
+  const txs: Array<Transaction> = [];
   for (let offset = 0; offset < saveIds.length; offset += 500) {
     const rows = await db
       .select({ id: savesTable.id, tags: savesTable.tags })
@@ -325,14 +316,14 @@ export async function addTagsToSaves(
 }
 
 export function planTagRegistryUpdates(
-  names: string[],
-  existing: readonly Pick<Tag, "id" | "name" | "lastUsedAt">[],
+  names: Array<string>,
+  existing: ReadonlyArray<Pick<Tag, "id" | "name" | "lastUsedAt">>,
   now = new Date(),
-): Transaction[] {
+): Array<Transaction> {
   const byName = new Map(existing.map((tag) => [labelKey(tag.name), tag]));
   return normalizeTagList(names).map((name): Transaction => {
     const row = byName.get(labelKey(name));
-    if (row)
+    if (row) {
       return {
         kind: "update",
         model: "tag",
@@ -341,6 +332,7 @@ export function planTagRegistryUpdates(
         before: { lastUsedAt: row.lastUsedAt },
         meta: { actor: "system", actorReason: "tag-bump-last-used" },
       };
+    }
     const id = ulid();
     return {
       kind: "create",
@@ -353,8 +345,10 @@ export function planTagRegistryUpdates(
 }
 
 export async function prepareTagRegistryUpdates(
-  names: string[],
-): Promise<Transaction[]> {
-  if (names.length === 0) return [];
+  names: Array<string>,
+): Promise<Array<Transaction>> {
+  if (names.length === 0) {
+    return [];
+  }
   return planTagRegistryUpdates(names, await listTags());
 }

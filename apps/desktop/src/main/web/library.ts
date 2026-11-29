@@ -1,16 +1,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-  type WebLibraryRequest,
-  WebLibraryRequestSchema,
-} from "../../shared/web-library-contracts";
+import { WebLibraryRequestSchema } from "../../shared/web-library-contracts";
+import type { WebLibraryRequest } from "../../shared/web-library-contracts";
 import { libraryBackupQueries } from "../ipc/queries/library-backups";
 import { libraryLocationMaintenanceQueries } from "../ipc/queries/library-location-maintenance";
 import { libraryLocationOpenQueries } from "../ipc/queries/library-location-open";
-import {
-  isWebHostRelaunchPending,
-  serializeLocationChange,
-} from "../ipc/queries/library-location-runtime";
+import { serializeLocationChange } from "../ipc/queries/library-location-runtime";
 import { libraryId, libraryRoot } from "../paths";
 import { WebRequestError } from "./errors";
 import type { createHostLocations, HostLocationScope } from "./host-locations";
@@ -96,7 +91,7 @@ export function runWebLibrary(
     })();
     return {
       ...result,
-      restarting: result.ok && isWebHostRelaunchPending(),
+      restarting: false,
       reloading:
         result.ok &&
         request.name !== "library.backupTo" &&

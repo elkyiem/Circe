@@ -7,6 +7,7 @@ import {
   OTPField,
   Reveal,
 } from "@pond/ui";
+import { isHTMLTag } from "@pond/ui/dom";
 import type { BrowserConnectionInput } from "@shared/web-connections-contracts";
 import { useEffect, useRef, useState } from "react";
 import appIcon from "../../generated/app-icon-previews/aqua.png";
@@ -42,8 +43,8 @@ export function BrowserConnectionForm({
 }: {
   busy: boolean;
   error: string;
-  onConnect(input: BrowserConnectionInput): Promise<void>;
-  onError(message: string): void;
+  onConnect: (input: BrowserConnectionInput) => Promise<void>;
+  onError: (message: string) => void;
 }) {
   const [code, setCode] = useState("");
   const [remember, setRemember] = useState(true);
@@ -63,9 +64,9 @@ export function BrowserConnectionForm({
         event.preventDefault();
         if (busy) return;
         if (useKey) {
-          const key = new FormData(event.currentTarget).get("key");
-          if (key instanceof File || key === null) return;
-          await onConnect({ method: "key", key, ...options });
+          const field = event.currentTarget.querySelector('[name="key"]');
+          if (!isHTMLTag(field, "input")) return;
+          await onConnect({ method: "key", key: field.value, ...options });
         } else if (code.length === 6) {
           await onConnect({ method: "code", code, ...options });
           setCode("");

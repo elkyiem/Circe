@@ -1,10 +1,14 @@
 import { PrefsSchema } from "@pond/schema";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { currentLocation, openLibraryAt } from "@/app/test/library-router";
 import { normalise } from "@/features/saves";
 import { resultNavigation, selection } from "@/features/saves/navigation";
 import { pool } from "@/features/saves/pool";
+import { requestQuickPreview } from "@/features/saves/state/quick-preview";
+import { bridge } from "@/shared/test/pond-bridge";
+import { wireSave } from "@/shared/test/wire-save";
 import { HoverPreview } from "./";
 
 it("hydrates and previews the next logical save beyond loaded grid rows", async () => {
@@ -18,23 +22,21 @@ it("hydrates and previews the next logical save beyond loaded grid rows", async 
   });
   if (!first) throw new Error("Invalid fixture");
   pool.upsert(first);
-  const query = vi.fn(async (name: string) =>
-    name === "settings.getPrefs"
-      ? PrefsSchema.parse({})
-      : [
-          {
-            id: "quick-next",
-            source: "web",
-            sourceId: "next",
-            url: "https://fixture.test/two",
-            title: "Next reference",
-            files: [],
-          },
-        ],
-  );
-  vi.stubGlobal("pond", {
-    query,
-    onPreviewNeighborRequested: () => () => {},
+  const next = [
+    wireSave({
+      id: "quick-next",
+      source: "web",
+      sourceId: "next",
+      url: "https://fixture.test/two",
+      title: "Next reference",
+      files: [],
+    }),
+  ];
+  bridge.use({
+    query: {
+      "settings.getPrefs": () => PrefsSchema.parse({}),
+      "saves.getMany": () => next,
+    },
   });
   selection.setAnchor("range-start");
   selection.setCursor(first.id);
@@ -67,7 +69,7 @@ it("hydrates and previews the next logical save beyond loaded grid rows", async 
       document.querySelector("[data-quick-preview] [aria-label='Close']"),
     ).not.toBeNull();
     await act(async () =>
-      document.dispatchEvent(
+      document.querySelector("[data-quick-preview]")?.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "ArrowRight",
           code: "ArrowRight",
@@ -76,7 +78,7 @@ it("hydrates and previews the next logical save beyond loaded grid rows", async 
       ),
     );
     expect(selection.getAnchor()).toBe("quick-next");
-    expect(query).toHaveBeenCalledWith("saves.getMany", {
+    expect(window.pond.query).toHaveBeenCalledWith("saves.getMany", {
       ids: ["quick-next"],
     });
     expect(document.body.textContent).toContain("Next reference");
@@ -98,6 +100,108 @@ it("hydrates and previews the next logical save beyond loaded grid rows", async 
     resultNavigation.setSource({ ids: [] });
     selection.clear();
     host.remove();
-    vi.unstubAllGlobals();
+  }
+});
+
+it("dims the grid for a peek and closes on a click outside", async () => {
+  const save = normalise({
+    id: "peek-save",
+    source: "web",
+    sourceId: "peek",
+    url: "https://fixture.test/peek",
+    title: "Peeked reference",
+    files: [],
+  });
+  if (!save) throw new Error("Invalid fixture");
+  pool.upsert(save);
+  bridge.use({
+    query: { "settings.getPrefs": () => PrefsSchema.parse({}) },
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<HoverPreview />));
+    await act(async () => requestQuickPreview(save.id, { peek: true }));
+    expect(
+      document.querySelector("[data-quick-preview][data-open]"),
+    ).not.toBeNull();
+    const backdrop = document.querySelector<HTMLElement>(
+      "[data-peek-backdrop]",
+    );
+    expect(backdrop).not.toBeNull();
+    await act(async () => {
+      backdrop?.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      backdrop?.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+      backdrop?.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, button: 0 }),
+      );
+      backdrop?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(
+      document.querySelector("[data-quick-preview][data-open]"),
+    ).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    selection.clear();
+    host.remove();
+  }
+});
+
+it("opens the save details from the expand button and closes the preview", async () => {
+  const save = normalise({
+    id: "quick-expand",
+    source: "web",
+    sourceId: "expand",
+    url: "https://fixture.test/expand",
+    title: "Expand reference",
+    files: [],
+  });
+  if (!save) throw new Error("Invalid fixture");
+  pool.upsert(save);
+  bridge.use({
+    query: { "settings.getPrefs": () => PrefsSchema.parse({}) },
+  });
+  const router = await openLibraryAt("/");
+  selection.setAnchor(save.id);
+  selection.setCursor(save.id);
+  resultNavigation.setSource({ ids: [save.id] });
+  const host = document.createElement("div");
+  host.setAttribute("data-save-collection", "");
+  host.tabIndex = 0;
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<HoverPreview />));
+    host.focus();
+    await act(async () =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: " ",
+          code: "Space",
+          bubbles: true,
+        }),
+      ),
+    );
+    const expand = document.querySelector(
+      "[data-quick-preview] [aria-label='Open Save']",
+    );
+    expect(expand).not.toBeNull();
+    await act(async () =>
+      expand?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+    expect(currentLocation(router).search.save).toBe(save.id);
+    expect(
+      document.querySelector("[data-quick-preview][data-open]"),
+    ).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    resultNavigation.setSource({ ids: [] });
+    selection.clear();
+    host.remove();
   }
 });

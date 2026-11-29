@@ -8,18 +8,20 @@ const {
   writeFileSync,
 } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, resolve, extname } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { app, BrowserWindow } = require("electron");
 
-const built = resolve("out/browser");
-const worker = readFileSync(join(built, "app-sw.js"), "utf8");
+const built = nodePath.resolve("out/browser");
+const worker = readFileSync(nodePath.join(built, "app-sw.js"), "utf8");
 const match = worker.match(/const ASSETS=(\[[^;]+\]);/);
 assert.ok(match, "Build the browser before checking its offline UI.");
 const assets = JSON.parse(match[1]);
 const allowed = new Set([...assets, "/app-sw.js"]);
-const profile = mkdtempSync(join(tmpdir(), "circe-offline-smoke-"));
-const evidence = resolve("../../.artifacts/web-verification/offline-ui");
+const profile = mkdtempSync(nodePath.join(tmpdir(), "circe-offline-smoke-"));
+const evidence = nodePath.resolve(
+  "../../.artifacts/web-verification/offline-ui",
+);
 mkdirSync(evidence, { recursive: true, mode: 0o700 });
 app.setPath("userData", profile);
 app.commandLine.appendSwitch("use-mock-keychain");
@@ -28,7 +30,7 @@ let server;
 const timer = setTimeout(() => {
   console.error("OFFLINE_UI_FAILED: finite check timed out");
   app.exit(1);
-}, 60000);
+}, 60_000);
 
 function serve(port = 0) {
   server = createServer((request, response) => {
@@ -47,9 +49,9 @@ function serve(port = 0) {
           ".js": "text/javascript",
           ".css": "text/css",
           ".png": "image/png",
-        }[extname(path)],
+        }[nodePath.extname(path)],
       );
-      response.end(readFileSync(join(built, path)));
+      response.end(readFileSync(nodePath.join(built, path)));
     } else {
       response.statusCode = 404;
       response.end();
@@ -66,10 +68,12 @@ function serve(port = 0) {
 async function stopServer() {
   if (!server?.listening) return;
   server.closeAllConnections();
-  await new Promise((resolveClose) => server.close(resolveClose));
+  await new Promise((resolveClose) => {
+    server.close(resolveClose);
+  });
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
   try {
     const port = await serve();
     const origin = `http://127.0.0.1:${port}`;
@@ -86,7 +90,7 @@ app.whenReady().then(async () => {
     });
     const run = (code) => win.webContents.executeJavaScript(code, true);
     const waitFor = async (code) => {
-      const deadline = Date.now() + 10000;
+      const deadline = Date.now() + 10_000;
       while (Date.now() < deadline) {
         if (await run(code)) return;
         await pause(50);
@@ -142,7 +146,7 @@ app.whenReady().then(async () => {
       assert.equal(state.icon, true);
       layouts.push(state);
       writeFileSync(
-        join(evidence, `${width}.png`),
+        nodePath.join(evidence, `${width}.png`),
         (await win.webContents.capturePage()).toPNG(),
         { mode: 0o600 },
       );
@@ -155,7 +159,7 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Space" });
     await waitFor("document.querySelector('h1')?.textContent==='Online'");
     writeFileSync(
-      join(evidence, "results.json"),
+      nodePath.join(evidence, "results.json"),
       JSON.stringify(
         {
           offlineNetwork: "server closed; HTTP cache cleared",

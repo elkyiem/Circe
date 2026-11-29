@@ -40,7 +40,7 @@ export const HostLocationListRequestSchema = z
     purpose: HostLocationPurposeSchema,
     handle: HostLocationHandleSchema.optional(),
     filter: z.string().max(200).default(""),
-    offset: z.number().int().min(0).max(1000000).default(0),
+    offset: z.number().int().min(0).max(1_000_000).default(0),
     hidden: z.boolean().default(false),
   })
   .strict();

@@ -1,11 +1,25 @@
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
-const { basename, dirname, join, resolve, sep } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
 
 const customize = '[role="dialog"][aria-label="Customize Library"]';
 const nameField = `${customize} input[maxlength="255"]`;
+
+const waitUntil = async (check, description, timeout = 60_000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      const result = await check();
+      if (result) return result;
+    } catch {
+      // Restart replaces both the socket and the browser execution context.
+    }
+    await pause(150);
+  }
+  throw new Error(`Identity smoke timed out: ${description}`);
+};
 
 exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
   win,
@@ -22,17 +36,21 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
 }) {
   const initial = await query("library.info");
   assert.ok(
-    resolve(initial.path).startsWith(`${resolve(sandbox)}${sep}`),
+    nodePath
+      .resolve(initial.path)
+      .startsWith(`${nodePath.resolve(sandbox)}${nodePath.sep}`),
     "Identity smoke may only rename the disposable sandbox Library.",
   );
-  assert.match(basename(initial.path), /\.pond$/i);
-  const originalFolder = basename(initial.path).replace(/\.pond$/i, "");
+  assert.match(nodePath.basename(initial.path), /\.pond$/i);
+  const originalFolder = nodePath
+    .basename(initial.path)
+    .replace(/\.pond$/i, "");
   const originalId = JSON.parse(
-    readFileSync(join(initial.path, "metadata.json"), "utf8"),
+    readFileSync(nodePath.join(initial.path, "metadata.json"), "utf8"),
   ).id;
   const prefix = `Circe identity ${process.pid}-${Date.now()}`;
-  const fixture = join(evidence, "library-logo-ui-fixture.png");
-  const invalid = join(evidence, "library-logo-invalid-fixture.png");
+  const fixture = nodePath.join(evidence, "library-logo-ui-fixture.png");
+  const invalid = nodePath.join(evidence, "library-logo-invalid-fixture.png");
   writeFileSync(
     fixture,
     await sharp({
@@ -50,7 +68,7 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
   // A bounded test can still be interrupted; retain non-secret recovery state.
   const restoreRecord = (restored) =>
     writeFileSync(
-      join(evidence, "library-identity-restore.json"),
+      nodePath.join(evidence, "library-identity-restore.json"),
       JSON.stringify({ ...initial, libraryId: originalId, restored }, null, 2),
       { mode: 0o600 },
     );
@@ -99,19 +117,6 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     })()`);
     await click('[data-identity-control="target"]');
   };
-  const waitUntil = async (check, description, timeout = 60000) => {
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline) {
-      try {
-        const result = await check();
-        if (result) return result;
-      } catch {
-        // Restart replaces both the socket and the browser execution context.
-      }
-      await pause(150);
-    }
-    throw new Error(`Identity smoke timed out: ${description}`);
-  };
   const instance = async () => {
     const response = await fetch(`${origin}/web/ready`, {
       signal: AbortSignal.timeout(5000),
@@ -134,7 +139,7 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     const opened = new Promise((resolve, reject) => {
       timer = setTimeout(
         () => reject(new Error("The identity file chooser did not open.")),
-        15000,
+        15_000,
       );
       listener = (_event, method, params) => {
         if (method === "Page.fileChooserOpened") resolve(params);
@@ -186,7 +191,7 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
         await click("#connection-method");
       await pickFile(
         () => click('button[aria-label="Choose key file"]'),
-        join(sandbox, "web-access-key"),
+        nodePath.join(sandbox, "web-access-key"),
       );
       await waitUntil(
         () => run(connected),
@@ -255,14 +260,14 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
         );
       },
       "persisted Library identity",
-      20000,
+      20_000,
     );
     const metadata = JSON.parse(
-      readFileSync(join(value.path, "metadata.json"), "utf8"),
+      readFileSync(nodePath.join(value.path, "metadata.json"), "utf8"),
     );
     assert.equal(metadata.id, originalId);
     assert.equal(
-      metadata.name ?? basename(value.path).replace(/\.pond$/i, ""),
+      metadata.name ?? nodePath.basename(value.path).replace(/\.pond$/i, ""),
       value.name,
     );
     assert.equal(metadata.icon ?? null, value.icon);
@@ -297,8 +302,8 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     const expected = { name };
     if (mark) expected.mark = mark;
     const value = await verify(expected);
-    assert.equal(basename(value.path), `${name}.pond`);
-    assert.equal(dirname(value.path), dirname(initial.path));
+    assert.equal(nodePath.basename(value.path), `${name}.pond`);
+    assert.equal(nodePath.dirname(value.path), nodePath.dirname(initial.path));
     await waitFor(
       `document.querySelector('[data-library-menu]')?.getAttribute('aria-label') === ${JSON.stringify(name)}`,
     );
@@ -410,7 +415,7 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
       name: settingsName,
       mark: settingsOnly ? initial.mark : rocket,
     });
-    assert.equal(basename(renamed.path), `${settingsName}.pond`);
+    assert.equal(nodePath.basename(renamed.path), `${settingsName}.pond`);
     await waitFor(
       `document.querySelector('[aria-label="Library Name"]')?.value === ${JSON.stringify(settingsName)}`,
     );
@@ -436,7 +441,10 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     try {
       await connect({ navigate: true });
       let current = await query("library.info");
-      assert.equal(dirname(current.path), dirname(initial.path));
+      assert.equal(
+        nodePath.dirname(current.path),
+        nodePath.dirname(initial.path),
+      );
       if (current.path !== initial.path) {
         const previous = await instance();
         const result = await query("library.rename", { name: originalFolder });

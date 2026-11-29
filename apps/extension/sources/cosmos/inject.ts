@@ -1,8 +1,6 @@
-import {
-  capture,
-  installInterceptor,
-  type RequestLens,
-} from "@/utils/intercept";
+import { captureToCollections, installInterceptor } from "@/utils/intercept";
+import type { RequestLens } from "@/utils/intercept";
+import { asNumber, asText, at, parseJsonValue } from "@/utils/json";
 
 const GRAPHQL_HOST_RE = /(^|\.)api\.cosmos\.so$/i;
 const SAVE_OP = "EditElementsConnectionsToClusters";
@@ -17,15 +15,6 @@ function isCosmosGraphql(url: string | undefined | null): boolean {
   }
 }
 
-function readJson(text: string | null): any {
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 function opFromUrl(url: string): string | null {
   try {
     return new URL(url, location.href).searchParams.get("q");
@@ -37,36 +26,60 @@ function opFromUrl(url: string): string | null {
 export function inject(): void {
   const emitted = new Set<string>();
 
-  function emitElement(id: string): void {
-    if (!id || emitted.has(id)) return;
-    emitted.add(id);
-    capture(`https://www.cosmos.so/e/${id}`, "cosmos:save");
+  /** Keyed by collections too, so adding an element to a second collection still reaches Pond. */
+  function emitElement(id: string, collectionIds: Array<string>): void {
+    const key = `${id} ${[...collectionIds].sort().join(",")}`;
+    if (!id || emitted.has(key)) return;
+    emitted.add(key);
+    captureToCollections(
+      `https://www.cosmos.so/e/${id}`,
+      "cosmos:save",
+      collectionIds,
+    );
   }
 
   installInterceptor({
     id: "cosmos",
     match: (req: RequestLens) => isCosmosGraphql(req.url),
     async onResponse(req, res) {
-      if (!res.ok || req.method !== "POST") return;
-      const json = readJson(await res.readText());
-      if (!json) return;
-      const reqBody = readJson(await req.readBody());
-      const opName = opFromUrl(req.url) ?? reqBody?.operationName;
+      if (!res.ok || req.method !== "POST") {
+        return;
+      }
+      const json = parseJsonValue(await res.readText());
+      if (!json) {
+        return;
+      }
+      const reqBody = parseJsonValue(await req.readBody());
+      const opName = opFromUrl(req.url) ?? at(reqBody, "operationName");
       if (
         opName !== SAVE_OP ||
-        !json?.data?.element?.editElementsConnectionsToClusters?.success
+        !at(
+          json,
+          "data",
+          "element",
+          "editElementsConnectionsToClusters",
+          "success",
+        )
       ) {
         return;
       }
-      const variables = reqBody?.variables ?? {};
-      const ids = Array.isArray(variables.elementIds)
-        ? variables.elementIds
-        : [];
-      const adding = Array.isArray(variables.clusterIdsToConnect)
-        ? variables.clusterIdsToConnect
-        : [];
-      if (ids.length === 0 || adding.length === 0) return;
-      for (const id of ids) emitElement(String(id));
+      const ids = at(reqBody, "variables", "elementIds");
+      const adding = at(reqBody, "variables", "clusterIdsToConnect");
+      if (
+        !Array.isArray(ids) ||
+        ids.length === 0 ||
+        !Array.isArray(adding) ||
+        adding.length === 0
+      ) {
+        return;
+      }
+      const collectionIds = adding.flatMap((cluster) => {
+        const id = asText(cluster) ?? asNumber(cluster)?.toString();
+        return id ? [id] : [];
+      });
+      for (const id of ids) {
+        emitElement(String(id), collectionIds);
+      }
     },
   });
 }

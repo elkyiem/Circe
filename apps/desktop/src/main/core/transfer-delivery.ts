@@ -3,7 +3,7 @@ import type { TransferJob } from "../../shared/transfer-contracts";
 
 /** The resident file owner serves both desktop and browser transfer history. */
 export interface TransferDelivery {
-  list(): Promise<TransferJob[]>;
+  list(): Promise<Array<TransferJob>>;
   retry(id: string): Promise<OkResult>;
   artifact(id: string): Promise<{ path: string; filename: string }>;
 }

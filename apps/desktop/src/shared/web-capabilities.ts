@@ -293,7 +293,6 @@ export const WEB_QUERY_ACCESS = {
   "settings.setVideoDownload": "write",
   "sources.overview": "read",
   "sources.extensionLastSeen": "read",
-  "sources.setIncoming": "write",
   "sources.setSchedule": "write",
   "storage.applyGuardPrefs": "write",
   "storage.guardState": "read",
@@ -341,12 +340,60 @@ export const WEB_QUERY_ACCESS = {
   "watches.resolve": "read",
   "watches.setLabel": "write",
   "window.applyPrefs": "write",
+  // Pond 2.8.3.1
+  "agent.regenerate": "write",
+  "conversion.compressVideos": "write",
+  "fish.arrange": "write",
+  "fish.sections": "read",
+  "fish.setSections": "write",
+  "folders.templates.list": "read",
+  "folders.templates.apply": "write",
+  "folders.templates.delete": "write",
+  "folders.templates.duplicate": "write",
+  "folders.templates.saveFrom": "write",
+  "notifications.list": "read",
+  "notifications.post": "write",
+  "notifications.resolve": "write",
+  "notifications.markRead": "write",
+  "notifications.snooze": "write",
+  "notifications.delete": "write",
+  "rules.list": "read",
+  "rules.activity": "read",
+  "rules.applyState": "read",
+  "rules.preview": "read",
+  "rules.searchSaves": "read",
+  "rules.test": "read",
+  "rules.create": "write",
+  "rules.update": "write",
+  "rules.delete": "write",
+  "rules.duplicate": "write",
+  "rules.setEnabled": "write",
+  "rules.applyToExisting": "write",
+  "rules.cancelApply": "write",
+  "saves.copyPrompt": "browser",
+  "saves.stageClipboard": "browser",
+  "saves.discardStagedClipboard": "browser",
+  "saves.exportSharePage": "browser",
+  "saves.dismissDuplicates": "write",
+  "saves.duplicateIndexStatus": "read",
+  "saves.rebuildDuplicateIndex": "write",
+  "saves.group": "write",
+  "shareHost.get": "read",
+  "shareHost.save": "write",
+  "shareHost.remove": "write",
+  "shareLinks.list": "read",
+  "shareLinks.publish": "write",
+  "shareLinks.update": "write",
+  "shareLinks.stop": "write",
+  "storage.attribution": "read",
+  "storage.duplicates": "read",
+  "storage.largestFiles": "read",
+  "storage.largestSaves": "read",
+  "transferJobs.reveal": "host",
 } as const satisfies Record<QueryName, "read" | "write" | "browser" | "host">;
 
 export type WebQueryName = {
-  [Name in keyof typeof WEB_QUERY_ACCESS]: (typeof WEB_QUERY_ACCESS)[Name] extends
-    | "read"
-    | "write"
-    ? Name
-    : never;
+  [
+    Name in keyof typeof WEB_QUERY_ACCESS
+  ]: (typeof WEB_QUERY_ACCESS)[Name] extends "read" | "write" ? Name : never;
 }[keyof typeof WEB_QUERY_ACCESS];

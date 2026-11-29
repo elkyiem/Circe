@@ -5,18 +5,33 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  type IntegritySave,
+  eaglePreviewName,
   inspectSaveIntegrity,
-  type LibraryIntegrityRuntime,
   libraryIntegrityRuntime,
 } from "./library-integrity";
+import type {
+  IntegritySave,
+  LibraryIntegrityRuntime,
+} from "./library-integrity";
+import { renderThumbnail } from "./save-thumbnail-file";
+import { noiseSceneJpeg } from "./save-thumbnail.fixtures";
 import { writeLibraryMedia } from "./storage/library-media-storage";
 
-const roots: string[] = [];
+/** Windows holds the files libvips reads open, so cached handles would block cleanup. */
+sharp.cache(false);
+
+const roots: Array<string> = [];
 
 afterEach(async () => {
   await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+    roots.splice(0).map((root) =>
+      rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      }),
+    ),
   );
 });
 
@@ -58,11 +73,12 @@ function file(kind: string, path: string, bytes: Uint8Array) {
 
 async function gradient(size: number, reverse: boolean) {
   const pixels = Buffer.alloc(size * size);
-  for (let y = 0; y < size; y += 1)
+  for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const value = Math.round((x / (size - 1)) * 255);
       pixels[y * size + x] = reverse ? 255 - value : value;
     }
+  }
   return sharp(pixels, { raw: { width: size, height: size, channels: 1 } })
     .png()
     .toBuffer();
@@ -110,10 +126,15 @@ describe("Library integrity repair previews", () => {
     ).resolves.toBeNull();
   });
 
+  const mismatch = expect.objectContaining({
+    summary: "Thumbnail doesn't match this save",
+    action: expect.objectContaining({ kind: "thumbnail", source: "photo.png" }),
+  });
+
   it.each([
-    { name: "a resized copy", reverse: false, custom: false, flagged: false },
-    { name: "another image", reverse: true, custom: false, flagged: true },
-    { name: "a picked image", reverse: true, custom: true, flagged: false },
+    { name: "a resized copy", reverse: false, custom: false, expected: null },
+    { name: "another image", reverse: true, custom: false, expected: mismatch },
+    { name: "a picked image", reverse: true, custom: true, expected: null },
   ])("compares a thumbnail of $name with the original", async (fixture) => {
     const root = await fixtureRoot();
     const directory = join(root, "items", "save-1.info");
@@ -137,12 +158,32 @@ describe("Library integrity repair previews", () => {
       runtime: runtime(root),
     });
 
-    if (fixture.flagged)
-      expect(issue).toMatchObject({
-        summary: "Thumbnail doesn't match this save",
-        action: { kind: "thumbnail", source: "photo.png" },
-      });
-    else expect(issue).toBeNull();
+    expect(issue).toEqual(fixture.expected);
+  });
+
+  it("keeps the lossy thumbnail its own renderer produced from a noise-heavy source", async () => {
+    const root = await fixtureRoot();
+    const directory = join(root, "items", "save-1.info");
+    const original = await noiseSceneJpeg();
+    const thumbnail = await renderThumbnail(original);
+    expect(thumbnail).not.toBeNull();
+    if (!thumbnail) return;
+    await Promise.all([
+      writeFile(join(directory, "photo.jpg"), original),
+      writeFile(join(directory, "photo.jpg_thumbnail.webp"), thumbnail),
+    ]);
+    const row = fixtureSave([
+      file("image", "photo.jpg", original),
+      file("thumbnail", "photo.jpg_thumbnail.webp", thumbnail),
+    ]);
+
+    await expect(
+      inspectSaveIntegrity({
+        kind: "thumbnails",
+        row,
+        runtime: runtime(root),
+      }),
+    ).resolves.toBeNull();
   });
 
   it("flags a text card left beside an image", async () => {
@@ -224,5 +265,93 @@ describe("Library integrity repair previews", () => {
       kind: "physical-file-names",
       renames: [{ from: "bad:name.txt", to: "bad-name.txt" }],
     });
+  });
+
+  it.each([
+    ["cover.", "cover"],
+    ["photo.jpg ", "photo.jpg"],
+    ["con.tar.gz", "file-con.tar.gz"],
+  ])("plans a name for %j that passes its own check", async (from, to) => {
+    const root = await fixtureRoot();
+    const directory = join(root, "items", "save-1.info");
+    const payload = Buffer.from("payload");
+    await writeFile(join(directory, from), payload);
+    const row = fixtureSave([file("other", from, payload)]);
+
+    const issue = await inspectSaveIntegrity({
+      kind: "physical-file-names",
+      row,
+      runtime: runtime(root),
+    });
+
+    expect(issue?.action).toEqual({
+      kind: "physical-file-names",
+      renames: [{ from, to }],
+    });
+  });
+});
+
+function eagleRuntime(
+  original: { id: string; title: string } | null,
+): LibraryIntegrityRuntime {
+  return {
+    ...runtime("/unused"),
+    eaglePreviewOriginal: async () => original,
+  };
+}
+
+describe("Eagle preview duplicates", () => {
+  it("flags a preview Save when its original is in the Library", async () => {
+    const row = { ...fixtureSave([]), title: "Sunset_thumbnail" };
+
+    const issue = await inspectSaveIntegrity({
+      kind: "eagle-previews",
+      row,
+      runtime: eagleRuntime({ id: "save-0", title: "Sunset" }),
+    });
+
+    expect(issue?.action).toEqual({
+      kind: "eagle-previews",
+      originalId: "save-0",
+    });
+    expect(issue?.detail).toContain("“Sunset”");
+  });
+
+  it("keeps a preview Save whose original is gone", async () => {
+    const row = { ...fixtureSave([]), title: "Sunset_thumbnail" };
+
+    await expect(
+      inspectSaveIntegrity({
+        kind: "eagle-previews",
+        row,
+        runtime: eagleRuntime(null),
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it("never looks up a Save whose title isn't a preview name", async () => {
+    let looked = false;
+    const issue = await inspectSaveIntegrity({
+      kind: "eagle-previews",
+      row: { ...fixtureSave([]), title: "Thumbnail sketches" },
+      runtime: {
+        ...runtime("/unused"),
+        eaglePreviewOriginal: async () => {
+          looked = true;
+          return { id: "save-0", title: "Thumbnail sketches" };
+        },
+      },
+    });
+
+    expect(issue).toBeNull();
+    expect(looked).toBe(false);
+  });
+
+  it("reads the original's name from the preview title", () => {
+    expect(eaglePreviewName("Sunset_thumbnail")).toBe("Sunset");
+    expect(eaglePreviewName("Sunset_THUMBNAIL ")).toBe("Sunset");
+    expect(eaglePreviewName("_thumbnail")).toBeNull();
+    expect(eaglePreviewName("Sunset thumbnail")).toBeNull();
+    expect(eaglePreviewName(null)).toBeNull();
   });
 });

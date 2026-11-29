@@ -1,17 +1,18 @@
 import { useDndContext } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { IconChevronRight } from "@pond/icons";
+import { IconCaretRight } from "@pond/icons";
 import type { Folder, SidebarBadgeStyle } from "@pond/schema/db";
-import { Button, cssVars, type MenuItemSpec } from "@pond/ui";
+import { Button, cssVars } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
 import { useReducedMotionConfig } from "motion/react";
 import { memo } from "react";
 import { FolderContextMenu } from "@/features/library/components/folder-context-menu";
 import type { FolderTool } from "@/features/library/components/folder-tools";
 import { enterFolder } from "@/features/library/operations/enter-folder";
 import { folders } from "@/features/library/state/folders";
-import type { LibraryNav } from "@/features/library/state/library-chrome";
-import { type FolderIconId, folderColorCss } from "@/shared/lib/folder-icons";
+import { folderColorCss } from "@/shared/lib/folder-icons";
+import type { FolderIconId } from "@/shared/lib/folder-icons";
 import { formatPlural } from "@/shared/lib/format";
 import { FolderCover } from "../cover";
 import { buildFolderRowMenuItems } from "../folder-row-menu";
@@ -29,7 +30,7 @@ type FolderDragHandlers = ReturnType<
 
 interface FolderTreeRowProps {
   rowProps?: Omit<React.ComponentPropsWithoutRef<typeof Row>, "label">;
-  selectionItems?: () => MenuItemSpec[];
+  selectionItems?: () => Array<MenuItemSpec>;
   badgeStyle: SidebarBadgeStyle;
   collapsed: boolean;
   count: number;
@@ -40,7 +41,7 @@ interface FolderTreeRowProps {
   doubleClickBehavior: "open" | "expand-collapse";
   editing: boolean;
   /** Resolved when the menu opens, since walking descendants per row on every render is O(N). */
-  exportIds: (includeSubfolders: boolean) => string[];
+  exportIds: (includeSubfolders: boolean) => Array<string>;
   folder: Folder;
   folderDrop: FolderDropState | null;
   folderIcon?: FolderIconId;
@@ -49,9 +50,8 @@ interface FolderTreeRowProps {
   hasChildren: boolean;
   includeSubfolders: boolean;
   dragging: boolean;
-  nav: LibraryNav;
   quickAccess: boolean;
-  quickAccessFolderIds: string[];
+  quickAccessFolderIds: Array<string>;
   sameLevelHasChildren: boolean;
   viewing: boolean;
   dragHandlers: FolderDragHandlers;
@@ -86,6 +86,20 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
   const saveDropLabel = saveDropCount
     ? `Add ${formatPlural(saveDropCount, { one: "Save", other: "Saves" })}`
     : undefined;
+  const icon = (
+    <span
+      className={styles.artwork}
+      style={colorCss ? { color: colorCss } : undefined}
+    >
+      <FolderCover
+        icon={props.folderIcon}
+        coverSaveId={props.coverSaveId}
+        state={
+          props.hasChildren ? (props.collapsed ? "closed" : "open") : undefined
+        }
+      />
+    </span>
+  );
   return (
     <FolderContextMenu
       buildItems={() =>
@@ -100,7 +114,6 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
           folderSortKey: props.folderSortKey,
           hasChildren: props.hasChildren,
           includeSubfolders: props.includeSubfolders,
-          nav: props.nav,
           quickAccess: props.quickAccess,
           quickAccessFolderIds: props.quickAccessFolderIds,
           sameLevelHasChildren: props.sameLevelHasChildren,
@@ -117,7 +130,9 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
     >
       <div
         className={styles.trigger}
+        data-hover-row={props.editing ? undefined : ""}
         data-folder-sortable={folder.id}
+        data-has-children={props.hasChildren || undefined}
         data-drop={
           props.folderDrop?.id === folder.id ? props.folderDrop.kind : undefined
         }
@@ -133,10 +148,11 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
           <Button
             icon
             size="xs"
-            variant="bare"
+            variant="ghost"
             className={styles.disclosure}
             aria-label={`${props.collapsed ? "Expand" : "Collapse"} ${folder.name}`}
             aria-expanded={!props.collapsed}
+            data-expanded={!props.collapsed || undefined}
             tabIndex={-1}
             onClick={(event) => {
               event.stopPropagation();
@@ -146,12 +162,13 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
                 ?.focus();
             }}
           >
-            <IconChevronRight size={12} strokeWidth={2} />
+            <IconCaretRight size={10} className={styles.caret} aria-hidden />
           </Button>
         ) : null}
         {props.editing ? (
           <FolderNameEditor
             name={folder.name}
+            icon={icon}
             onSave={async (name) => {
               const result = await window.pond.query("folders.rename", {
                 id: folder.id,
@@ -167,14 +184,7 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
             {...attributes}
             label={folder.name}
             className={styles.row}
-            icon={
-              <span style={colorCss ? { color: colorCss } : undefined}>
-                <FolderCover
-                  icon={props.folderIcon}
-                  coverSaveId={props.coverSaveId}
-                />
-              </span>
-            }
+            icon={icon}
             depth={props.depth}
             count={count}
             downloading={showsBadge ? props.downloading : 0}
@@ -212,14 +222,6 @@ function FolderTreeRowInner(props: FolderTreeRowProps) {
   );
 }
 
-function sameNav(a: LibraryNav, b: LibraryNav): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "folder" && b.kind === "folder") return a.id === b.id;
-  if (a.kind === "tag" && b.kind === "tag") return a.name === b.name;
-  if (a.kind === "post" && b.kind === "post") return a.key === b.key;
-  return true;
-}
-
 /**
  * Skips closure props, so every callback the tree passes must be id-based or read its state through a ref.
  * @see FolderTree
@@ -254,8 +256,7 @@ function areFolderRowsEqual(
     a.folderSortDir !== b.folderSortDir ||
     a.folderSortKey !== b.folderSortKey ||
     a.quickAccessFolderIds !== b.quickAccessFolderIds ||
-    a.selectionItems !== b.selectionItems ||
-    !sameNav(a.nav, b.nav)
+    a.selectionItems !== b.selectionItems
   ) {
     return false;
   }

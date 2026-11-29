@@ -1,9 +1,7 @@
 import { readFile } from "node:fs/promises";
 import pLimit from "p-limit";
-import {
-  HostInferenceSchema,
-  type WebInference,
-} from "../../shared/enrichment-contracts";
+import { HostInferenceSchema } from "../../shared/enrichment-contracts";
+import type { WebInference } from "../../shared/enrichment-contracts";
 import { enrichmentOwner } from "../core/enrichment-owner";
 import { WebRequestError } from "./errors";
 import type { createWebUploads } from "./uploads";

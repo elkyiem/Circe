@@ -25,20 +25,41 @@ function store() {
   if (!fixtureStore) throw new Error("No fixture store");
   return fixtureStore;
 }
-const exportFiles = async (_ids: readonly string[], destination: string) => {
+const exportFiles = async (
+  _ids: ReadonlyArray<string>,
+  destination: string,
+) => {
   await mkdir(destination, { recursive: true });
   await writeFile(join(destination, "original # é.txt"), "exact fixture bytes");
   if (state.fail) throw new Error("Fixture disk failure");
   return { exported: 1 };
 };
-const exportEagle = async (_ids: readonly string[], destination: string) => {
+const exportEagle = async (
+  _ids: ReadonlyArray<string>,
+  destination: string,
+) => {
   if (state.fail) throw new Error("Fixture disk failure");
   await writeFile(destination, "eagle fixture bytes", { flag: "wx" });
   return { exported: 1 };
 };
-const exportPackage = async (_ids: readonly string[], destination: string) => {
+const exportPackage = async (
+  _ids: ReadonlyArray<string>,
+  destination: string,
+) => {
   await mkdir(destination);
   await writeFile(join(destination, "original.txt"), "package fixture bytes");
+  return { exported: 1 };
+};
+const sharePageFolders: Array<string | undefined> = [];
+/** Like the real export, the page folder is created at the destination, never before it. */
+const exportSharePage = async (
+  _ids: ReadonlyArray<string>,
+  folderId: string | undefined,
+  destination: string,
+) => {
+  sharePageFolders.push(folderId);
+  await mkdir(destination);
+  await writeFile(join(destination, "index.html"), "<!doctype html>");
   return { exported: 1 };
 };
 const nativeOwner = {
@@ -67,9 +88,15 @@ const nativeOwner = {
   execute: (request: TransferRequest) =>
     request.kind === "export_package"
       ? exportPackage(request.ids ?? [], request.destination)
-      : request.kind === "export_eagle_package"
-        ? exportEagle(request.ids ?? [], request.destination)
-        : exportFiles(request.ids ?? [], request.destination),
+      : request.kind === "export_share_page"
+        ? exportSharePage(
+            request.ids ?? [],
+            request.folderId,
+            request.destination,
+          )
+        : request.kind === "export_eagle_package"
+          ? exportEagle(request.ids ?? [], request.destination)
+          : exportFiles(request.ids ?? [], request.destination),
   warn: (error: Error) => {
     throw error;
   },
@@ -80,9 +107,10 @@ const operations = {
   exportFiles,
   exportPackage,
   exportEagle,
+  exportSharePage,
 };
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
@@ -234,6 +262,19 @@ it("rejects a different Library and a replaced export directory without writing 
     readFile(join(foreign, "package", "original # é.txt")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
+it("exports a Folder's Share Page as one browser download", async () => {
+  const { transfers } = await setup();
+  sharePageFolders.length = 0;
+  await expect(
+    transfers.export("export_share_page", ["fixture"], "library", "folder-1"),
+  ).resolves.toMatchObject({
+    ok: true,
+    filename: "Share Page.zip",
+    exported: 1,
+  });
+  expect(sharePageFolders).toEqual(["folder-1"]);
+});
+
 it("returns the native retry rejection for an unknown job without accepting a host path", async () => {
   const { transfers } = await setup();
   expect(
@@ -241,7 +282,11 @@ it("returns the native retry rejection for an unknown job without accepting a ho
   ).toEqual({ ok: false, error: "This transfer can't be retried." });
 });
 
-it.each(["export_eagle_package", "export_package"] as const)(
+it.each([
+  "export_eagle_package",
+  "export_package",
+  "export_share_page",
+] as const)(
   "retries %s after native output succeeded and receipt failed",
   async (kind) => {
     const { transfers, store } = await setup();

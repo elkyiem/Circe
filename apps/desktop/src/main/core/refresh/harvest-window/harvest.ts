@@ -1,11 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Source } from "@pond/schema/db";
+import { isJsonValue } from "@pond/schema/json";
 import type { Capture } from "@pond/schema/raw";
 import { sourceLabel } from "@pond/schema/sources";
 import type { ReportDownloadActivity } from "@shared/download-activity";
 import log from "electron-log/main.js";
+import {
+  AuthRequiredError,
+  TerminalError,
+  TransientError,
+} from "../../pipeline/extractors/errors";
 import { partitionForIngest } from "../../sync/accounts";
 import { harvesterFor } from "../harvest";
+import { HarvestFailureSchema } from "../harvest/from-page";
 import { HARVEST_TIMEOUT_MS, NAV_TIMEOUT_MS } from "./constants";
 import {
   looksLikeAuthWall,
@@ -42,21 +49,31 @@ export interface HarvestResult {
   ok: boolean;
   capture?: Capture;
   sourceId?: string;
-  reason?: "navigate_failed" | "harvest_failed" | "auth_required" | "timeout";
+  reason?:
+    | "navigate_failed"
+    | "harvest_failed"
+    | "auth_required"
+    | "timeout"
+    | "not_found";
 }
 
-export async function harvestUrl(args: HarvestArgs): Promise<HarvestResult> {
+export type PageReadResult =
+  | { ok: true; raw: unknown; sourceId: string }
+  | {
+      ok: false;
+      reason: NonNullable<HarvestResult["reason"]>;
+      sourceId: string;
+    };
+
+/** Runs one in-page expression in a leased harvest window and hands back what it returned. */
+export async function readHarvestPage(
+  args: HarvestArgs,
+  expression: (sourceId: string) => string,
+): Promise<PageReadResult> {
   const partition = await partitionForIngest(args.source, args.accountId);
   const harv = harvesterFor(args.source);
-  const sourceId = args.sourceId ?? harv.sourceIdFromUrl(args.url) ?? "";
-
-  if (args.source === "reddit" && sourceId) {
-    const { fetchRedditPostCapture } = await import("../harvest/reddit/api");
-    const capture = await fetchRedditPostCapture(sourceId, partition);
-    if (capture) {
-      return { ok: true, sourceId, capture };
-    }
-  }
+  const navUrl = harv.urlForHarvest?.(args.url) ?? args.url;
+  const sourceId = args.sourceId ?? harv.sourceIdFromUrl(navUrl) ?? "";
 
   const lease = await leaseWindow(args.source, {
     partition,
@@ -65,13 +82,12 @@ export async function harvestUrl(args: HarvestArgs): Promise<HarvestResult> {
   args.reportActivity?.({ phase: "harvesting" });
 
   try {
-    const navOk = await navigateWithTimeout(
-      lease.win,
-      args.url,
-      NAV_TIMEOUT_MS,
-    );
+    const navOk = await navigateWithTimeout(lease.win, navUrl, NAV_TIMEOUT_MS);
     if (!navOk) {
-      log.warn("[pond refresh:window] navigate failed", args.url);
+      log.warn("[pond refresh:window] navigate failed", {
+        originalUrl: args.url,
+        navUrl,
+      });
       return { ok: false, reason: "navigate_failed", sourceId };
     }
     if (!(await waitPastInterstitial(lease.win, 20_000))) {
@@ -86,38 +102,93 @@ export async function harvestUrl(args: HarvestArgs): Promise<HarvestResult> {
       return { ok: false, reason: "auth_required", sourceId };
     }
 
-    const expr = harv.buildExpression(sourceId);
-    const raw = await Promise.race([
-      lease.win.webContents.executeJavaScript(expr, true),
+    const raw: unknown = await Promise.race([
+      lease.win.webContents.executeJavaScript(expression(sourceId), true),
       sleep(HARVEST_TIMEOUT_MS).then(() => "__pond_harvest_timeout__"),
     ]);
     if (raw === "__pond_harvest_timeout__") {
-      log.warn("[pond refresh:window] harvest timed out", args.url);
+      log.warn("[pond refresh:window] harvest timed out", {
+        originalUrl: args.url,
+        navUrl,
+      });
       return { ok: false, reason: "timeout", sourceId };
     }
+    if (HarvestFailureSchema.safeParse(raw).success) {
+      return { ok: false, reason: "not_found", sourceId };
+    }
+    return { ok: true, raw, sourceId };
+  } catch (error) {
+    log.warn("[pond refresh:window] unexpected error", args.url, error);
+    return { ok: false, reason: "harvest_failed", sourceId };
+  } finally {
+    lease.release();
+  }
+}
 
-    const capture = harv.adapt(raw, {
+export async function harvestUrl(args: HarvestArgs): Promise<HarvestResult> {
+  const harv = harvesterFor(args.source);
+
+  if (args.source === "reddit") {
+    const navUrl = harv.urlForHarvest?.(args.url) ?? args.url;
+    const sourceId = args.sourceId ?? harv.sourceIdFromUrl(navUrl) ?? "";
+    if (sourceId) {
+      const partition = await partitionForIngest(args.source, args.accountId);
+      const { fetchRedditPostCapture } = await import("../harvest/reddit/api");
+      const capture = await fetchRedditPostCapture(sourceId, partition);
+      if (capture) {
+        return { ok: true, sourceId, capture };
+      }
+    }
+  }
+
+  const page = await readHarvestPage(args, harv.buildExpression);
+  if (!page.ok) return page;
+  const { raw, sourceId } = page;
+  let capture: Capture | null;
+  try {
+    capture = harv.adapt(isJsonValue(raw) ? raw : null, {
       source: args.source,
       url: args.url,
       sourceId,
     });
-    if (!capture) {
-      if (args.isSignedIn && !(await args.isSignedIn(args.source, partition))) {
-        const label = sourceLabel(args.source);
-        log.warn("[pond refresh:window] empty harvest while signed out", {
-          source: args.source,
-          url: args.url,
-          fix: `Pond is not signed in to ${label}. Install the Pond browser extension in Chrome, Brave, Edge, or Arc, sign in to ${label} in that browser, then in Pond choose New → Sources → New Source → ${label} and retry the download.`,
-        });
-        return { ok: false, reason: "auth_required", sourceId };
-      }
-      return { ok: false, reason: "harvest_failed", sourceId };
-    }
-    return { ok: true, capture, sourceId };
-  } catch (err) {
-    log.warn("[pond refresh:window] unexpected error", args.url, err);
+  } catch (error) {
+    log.warn("[pond refresh:window] unexpected error", args.url, error);
     return { ok: false, reason: "harvest_failed", sourceId };
-  } finally {
-    lease.release();
+  }
+  if (!capture) {
+    const partition = await partitionForIngest(args.source, args.accountId);
+    if (args.isSignedIn && !(await args.isSignedIn(args.source, partition))) {
+      const label = sourceLabel(args.source);
+      log.warn("[pond refresh:window] empty harvest while signed out", {
+        source: args.source,
+        url: args.url,
+        fix: `Pond is not signed in to ${label}. Install the Pond browser extension in Chrome, Brave, Edge, or Arc, sign in to ${label} in that browser, then in Pond choose New → Sources → New Source → ${label} and retry the download.`,
+      });
+      return { ok: false, reason: "auth_required", sourceId };
+    }
+    return { ok: false, reason: "harvest_failed", sourceId };
+  }
+  return { ok: true, capture, sourceId };
+}
+
+export function harvestFailure(
+  source: Source,
+  reason: HarvestResult["reason"],
+): AuthRequiredError | TerminalError | TransientError {
+  switch (reason) {
+    case "auth_required":
+      return new AuthRequiredError(
+        `Connect ${sourceLabel(source)} with the Pond extension`,
+        source,
+      );
+    case "navigate_failed":
+      return new TransientError("navigate failed");
+    case "timeout":
+      return new TransientError("scrape timeout");
+    case "not_found":
+      return new TerminalError("page not found or no longer exists");
+    /** An empty scrape means Pond found nothing it could read, not that the page is gone, so it retries like the Pinterest path. */
+    default:
+      return new TransientError("scrape returned no data");
   }
 }

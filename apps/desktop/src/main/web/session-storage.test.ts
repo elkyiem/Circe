@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { openStoredWebSessions } from "./session-storage";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((path) => rm(path, { recursive: true, force: true })),
@@ -14,7 +14,7 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "circe-browser-sessions-"));
   roots.push(directory);
   const path = join(directory, "sessions.json");
-  const warnings: unknown[] = [];
+  const warnings: Array<unknown> = [];
   let now = 1000;
   const open = (key = "fixture-access-key") =>
     openStoredWebSessions({

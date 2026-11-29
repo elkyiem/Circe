@@ -2,11 +2,12 @@ import type {
   LibraryRepairJob,
   LibraryRepairKind,
   LibraryRepairQueryInputs,
-  LibraryRepairQueryResults,
 } from "@shared/library-repair-contracts";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bridge } from "@/shared/test/pond-bridge";
 import { LibraryRepairDialog } from ".";
 
 type RepairRequest = {
@@ -15,16 +16,15 @@ type RepairRequest = {
     LibraryRepairQueryInputs[Name],
   ];
 }[keyof LibraryRepairQueryInputs];
-type RepairReply = LibraryRepairQueryResults[keyof LibraryRepairQueryResults];
 
 /** Jobs belong to the host; reads can return an earlier snapshot after a transport delay. */
 class RepairHost {
-  readonly calls: RepairRequest[] = [];
-  readonly cancellations: string[] = [];
+  readonly calls: Array<RepairRequest> = [];
+  readonly cancellations: Array<string> = [];
   readonly jobs = new Map<string, LibraryRepairJob>();
-  readonly previews: Promise<LibraryRepairJob>[] = [];
-  readonly applications: Promise<LibraryRepairJob>[] = [];
-  readonly reads = new Map<string, Promise<LibraryRepairJob | null>[]>();
+  readonly previews: Array<Promise<LibraryRepairJob>> = [];
+  readonly applications: Array<Promise<LibraryRepairJob>> = [];
+  readonly reads = new Map<string, Array<Promise<LibraryRepairJob | null>>>();
 
   preview(job: LibraryRepairJob | Promise<LibraryRepairJob>): void {
     this.previews.push(Promise.resolve(job));
@@ -39,40 +39,47 @@ class RepairHost {
     this.reads.set(id, waiting);
   }
 
-  query = async (...request: RepairRequest): Promise<RepairReply> => {
-    this.calls.push(request);
-    const [name, params] = request;
-    switch (name) {
-      case "libraryRepairs.preview": {
-        const pending = this.previews.shift();
-        if (!pending) throw new Error("No preview was planned for this test.");
-        const next = await pending;
-        expect(next.kind).toBe(params.kind);
-        this.jobs.set(next.id, next);
-        return next;
-      }
-      case "libraryRepairs.get": {
-        const pending = this.reads.get(params.id)?.shift();
-        return pending ? pending : (this.jobs.get(params.id) ?? null);
-      }
-      case "libraryRepairs.apply": {
-        const preview = [...this.jobs.values()].find(
-          (job) => job.preview?.token === params.token,
-        );
-        if (!preview) throw new Error("A valid host preview is required.");
-        const pending = this.applications.shift();
-        if (!pending)
-          throw new Error("No application was planned for this test.");
-        const next = await pending;
-        this.jobs.set(next.id, next);
-        return next;
-      }
-      case "libraryRepairs.cancel":
-        // Cancellation is an acknowledgement; the recoverable host unit can still be running.
-        this.cancellations.push(params.id);
-        return this.jobs.get(params.id) ?? null;
-    }
-  };
+  /** Answers the dialog's repair queries through the typed preload bridge. */
+  register(): void {
+    bridge.use({
+      query: {
+        "libraryRepairs.preview": async (params) => {
+          this.calls.push(["libraryRepairs.preview", params]);
+          const pending = this.previews.shift();
+          if (!pending)
+            throw new Error("No preview was planned for this test.");
+          const next = await pending;
+          expect(next.kind).toBe(params.kind);
+          this.jobs.set(next.id, next);
+          return next;
+        },
+        "libraryRepairs.get": async (params) => {
+          this.calls.push(["libraryRepairs.get", params]);
+          const pending = this.reads.get(params.id)?.shift();
+          return pending ? pending : (this.jobs.get(params.id) ?? null);
+        },
+        "libraryRepairs.apply": async (params) => {
+          this.calls.push(["libraryRepairs.apply", params]);
+          const preview = [...this.jobs.values()].find(
+            (job) => job.preview?.token === params.token,
+          );
+          if (!preview) throw new Error("A valid host preview is required.");
+          const pending = this.applications.shift();
+          if (!pending)
+            throw new Error("No application was planned for this test.");
+          const next = await pending;
+          this.jobs.set(next.id, next);
+          return next;
+        },
+        "libraryRepairs.cancel": async (params) => {
+          this.calls.push(["libraryRepairs.cancel", params]);
+          // Cancellation is an acknowledgement; the recoverable host unit can still be running.
+          this.cancellations.push(params.id);
+          return this.jobs.get(params.id) ?? null;
+        },
+      },
+    });
+  }
 }
 
 function runningJob(
@@ -95,7 +102,7 @@ function previewJob(
     processed: 1,
     preview: {
       token: `token-${id}`,
-      expiresAt: Date.now() + 600000,
+      expiresAt: Date.now() + 600_000,
       issues: Array.from({ length: count }, (_, index) => ({
         id: `${id}-issue-${index}`,
         kind,
@@ -127,6 +134,24 @@ function appliedJob(id: string): LibraryRepairJob {
   };
 }
 
+function button(label: string): HTMLButtonElement {
+  const target = [...document.querySelectorAll("button")].find(
+    (node) => node.textContent?.trim() === label,
+  );
+  if (!target) throw new Error(`Missing ${label} button.`);
+  return target;
+}
+
+async function click(label: string): Promise<void> {
+  const target = button(label);
+  expect(target.disabled).toBe(false);
+  await act(async () => target.click());
+}
+
+function text(): string {
+  return document.querySelector('[role="dialog"]')?.textContent ?? "";
+}
+
 describe("retained Library repair dialog", () => {
   let host: RepairHost;
   let mount: HTMLDivElement;
@@ -154,28 +179,10 @@ describe("retained Library repair dialog", () => {
     await act(async () => paint(open, nextKind));
   }
 
-  function button(label: string): HTMLButtonElement {
-    const target = [...document.querySelectorAll("button")].find(
-      (node) => node.textContent?.trim() === label,
-    );
-    if (!target) throw new Error(`Missing ${label} button.`);
-    return target;
-  }
-
-  async function click(label: string): Promise<void> {
-    const target = button(label);
-    expect(target.disabled).toBe(false);
-    await act(async () => target.click());
-  }
-
-  function text(): string {
-    return document.querySelector('[role="dialog"]')?.textContent ?? "";
-  }
-
   beforeEach(() => {
     vi.useFakeTimers();
     host = new RepairHost();
-    vi.stubGlobal("pond", { query: host.query });
+    host.register();
     mount = document.createElement("div");
     document.body.append(mount);
     root = createRoot(mount);
@@ -189,7 +196,6 @@ describe("retained Library repair dialog", () => {
     await act(async () => vi.runOnlyPendingTimersAsync());
     vi.clearAllTimers();
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     document.body.replaceChildren();
   });
 
@@ -334,10 +340,19 @@ describe("retained Library repair dialog", () => {
     expect(button("Repair").disabled).toBe(false);
   });
 
-  it.each(["preview", "apply"] as const)(
-    "reports a later %s polling transport failure and leaves Cancel usable without an unhandled rejection",
-    async (phase) => {
-      const failures: Error[] = [];
+  it.each([
+    {
+      phase: "preview",
+      message: "Pond couldn't check your library. Try again.",
+    },
+    {
+      phase: "apply",
+      message: "Pond couldn't repair your library. Try again.",
+    },
+  ] as const)(
+    "reports a later $phase polling transport failure and leaves Cancel usable without an unhandled rejection",
+    async ({ phase, message }) => {
+      const failures: Array<Error> = [];
       const rejected = (error: Error) => failures.push(error);
       process.on("unhandledRejection", rejected);
       try {
@@ -363,11 +378,7 @@ describe("retained Library repair dialog", () => {
           pending.reject(new Error("Transport disconnected while polling")),
         );
 
-        expect(text()).toContain(
-          phase === "preview"
-            ? "Pond couldn't check your library. Try again."
-            : "Pond couldn't repair your library. Try again.",
-        );
+        expect(text()).toContain(message);
         expect(button("Cancel").disabled).toBe(false);
         await click("Cancel");
         expect(opened).toBe(false);

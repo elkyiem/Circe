@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { promisify } from "node:util";
-import { resolveAppearance, type Save, saves } from "@pond/schema/db";
+import { resolveAppearance, saves } from "@pond/schema/db";
+import type { Save } from "@pond/schema/db";
 import { isVideoFile } from "@shared/media-index";
 import { POSTER_KIND } from "@shared/save-file-names";
 import { eq } from "drizzle-orm";
@@ -38,11 +39,11 @@ import { saveFile } from "../../paths";
 import { resolvePondSavePath } from "../helpers";
 import {
   NullableStringParam,
-  type QueryHandlerMap,
   query,
   StringListParam,
   StringParam,
 } from "./params";
+import type { QueryHandlerMap } from "./params";
 import { readClipboardImage } from "./saves-import-clipboard";
 import {
   CreateManualParamsSchema,
@@ -135,7 +136,7 @@ async function listBlankDocuments() {
   );
   return {
     kinds: documents.map((document) => document.kind),
-    icons: Object.fromEntries(iconEntries.filter((entry) => entry != null)),
+    icons: Object.fromEntries(iconEntries.filter((entry) => entry !== null)),
   };
 }
 
@@ -324,8 +325,9 @@ export const savesImportPersistenceQueries = {
       const db = await getDb();
       const row = db.select().from(saves).where(eq(saves.id, id)).get();
       const file = row?.files[fileIndex];
-      if (!row || !file || !/\.json$/i.test(file.path))
+      if (!row || !file || !/\.json$/i.test(file.path)) {
         return { ok: false, error: "Choose a Lottie JSON file." };
+      }
       const [bytes, { parseLottieAnimation, encodeDotLottie }] =
         await Promise.all([
           readLibraryMedia(saveFile(id, file.path)),
@@ -352,8 +354,9 @@ export const savesImportPersistenceQueries = {
         defaultPath: defaultName,
         filters: [{ name: "dotLottie", extensions: ["lottie"] }],
       });
-      if (picked.canceled || !picked.filePath)
+      if (picked.canceled || !picked.filePath) {
         return { ok: false, reason: "cancelled" };
+      }
       await writeFile(picked.filePath, await encodeDotLottie(animation));
       return { ok: true };
     },
@@ -393,11 +396,13 @@ export const savesImportPersistenceQueries = {
       folderId: NullableStringParam,
     }),
     async (params): Promise<QueryResult<"saves.createBlankDocument">> => {
-      if (!isBlankDocumentKind(params.kind))
+      if (!isBlankDocumentKind(params.kind)) {
         return { ok: false, error: "Choose a document type." };
+      }
       const path = await writeBlankDocumentFile(params.kind);
-      if (!path)
+      if (!path) {
         return { ok: false, error: "The document app is not installed." };
+      }
       const created = await createManualSave({
         title: null,
         filePaths: [path],
@@ -436,8 +441,9 @@ export const savesImportPersistenceQueries = {
         const picked = owner
           ? await dialog.showSaveDialog(owner, saveOptions)
           : await dialog.showSaveDialog(saveOptions);
-        if (picked.canceled || !picked.filePath)
+        if (picked.canceled || !picked.filePath) {
           return { ok: false, reason: "cancelled" };
+        }
         options.outputPath = picked.filePath;
       }
       const prefs = await getPrefs();

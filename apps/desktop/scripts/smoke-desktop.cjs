@@ -2,9 +2,9 @@ const { app, BrowserWindow } = require("electron");
 const assert = require("node:assert/strict");
 const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join } = require("node:path");
-const sandbox = mkdtempSync(join(tmpdir(), "pond-cleanup-smoke-"));
-const imagePath = join(sandbox, "preview.png");
+const path = require("node:path");
+const sandbox = mkdtempSync(path.join(tmpdir(), "pond-cleanup-smoke-"));
+const imagePath = path.join(sandbox, "preview.png");
 writeFileSync(
   imagePath,
   Buffer.from(
@@ -34,7 +34,7 @@ const timer = setTimeout(
     console.error("SMOKE_FAILED: renderer did not become ready");
     app.exit(1);
   },
-  checkEnrichment ? 60000 : 30000,
+  checkEnrichment ? 60_000 : 30_000,
 );
 app.on("web-contents-created", (_, contents) => {
   contents.on("console-message", (event) => {
@@ -43,10 +43,11 @@ app.on("web-contents-created", (_, contents) => {
   contents.on("did-fail-load", (_, code, description) =>
     console.error("LOAD_FAILED", code, description),
   );
-  contents.on("did-finish-load", async () => {
-    if (contents.getURL().includes("preview.html")) {
-      try {
-        await contents.executeJavaScript(`new Promise((resolve, reject) => {
+  contents.on("did-finish-load", () => {
+    void (async () => {
+      if (contents.getURL().includes("preview.html")) {
+        try {
+          await contents.executeJavaScript(`new Promise((resolve, reject) => {
           const started = Date.now();
           const poll = () => {
             const image = document.querySelector("#image");
@@ -56,17 +57,19 @@ app.on("web-contents-created", (_, contents) => {
           };
           poll();
         })`);
-        resolvePreview();
-      } catch (error) {
-        clearTimeout(timer);
-        console.error("SMOKE_FAILED", error);
-        app.exit(1);
+          resolvePreview();
+        } catch (error) {
+          clearTimeout(timer);
+          console.error("SMOKE_FAILED", error);
+          app.exit(1);
+        }
+        return;
       }
-      return;
-    }
-    if (!contents.getURL().includes("index.html") || complete) return;
-    try {
-      const state = await contents.executeJavaScript(`(async () => {
+      if (!contents.getURL().includes("index.html") || complete) {
+        return;
+      }
+      try {
+        const state = await contents.executeJavaScript(`(async () => {
         await new Promise((resolve, reject) => {
           const started = Date.now();
           const poll = () => {
@@ -91,104 +94,110 @@ app.on("web-contents-created", (_, contents) => {
         });
         return { info, page, tags, preview, root: Boolean(document.getElementById("root")), text: document.body.innerText.slice(0, 160) };
       })()`);
-      assert.equal(state.root, true);
-      assert.ok(state.text.trim());
-      assert.ok(state.info.path.startsWith(sandbox));
-      assert.ok(Array.isArray(state.page.rows));
-      assert.ok(Array.isArray(state.tags));
-      assert.ok(state.preview.windowId > 0);
-      await Promise.race([
-        previewReady,
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error("Preview window did not become ready")),
-            10000,
-          ),
-        ),
-      ]);
-      await contents.executeJavaScript(
-        `window.pond.closePreviewWindow(${state.preview.windowId})`,
-      );
-      if (checkEnrichment) {
-        // Empty batches exercise the real worker without downloading a model.
-        const infer = () =>
-          contents.executeJavaScript(
-            'window.pond.query("enrichment.infer", { op: "embedTexts", texts: [] })',
-          );
-        assert.deepEqual(await infer(), []);
-        assert.equal(inferenceReadyCount, 1);
-        await new Promise((resolve) => setTimeout(resolve, 17000));
-        assert.deepEqual(await infer(), []);
-        assert.equal(
-          inferenceReadyCount,
-          2,
-          "Idle release must allow a fresh inference worker.",
+        assert.equal(state.root, true);
+        assert.ok(state.text.trim());
+        assert.ok(state.info.path.startsWith(sandbox));
+        assert.ok(Array.isArray(state.page.rows));
+        assert.ok(Array.isArray(state.tags));
+        assert.ok(state.preview.windowId > 0);
+        await Promise.race([
+          previewReady,
+          new Promise((_, reject) => {
+            setTimeout(
+              () => reject(new Error("Preview window did not become ready")),
+              10_000,
+            );
+          }),
+        ]);
+        await contents.executeJavaScript(
+          `window.pond.closePreviewWindow(${state.preview.windowId})`,
         );
+        if (checkEnrichment) {
+          // Empty batches exercise the real worker without downloading a model.
+          const infer = () =>
+            contents.executeJavaScript(
+              'window.pond.query("enrichment.infer", { op: "embedTexts", texts: [] })',
+            );
+          assert.deepEqual(await infer(), []);
+          assert.equal(inferenceReadyCount, 1);
+          await new Promise((resolve) => {
+            setTimeout(resolve, 17_000);
+          });
+          assert.deepEqual(await infer(), []);
+          assert.equal(
+            inferenceReadyCount,
+            2,
+            "Idle release must allow a fresh inference worker.",
+          );
 
-        const audioPath = join(sandbox, "bounded-audio.wav");
-        const wav = Buffer.alloc(44 + 32000);
-        wav.write("RIFF");
-        wav.writeUInt32LE(wav.length - 8, 4);
-        wav.write("WAVEfmt ", 8);
-        wav.writeUInt32LE(16, 16);
-        wav.writeUInt16LE(1, 20);
-        wav.writeUInt16LE(1, 22);
-        wav.writeUInt32LE(16000, 24);
-        wav.writeUInt32LE(32000, 28);
-        wav.writeUInt16LE(2, 32);
-        wav.writeUInt16LE(16, 34);
-        wav.write("data", 36);
-        wav.writeUInt32LE(32000, 40);
-        writeFileSync(audioPath, wav);
-        const src = await contents.executeJavaScript(`(async () => {
+          const audioPath = path.join(sandbox, "bounded-audio.wav");
+          const wav = Buffer.alloc(44 + 32_000);
+          wav.write("RIFF");
+          wav.writeUInt32LE(wav.length - 8, 4);
+          wav.write("WAVEfmt ", 8);
+          wav.writeUInt32LE(16, 16);
+          wav.writeUInt16LE(1, 20);
+          wav.writeUInt16LE(1, 22);
+          wav.writeUInt32LE(16_000, 24);
+          wav.writeUInt32LE(32_000, 28);
+          wav.writeUInt16LE(2, 32);
+          wav.writeUInt16LE(16, 34);
+          wav.write("data", 36);
+          wav.writeUInt32LE(32_000, 40);
+          writeFileSync(audioPath, wav);
+          const src = await contents.executeJavaScript(`(async () => {
           const result = await window.pond.query("saves.createManual", { filePaths: [${JSON.stringify(audioPath)}] });
           if (!result.ok) throw new Error("Audio fixture import failed");
           const save = await window.pond.query("saves.get", { id: result.id });
           return "pond://" + result.id + "/" + encodeURIComponent(save.files[0].path);
         })()`);
-        const owner = BrowserWindow.getAllWindows().find((win) =>
-          win.webContents.getURL().includes("enrichment.html"),
-        );
-        assert.ok(owner, "The resident enrichment owner must exist.");
-        const decoded =
-          await owner.webContents.executeJavaScript(`(async () => {
+          const owner = BrowserWindow.getAllWindows().find((win) =>
+            win.webContents.getURL().includes("enrichment.html"),
+          );
+          assert.ok(owner, "The resident enrichment owner must exist.");
+          const decoded = await owner.webContents
+            .executeJavaScript(`(async () => {
           const result = await window.pond.query("media.decodeAudio", { src: ${JSON.stringify(src)}, maxSamples: 8000 });
           return { samples: result.audio.length, finite: result.audio.every(Number.isFinite), hasMore: result.hasMore };
         })()`);
-        assert.deepEqual(decoded, {
-          samples: 8000,
-          finite: true,
-          hasMore: true,
-        });
+          assert.deepEqual(decoded, {
+            samples: 8000,
+            finite: true,
+            hasMore: true,
+          });
+          console.log(
+            "ENRICHMENT_OWNER_PASSED",
+            JSON.stringify({
+              workerStarts: inferenceReadyCount,
+              boundedAudio: decoded,
+            }),
+          );
+        }
+        complete = true;
+        clearTimeout(timer);
         console.log(
-          "ENRICHMENT_OWNER_PASSED",
+          "SMOKE_PASSED",
           JSON.stringify({
-            workerStarts: inferenceReadyCount,
-            boundedAudio: decoded,
+            render: state.text,
+            saves: state.page.rows.length,
+            tags: state.tags.length,
           }),
         );
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+        app.exit(0);
+      } catch (error) {
+        clearTimeout(timer);
+        console.error("SMOKE_FAILED", error);
+        app.exit(1);
       }
-      complete = true;
-      clearTimeout(timer);
-      console.log(
-        "SMOKE_PASSED",
-        JSON.stringify({
-          render: state.text,
-          saves: state.page.rows.length,
-          tags: state.tags.length,
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      app.exit(0);
-    } catch (error) {
-      clearTimeout(timer);
-      console.error("SMOKE_FAILED", error);
-      app.exit(1);
-    }
+    })();
   });
 });
-import("../out/main/index.js").catch((error) => {
+function fail(error) {
   clearTimeout(timer);
   console.error("SMOKE_FAILED", error);
   app.exit(1);
-});
+}
+import("../out/main/index.js").catch(fail);

@@ -5,7 +5,8 @@ import { SAFARI_APP_GROUP } from "@pond/schema/native";
 import { app, globalShortcut, ipcMain, powerMonitor } from "electron";
 import log from "electron-log/main.js";
 import { DEFAULT_APP_ICON } from "../shared/app-icons";
-import { IPC, type RecentMenuEntry } from "../shared/constants";
+import { IPC } from "../shared/constants";
+import type { RecentMenuEntry } from "../shared/constants";
 import type { ShortcutId } from "../shared/shortcuts";
 import { fishMcp } from "./core/agent/fish-mcp/live";
 import { shutdownAutoImport, startAutoImport } from "./core/auto-import";
@@ -34,21 +35,23 @@ import {
 import { disposeQueueWorkerHost } from "./core/pipeline/worker-host";
 import { getPrefs, subscribePrefs } from "./core/prefs";
 import { closePreviewWindows } from "./core/preview-windows";
-import { disposeHiddenWindow } from "./core/refresh/harvest-window";
+import { closeQuickCapture } from "./core/quick-capture-overlay";
+import {
+  disposeHiddenWindow,
+  restoreInterruptedScreenshotThemes,
+} from "./core/refresh/harvest-window";
 import { disposeRenderCardWindow } from "./core/render-card";
 import {
   startStorageWatcher,
   stopStorageWatcher,
 } from "./core/storage-watcher";
-import {
-  recoverInterruptedSyncs,
-  type SyncStatusUpdate,
-  subscribeToSyncStatus,
-} from "./core/sync";
+import { recoverInterruptedSyncs, subscribeToSyncStatus } from "./core/sync";
+import type { SyncStatusUpdate } from "./core/sync";
 import { startLaunchSync } from "./core/sync/launch";
 import { flushTagsDump, hydrateTagsFromBundle } from "./core/tags-bundle";
 import {
   registerInboxSnoozeCron,
+  registerShareLinkExpiryCron,
   registerSyncCron,
   registerTrashCron,
   registerYtDlpUpdateCron,
@@ -67,12 +70,14 @@ import {
   registerFileRingOverlayIpc,
   toggleFileRing,
 } from "./ipc/file-ring-overlay";
+import { waitForLibraryLocationChanges } from "./ipc/queries/library-locations";
 import {
-  isWebHostRelaunchPending,
-  waitForLibraryLocationChanges,
-} from "./ipc/queries/library-locations";
+  registerQuickCaptureIpc,
+  toggleQuickCapture,
+} from "./ipc/quick-capture-overlay";
 import { ensureIngestToken } from "./keychain";
 import { broadcast } from "./lib/broadcast";
+import { applyChromiumMemoryLimits } from "./lib/chromium-memory";
 import { rotateBundleBackups } from "./lib/library-config";
 import { LibraryMetadataError } from "./lib/library-id";
 import { readLibraryPointer } from "./lib/library-pointer";
@@ -85,6 +90,11 @@ import {
   recoverMissingLibrary,
   recoverUnreadableLibrary,
 } from "./library-recovery";
+import {
+  startLibraryBackgroundWork,
+  stopLibraryBackgroundWork,
+  watchLibraryFolder,
+} from "./library-services";
 import {
   consoleLoggingEnabled,
   protocolRegistration,
@@ -99,7 +109,8 @@ import { writeNativeHostManifests } from "./native/manifests";
 import { safariSocketPath } from "./native/paths";
 import { startNativeServer, stopNativeServer } from "./native/server";
 import { flushOpenFiles, queueOpenFile } from "./open-files";
-import { libraryRoot, type PondPaths, resolvePaths } from "./paths";
+import { libraryRoot, resolvePaths } from "./paths";
+import type { PondPaths } from "./paths";
 import { registerProtocol, registerScheme } from "./protocol";
 import { LOGIN_LAUNCH_ARG, runtimeControls } from "./runtime";
 import { configureSessionDefaults } from "./session-config";
@@ -114,7 +125,7 @@ import {
   watchMainThreadStalls,
 } from "./startup-timing";
 import { setUpdateInstallPreparation } from "./update-restart";
-import { relaunchWebHost } from "./web/relaunch";
+import type { RunningWebHost } from "./web";
 import {
   beginQuit,
   createWindow,
@@ -142,6 +153,7 @@ if (webHostRequested) {
 }
 disableMenuActionImages();
 limitSharpMemory();
+applyChromiumMemoryLimits(app.commandLine);
 
 if (webHostRequested && !process.env.POND_SANDBOX) {
   throw new Error("Circé requires an isolated POND_SANDBOX profile.");
@@ -174,7 +186,11 @@ const logFile = resolveLogFile(app);
 if (logFile) log.transports.file.resolvePathFn = () => logFile;
 else log.transports.file.level = false;
 log.initialize();
-if (!consoleLoggingEnabled(process.argv)) log.transports.console.level = false;
+/** The window forwards its console warnings here, so echoing main's log back into that console would loop forever. */
+log.transports.ipc.level = false;
+if (!consoleLoggingEnabled(process.argv)) {
+  log.transports.console.level = false;
+}
 log.info("[pond] main starting", {
   version: app.getVersion(),
   platform: process.platform,
@@ -189,12 +205,8 @@ if (wantsMcp) {
 const initialDeepLink = deepLinkArg(process.argv);
 
 let nativeServer: NetServer | null = null;
-let webServer: Awaited<ReturnType<typeof import("./web").startWebHost>> | null =
-  null;
+let webServer: RunningWebHost | null = null;
 let safariServer: NetServer | null = null;
-let stopMediaWarmer: (() => void) | null = null;
-let stopLibraryDisplacementWatch: (() => void) | null = null;
-
 let signalRendererReady: (() => void) | null = null;
 const rendererReady = new Promise<void>((resolve) => {
   signalRendererReady = resolve;
@@ -272,8 +284,8 @@ app.on("second-instance", (_event, argv) => {
 });
 
 const flushDroppedFiles = () =>
-  void flushOpenFiles({ openLibraryWindow, getMainWindow }).catch((err) =>
-    log.error("[pond] open-file import failed", err),
+  void flushOpenFiles({ openLibraryWindow, getMainWindow }).catch(
+    (cause: unknown) => log.error("[pond] open-file import failed", cause),
   );
 
 /** macOS sends files dropped on the Dock icon here, also when they launch Pond. */
@@ -283,110 +295,138 @@ app.on("open-file", (event, path) => {
   if (launched && !quitPreparing) setImmediate(flushDroppedFiles);
 });
 
-app.whenReady().then(async () => {
-  if (!(await singleInstanceLock) || quitPreparing) return;
-  started = true;
-  markStartup("app-ready");
-  if (process.platform === "darwin" && !app.isPackaged && !wantsMcp) {
-    const { applyAppIcon } = await import("./core/app-icon");
-    await applyAppIcon(DEFAULT_APP_ICON);
-  }
+void app
+  .whenReady()
+  .then(async () => {
+    if (!(await singleInstanceLock) || quitPreparing) {
+      return;
+    }
+    started = true;
+    markStartup("app-ready");
+    if (process.platform === "darwin" && !app.isPackaged && !wantsMcp) {
+      const { applyAppIcon } = await import("./core/app-icon");
+      await applyAppIcon(DEFAULT_APP_ICON);
+    }
 
-  const paths = await openActiveLibrary();
-  if (!paths) return;
-  log.info("[pond] paths", paths);
-  const initialDestination = initialDeepLink
-    ? handleDeepLink(initialDeepLink, getMainWindow())
-    : undefined;
+    const paths = await openActiveLibrary();
+    if (!paths) return;
+    log.info("[pond] paths", paths);
+    const initialDestination = initialDeepLink
+      ? handleDeepLink(initialDeepLink, getMainWindow())
+      : undefined;
 
-  configureSessionDefaults();
+    configureSessionDefaults();
 
-  registerProtocol();
+    registerProtocol();
 
-  if (wantsMcp) {
-    if (process.platform === "darwin" && app.isPackaged) {
-      /** macOS sends a click on Pond to any running copy, this headless one included, and gives it a Dock icon. */
-      app.on("activate", () => {
-        app.dock?.hide();
-        openAppInstance({
-          execPath: process.execPath,
-          onError: (error) =>
-            log.error("[pond] could not open Pond from MCP", error),
+    if (wantsMcp) {
+      if (process.platform === "darwin" && app.isPackaged) {
+        /** macOS sends a click on Pond to any running copy, this headless one included, and gives it a Dock icon. */
+        app.on("activate", () => {
+          app.dock?.hide();
+          openAppInstance({
+            execPath: process.execPath,
+            onError: (error) =>
+              log.error("[pond] could not open Pond from MCP", error),
+          });
+        });
+      }
+      await ensureIngestToken().catch((cause: unknown) =>
+        log.error(
+          "[pond] ingest token init failed; MCP starts without one",
+          cause,
+        ),
+      );
+      try {
+        const { startPondMcp } = await import("./core/agent/mcp");
+        await startPondMcp();
+      } catch (error) {
+        log.error("[pond mcp] server failed to start", error);
+        app.exit(1);
+      }
+      return;
+    }
+
+    registerIpc();
+    startMachinePace();
+    if (!process.env.POND_SANDBOX) {
+      const { registerAutoUpdater } = await import("./updater");
+      registerAutoUpdater();
+    }
+    subscribePrefs((prefs) => broadcast(IPC.prefsChanged, prefs));
+    registerCombineImagesWindowIpc();
+    registerFileRingOverlayIpc();
+    registerQuickCaptureIpc();
+    const menuPrefs = await getPrefs();
+    installAppMenu({
+      shortcuts: menuPrefs.shortcuts,
+      focusedOrMain,
+      openLibraryWindow,
+    });
+
+    ipcMain.on(IPC.menuRecents, (_event, entries: Array<RecentMenuEntry>) => {
+      setMenuRecents(Array.isArray(entries) ? entries : []);
+    });
+
+    /** Electron reports login items on macOS and Windows only; Linux uses the XDG entry's flag. */
+    const loginItem =
+      process.platform === "linux" ? null : app.getLoginItemSettings();
+    const launchPrefs = await getPrefs().catch(() => null);
+    const wantsLaunchHidden = launchPrefs?.window.launchHidden === true;
+    setCloseToTray(launchPrefs?.window.closeToTray === true);
+    const launchedHidden = resolveLaunchHidden({
+      platform: process.platform,
+      requested:
+        wantsLaunchHidden ||
+        loginItem?.wasOpenedAtLogin === true ||
+        ((process.platform === "win32" || process.platform === "linux") &&
+          process.argv.includes(LOGIN_LAUNCH_ARG)),
+      trayEnabled: launchPrefs?.quickCapture.menuBarIcon !== false,
+    });
+    if (shouldOpenInitialWindow(launchedHidden, initialDestination)) {
+      /**
+       * Open the index while the renderer parses and runs its bundle; its first queries wait on it.
+       * The open is synchronous on this thread, so it starts once the window has shown its boot
+       * screen rather than holding up `ready-to-show`.
+       */
+      app.once("browser-window-created", (_event, win) => {
+        win.once("ready-to-show", () => {
+          getDb().catch((cause: unknown) => {
+            log.warn("[pond] early index open failed; retrying", cause);
+          });
         });
       });
+      await createWindow();
+    } else {
+      void settleDockAfterClose();
     }
-    await ensureIngestToken().catch((err) =>
-      log.error("[pond] ingest token init failed; MCP starts without one", err),
+    closeMissingLibraryWindow();
+    launched = true;
+    flushDroppedFiles();
+    watchMainThreadStalls();
+
+    const [tokenResult, dbResult] = await Promise.allSettled([
+      ensureIngestToken(),
+      getDb(),
+    ]);
+    if (tokenResult.status === "rejected") {
+      log.error("[pond] ingest token init failed", tokenResult.reason);
+    }
+    if (dbResult.status === "rejected") {
+      log.error("[pond] db init failed", dbResult.reason);
+    } else {
+      markSaveLinksReady();
+    }
+
+    app.on("activate", () => void handleActivate());
+
+    void postLaunchInit().catch((cause: unknown) =>
+      log.error("[pond] post-launch init failed", cause),
     );
-    const { startPondMcp } = await import("./core/agent/mcp");
-    await startPondMcp();
-    return;
-  }
-
-  registerIpc();
-  startMachinePace();
-  if (!process.env.POND_SANDBOX) {
-    const { registerAutoUpdater } = await import("./updater");
-    registerAutoUpdater();
-  }
-  subscribePrefs((prefs) => broadcast(IPC.prefsChanged, prefs));
-  registerCombineImagesWindowIpc();
-  registerFileRingOverlayIpc();
-  const menuPrefs = await getPrefs();
-  installAppMenu({
-    shortcuts: menuPrefs.shortcuts,
-    focusedOrMain,
-    openLibraryWindow,
+  })
+  .catch((cause: unknown) => {
+    log.error("[pond] launch failed", cause);
   });
-
-  ipcMain.on(IPC.menuRecents, (_event, entries: RecentMenuEntry[]) => {
-    setMenuRecents(Array.isArray(entries) ? entries : []);
-  });
-
-  /** Electron reports login items on macOS and Windows only; Linux uses the XDG entry's flag. */
-  const loginItem =
-    process.platform === "linux" ? null : app.getLoginItemSettings();
-  const launchPrefs = await getPrefs().catch(() => null);
-  const wantsLaunchHidden = launchPrefs?.window.launchHidden === true;
-  setCloseToTray(launchPrefs?.window.closeToTray === true);
-  const launchedHidden = resolveLaunchHidden({
-    platform: process.platform,
-    requested:
-      wantsLaunchHidden ||
-      loginItem?.wasOpenedAtLogin === true ||
-      ((process.platform === "win32" || process.platform === "linux") &&
-        process.argv.includes(LOGIN_LAUNCH_ARG)),
-    trayEnabled: launchPrefs?.quickCapture.menuBarIcon !== false,
-  });
-  if (shouldOpenInitialWindow(launchedHidden, initialDestination)) {
-    await createWindow();
-  } else {
-    void settleDockAfterClose();
-  }
-  closeMissingLibraryWindow();
-  launched = true;
-  flushDroppedFiles();
-  watchMainThreadStalls();
-
-  const [tokenResult, dbResult] = await Promise.allSettled([
-    ensureIngestToken(),
-    getDb(),
-  ]);
-  if (tokenResult.status === "rejected") {
-    log.error("[pond] ingest token init failed", tokenResult.reason);
-  }
-  if (dbResult.status === "rejected") {
-    log.error("[pond] db init failed", dbResult.reason);
-  } else {
-    markSaveLinksReady();
-  }
-
-  app.on("activate", () => void handleActivate());
-
-  void postLaunchInit().catch((err) =>
-    log.error("[pond] post-launch init failed", err),
-  );
-});
 
 async function openActiveLibrary(): Promise<PondPaths | null> {
   try {
@@ -415,8 +455,8 @@ async function openActiveLibrary(): Promise<PondPaths | null> {
 
 async function postLaunchInit(): Promise<void> {
   const { startEnrichmentOwner } = await import("./core/enrichment-owner");
-  void startEnrichmentOwner().catch((error) =>
-    log.error("[pond] enrichment owner failed", error),
+  void startEnrichmentOwner().catch((cause: unknown) =>
+    log.error("[pond] enrichment owner failed", cause),
   );
   if (webHostRequested) {
     const { startWebHost } = await import("./web");
@@ -426,47 +466,35 @@ async function postLaunchInit(): Promise<void> {
     await registerSummonHotkey();
   }
 
-  void import("./core/library-displacement")
-    .then((module) => {
-      stopLibraryDisplacementWatch = module.startLibraryDisplacementWatch();
-    })
-    .catch((err) =>
-      log.warn("[pond] library displacement watch failed to start", err),
-    );
-
-  if (process.platform === "darwin" && !process.env.POND_SANDBOX) {
-    void import("./core/library-folder-icon")
-      .then((module) => module.applyLibraryFolderIcon(libraryRoot()))
-      .catch((err) => log.warn("[pond] library folder icon failed", err));
-  }
+  watchLibraryFolder();
 
   try {
     await syncLibraryRootMetadata();
     if (existsSync(libraryRoot())) {
       snapshotBundleJsons();
     }
-  } catch (err) {
-    log.warn("[pond] recording active library failed", err);
+  } catch (error) {
+    log.warn("[pond] recording active library failed", error);
   }
 
   try {
     await hydrateTagsFromBundle();
-  } catch (err) {
-    log.warn("[pond] tags.json hydrate failed", err);
+  } catch (error) {
+    log.warn("[pond] tags.json hydrate failed", error);
   }
 
   void startDeferredMaintenance();
 
   try {
     await runtimeControls.startHttpServer();
-  } catch (err) {
-    log.error("[pond] http server failed to start", err);
+  } catch (error) {
+    log.error("[pond] http server failed to start", error);
   }
 
   try {
     nativeServer = await startNativeServer();
-  } catch (err) {
-    log.error("[pond] native host failed to start", err);
+  } catch (error) {
+    log.error("[pond] native host failed to start", error);
   }
   /** Only a signed build carries the App Group entitlement that opens the shared container. */
   if (
@@ -480,37 +508,43 @@ async function postLaunchInit(): Promise<void> {
     }
     try {
       safariServer = await startNativeServer({ path: safariSocketPath() });
-    } catch (err) {
-      log.error("[pond] Safari native host failed to start", err);
+    } catch (error) {
+      log.error("[pond] Safari native host failed to start", error);
     }
   }
   /** Manifests must keep pointing at the real app, and registration never depends on the socket binding. */
   if (!process.env.POND_SANDBOX) {
     try {
       await writeNativeHostManifests();
-    } catch (err) {
-      log.error("[pond] native host registration failed", err);
+    } catch (error) {
+      log.error("[pond] native host registration failed", error);
     }
   }
 
-  await recoverInterruptedSyncs().catch((err) =>
-    log.warn("[pond] interrupted-sync recovery failed", err),
+  await restoreInterruptedScreenshotThemes().catch((cause: unknown) =>
+    log.warn("[pond] screenshot theme restore failed", cause),
+  );
+  await recoverInterruptedSyncs().catch((cause: unknown) =>
+    log.warn("[pond] interrupted-sync recovery failed", cause),
   );
   registerTrashCron();
   registerInboxSnoozeCron();
+  registerShareLinkExpiryCron();
   registerYtDlpUpdateCron();
   registerSyncCron();
-  await startStorageWatcher().catch((err) =>
-    log.warn("[pond] storage watcher failed to start", err),
+  await startStorageWatcher().catch((cause: unknown) =>
+    log.warn("[pond] storage watcher failed to start", cause),
   );
-  void startLaunchSync().catch((err) =>
-    log.warn("[pond] launch sync failed to start", err),
+  void startLaunchSync().catch((cause: unknown) =>
+    log.warn("[pond] launch sync failed to start", cause),
   );
   void captures
     .recover()
-    .catch((error) => log.warn("[pond] capture recovery failed", error));
-  void startAutoImport().catch((err) =>
-    log.warn("[pond] auto-import failed to start", err),
+    .catch((cause: unknown) =>
+      log.warn("[pond] capture recovery failed", cause),
+    );
+  void startAutoImport().catch((cause: unknown) =>
+    log.warn("[pond] auto-import failed to start", cause),
   );
 
   await initTray();
@@ -519,7 +553,9 @@ async function postLaunchInit(): Promise<void> {
 
   void runtimeControls
     .applyPrefsAtRuntime()
-    .catch((err) => log.warn("[pond] applyPrefsAtRuntime failed", err));
+    .catch((cause: unknown) =>
+      log.warn("[pond] applyPrefsAtRuntime failed", cause),
+    );
 
   subscribeToSyncStatus(broadcastSyncStatus);
 }
@@ -538,40 +574,7 @@ async function startDeferredMaintenance(): Promise<void> {
     void resumeReconcilerAfterSuspend();
   });
 
-  const [scanModule, mediaModule, enrichmentModule] = await Promise.all([
-    import("./core/scan"),
-    import("./core/media-warm/service"),
-    import("./core/enrichment-sidecar"),
-  ]);
-  stopMediaWarmer = mediaModule.stopMediaWarmer;
-
-  void scanModule
-    .reconcileLibrary()
-    .catch((err) => log.warn("[pond] scan failed", err))
-    .finally(() => mediaModule.startMediaWarmer())
-    .then(async () =>
-      (await import("./core/refresh/archive-backfill")).startArchiveBackfill(),
-    )
-    .catch((err) => log.warn("[pond] archive backfill failed", err))
-    .then(async () =>
-      (
-        await import("./core/refresh/threads-card-backfill")
-      ).startThreadsCardBackfill(),
-    )
-    .catch((err) => log.warn("[pond] native card backfill failed", err))
-    .then(async () =>
-      (
-        await import("./core/refresh/source-icon-backfill")
-      ).backfillSourceIcons(),
-    )
-    .catch((err) => log.warn("[pond] source icon backfill failed", err))
-    .then(async () =>
-      (await import("./core/refresh/article-backfill")).startArticleBackfill(),
-    )
-    .catch((err) => log.warn("[pond] article backfill failed", err));
-  void enrichmentModule
-    .backfillEnrichmentSidecars()
-    .catch((err) => log.warn("[pond] enrichment sidecar backfill failed", err));
+  await startLibraryBackgroundWork();
 }
 
 function snapshotBundleJsons(): void {
@@ -582,15 +585,16 @@ function snapshotBundleJsons(): void {
       paths.settingsFile,
       paths.tagsFile,
     ]);
-  } catch (err) {
-    log.warn("[pond] bundle backup snapshot failed", err);
+  } catch (error) {
+    log.warn("[pond] bundle backup snapshot failed", error);
   }
 }
 
+const run = (action: () => Promise<void>) => () => {
+  void action().catch((cause: unknown) => log.warn("[pond shortcut]", cause));
+};
+
 async function registerSummonHotkey() {
-  const run = (action: () => Promise<void>) => () => {
-    void action().catch((error) => log.warn("[pond shortcut]", error));
-  };
   startGlobalShortcuts(
     globalShortcut,
     {
@@ -613,6 +617,7 @@ async function registerSummonHotkey() {
         await summonMainWindow();
       }),
       "app.file-ring": run(toggleFileRing),
+      "app.quick-capture": run(toggleQuickCapture),
     },
     (await getPrefs()).shortcuts.overrides,
   );
@@ -635,8 +640,8 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
-const SERVER_CLOSE_MS = 3_000;
-const QUIT_STALL_MS = 5_000;
+const SERVER_CLOSE_MS = 3000;
+const QUIT_STALL_MS = 5000;
 
 function withDeadline(work: Promise<void>, ms: number): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -656,11 +661,11 @@ if (process.platform === "win32") {
       killTrackedProcessTrees();
       try {
         flushGovernor();
-      } catch (err) {
-        log.warn("[pond] governor flush failed", err);
+      } catch (error) {
+        log.warn("[pond] governor flush failed", error);
       }
-      void flushTagsDump().catch((err) =>
-        log.warn("[pond] tags.json flush failed", err),
+      void flushTagsDump().catch((cause: unknown) =>
+        log.warn("[pond] tags.json flush failed", cause),
       );
     });
   });
@@ -677,7 +682,7 @@ function armQuitStall(): void {
 }
 
 async function shutdownForQuit(): Promise<void> {
-  stopMediaWarmer?.();
+  stopLibraryBackgroundWork();
   try {
     const { stopEnrichmentOwner } = await import("./core/enrichment-owner");
     stopEnrichmentOwner(true);
@@ -696,36 +701,35 @@ async function shutdownForQuit(): Promise<void> {
   }
   try {
     await flushTagsDump();
-  } catch (err) {
-    log.warn("[pond] tags.json flush failed", err);
+  } catch (error) {
+    log.warn("[pond] tags.json flush failed", error);
   }
   try {
     await stopStorageWatcher(true);
-    stopLibraryDisplacementWatch?.();
-    stopLibraryDisplacementWatch = null;
-  } catch (err) {
-    log.warn("[pond] storage watcher stop failed", err);
+  } catch (error) {
+    log.warn("[pond] storage watcher stop failed", error);
   }
   try {
     flushGovernor();
-  } catch (err) {
-    log.warn("[pond] governor flush failed", err);
+  } catch (error) {
+    log.warn("[pond] governor flush failed", error);
   }
   try {
     disposeHiddenWindow();
-  } catch (err) {
-    log.warn("[pond] hidden window dispose failed", err);
+  } catch (error) {
+    log.warn("[pond] hidden window dispose failed", error);
   }
   try {
     disposeRenderCardWindow();
-  } catch (err) {
-    log.warn("[pond] render-card window dispose failed", err);
+  } catch (error) {
+    log.warn("[pond] render-card window dispose failed", error);
   }
   disposeQueueWorkerHost();
   killTrackedProcessTrees();
   closePreviewWindows();
   closeCombineImagesWindow();
   closeFileRingOverlay();
+  closeQuickCapture();
   try {
     await withDeadline(
       Promise.all([
@@ -736,27 +740,27 @@ async function shutdownForQuit(): Promise<void> {
     );
     nativeServer = null;
     safariServer = null;
-  } catch (err) {
-    log.warn("[pond] native host close failed", err);
+  } catch (error) {
+    log.warn("[pond] native host close failed", error);
   }
   try {
     await withDeadline(
       webServer?.closeReplay() ?? Promise.resolve(),
       SERVER_CLOSE_MS,
     );
-  } catch (err) {
-    log.warn("[circe] archive close failed", err);
+  } catch (error) {
+    log.warn("[circe] archive close failed", error);
   }
   webServer?.close();
   try {
     await withDeadline(runtimeControls.closeHttpServer(), SERVER_CLOSE_MS);
-  } catch (err) {
-    log.warn("[pond] http server close failed", err);
+  } catch (error) {
+    log.warn("[pond] http server close failed", error);
   }
   try {
     await withDeadline(fishMcp.closeAll(), SERVER_CLOSE_MS);
-  } catch (err) {
-    log.warn("[pond] fish MCP close failed", err);
+  } catch (error) {
+    log.warn("[pond] fish MCP close failed", error);
   }
 }
 
@@ -771,8 +775,8 @@ function prepareQuit(): Promise<void> {
       log.info("[pond] quit prepared");
       quitPrepared = true;
     },
-    (error) => {
-      log.warn("[pond] quit preparation failed", error);
+    (cause: unknown) => {
+      log.warn("[pond] quit preparation failed", cause);
       quitPrepared = true;
     },
   );
@@ -781,19 +785,20 @@ function prepareQuit(): Promise<void> {
 
 setUpdateInstallPreparation(prepareQuit);
 
-app.on("before-quit", async (event) => {
-  if (quitPrepared) return;
+app.on("before-quit", (event) => {
+  if (quitPrepared) {
+    return;
+  }
   if (!started) {
     quitPreparing = true;
     return;
   }
   event.preventDefault();
-  if (quitPreparing) return;
-  await prepareQuit();
-  if (isWebHostRelaunchPending()) {
-    relaunchWebHost(app, process.env.CIRCE_WEB_SUPERVISED === "1");
+  if (quitPreparing) {
     return;
   }
-  armQuitStall();
-  app.quit();
+  void prepareQuit().then(() => {
+    armQuitStall();
+    app.quit();
+  });
 });

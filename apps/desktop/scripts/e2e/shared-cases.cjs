@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const { saveCases } = require("./save-cases.cjs");
 const { organizationCases } = require("./organization-cases.cjs");
 const { canvasFishCases } = require("./canvas-fish-cases.cjs");
@@ -10,6 +10,9 @@ const { libraryCases } = require("./library-cases.cjs");
 const { downloadsCases } = require("./downloads-cases.cjs");
 const { inboxHealthCases } = require("./inbox-health-cases.cjs");
 const { folderImportCases } = require("./folder-import-cases.cjs");
+const { upstream28Cases } = require("./upstream-2-8-cases.cjs");
+
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const cases = [
   ...saveCases,
@@ -20,6 +23,7 @@ const cases = [
   ...downloadsCases,
   ...inboxHealthCases,
   ...folderImportCases,
+  ...upstream28Cases,
 ];
 exports.sharedCases = cases;
 
@@ -31,7 +35,10 @@ exports.verifySharedFeatures = async (controls) => {
   const results = [];
   const saveReport = () =>
     writeFileSync(
-      join(directory, `${mode}-${controls.cases ? "live" : "features"}.json`),
+      nodePath.join(
+        directory,
+        `${mode}-${controls.cases ? "live" : "features"}.json`,
+      ),
       JSON.stringify({ mode, results }, null, 2),
     );
   for (const scenario of scenarios) {
@@ -59,7 +66,7 @@ exports.verifySharedFeatures = async (controls) => {
         id: scenario.id,
         status: "passed",
         durationMs: Date.now() - started,
-        queries: [...observed].sort(),
+        queries: [...observed].sort(byCodeUnit),
         outcome,
       });
       saveReport();

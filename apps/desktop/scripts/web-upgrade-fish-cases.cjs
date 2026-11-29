@@ -5,7 +5,8 @@ const {
   renameSync,
   writeFileSync,
 } = require("node:fs");
-const { join, sep } = require("node:path");
+const nodePath = require("node:path");
+const { setTimeout: pause } = require("node:timers/promises");
 
 const SPECIES = [
   ["koi", "Koi"],
@@ -56,7 +57,9 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
   const library = await query("library.info");
   const sandboxRoot = realpathSync(sandbox);
   assert.ok(sandboxRoot.includes("upgrade-220"));
-  assert.ok(realpathSync(library.path).startsWith(`${sandboxRoot}${sep}`));
+  assert.ok(
+    realpathSync(library.path).startsWith(`${sandboxRoot}${nodePath.sep}`),
+  );
   const initialPrefs = await query("settings.getPrefs");
   assert.equal(
     initialPrefs.preferences.reduceMotion,
@@ -71,13 +74,12 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
   );
   const originalSize = win.getSize();
   const proof = { species: [], colors: [], frames: {}, checks: [] };
-  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const key = (keyCode) => {
     win.webContents.sendInputEvent({ type: "keyDown", keyCode });
     win.webContents.sendInputEvent({ type: "keyUp", keyCode });
   };
   const poll = async (label, inspect) => {
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       const result = await inspect();
       if (result) return result;
@@ -98,9 +100,9 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
     await waitFor(`document.querySelector(${JSON.stringify(nameSelector)})`);
   };
   const reload = async () => {
-    const loaded = new Promise((resolve) =>
-      win.webContents.once("did-finish-load", resolve),
-    );
+    const loaded = new Promise((resolve) => {
+      win.webContents.once("did-finish-load", resolve);
+    });
     win.reload();
     await loaded;
     await details();
@@ -127,7 +129,7 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
       );
     });
     const envelope = JSON.parse(
-      readFileSync(join(library.path, "fish.json"), "utf8"),
+      readFileSync(nodePath.join(library.path, "fish.json"), "utf8"),
     );
     const stored = envelope.data.find((fish) => fish.id === fishId);
     assert.ok(stored, "The Fish must exist in its real Library bundle.");
@@ -305,7 +307,7 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
       "All 15 species and 15 colors receive pointer input at 390 CSS pixels; final values survive reload",
     );
     // Routine creation belongs to chat. Seed only this disposable Fish, then exercise its real controls.
-    const fishFile = join(library.path, "fish.json");
+    const fishFile = nodePath.join(library.path, "fish.json");
     const school = JSON.parse(readFileSync(fishFile, "utf8"));
     const fixtureFish = school.data.find((fish) => fish.id === fishId);
     const routineId = `upgrade-${Date.now().toString(36)}`;
@@ -330,7 +332,10 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
       updatedAt: now,
     });
     school.updatedAt = now;
-    const temporary = join(library.path, ".upgrade-220-fish-fixture.tmp");
+    const temporary = nodePath.join(
+      library.path,
+      ".upgrade-220-fish-fixture.tmp",
+    );
     writeFileSync(temporary, JSON.stringify(school), { mode: 0o600 });
     renameSync(temporary, fishFile);
     await reload();
@@ -371,7 +376,7 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
       "A seeded weekly routine resumes, pauses, survives reload and opens its details through actual phone-width controls; execution is not triggered",
     );
     writeFileSync(
-      join(evidence, "upgrade220-fish-results.json"),
+      nodePath.join(evidence, "upgrade220-fish-results.json"),
       JSON.stringify(
         {
           ...proof,

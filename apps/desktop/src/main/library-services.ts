@@ -1,0 +1,134 @@
+/** Background work bound to the open Library. Launch starts it once; a Library switch stops it and starts it again. */
+import log from "electron-log/main.js";
+import { registerSyncActionListener } from "./core/executor";
+import { libraryRoot } from "./paths";
+
+let generation = 0;
+let stopDisplacementWatch: (() => void) | null = null;
+let stopMediaWarmer: (() => void) | null = null;
+let stopFingerprintWorker: (() => void) | null = null;
+let fingerprintKickRegistered = false;
+
+export function watchLibraryFolder(): void {
+  const current = generation;
+  void import("./core/library-displacement")
+    .then((module) => {
+      if (current !== generation) {
+        return;
+      }
+      stopDisplacementWatch?.();
+      stopDisplacementWatch = module.startLibraryDisplacementWatch();
+    })
+    .catch((cause: unknown) =>
+      log.warn("[pond] library displacement watch failed to start", cause),
+    );
+
+  if (process.platform === "darwin" && !process.env.POND_SANDBOX) {
+    void import("./core/library-folder-icon")
+      .then((module) => module.applyLibraryFolderIcon(libraryRoot()))
+      .catch((cause: unknown) =>
+        log.warn("[pond] library folder icon failed", cause),
+      );
+  }
+}
+
+export async function startLibraryBackgroundWork(): Promise<void> {
+  const current = generation;
+  const live = () => current === generation;
+  const [scanModule, mediaModule, enrichmentModule, fingerprintModule] =
+    await Promise.all([
+      import("./core/scan"),
+      import("./core/media-warm/service"),
+      import("./core/enrichment-sidecar"),
+      import("./core/duplicates/fingerprint-worker"),
+    ]);
+  if (!live()) {
+    return;
+  }
+  stopMediaWarmer = mediaModule.stopMediaWarmer;
+  stopFingerprintWorker = fingerprintModule.stopFingerprintWorker;
+  if (!fingerprintKickRegistered) {
+    fingerprintKickRegistered = true;
+    registerSyncActionListener(() => fingerprintModule.kickFingerprintWorker());
+  }
+
+  const step =
+    (label: string, run: () => Promise<void>) => async (): Promise<void> => {
+      if (!live()) {
+        return;
+      }
+      await run().catch((cause: unknown) =>
+        log.warn(`[pond] ${label} failed`, cause),
+      );
+    };
+
+  void scanModule
+    .reconcileLibrary()
+    .catch((cause: unknown) => log.warn("[pond] scan failed", cause))
+    .finally(() => {
+      if (!live()) {
+        return;
+      }
+      mediaModule.startMediaWarmer();
+      void fingerprintModule
+        .startFingerprintWorker()
+        .catch((cause: unknown) =>
+          log.warn("[pond] fingerprint worker failed", cause),
+        );
+    })
+    .then(
+      step("archive backfill", async () => {
+        const module = await import("./core/refresh/archive-backfill");
+        await module.startArchiveBackfill();
+      }),
+    )
+    .then(() => {
+      /** Renders cards one at a time, so the backfills after it don't wait on it. */
+      void step("post card backfill", async () => {
+        const module = await import("./core/refresh/threads-card-backfill");
+        await module.startThreadsCardBackfill();
+      })();
+    })
+    .then(
+      step("source icon backfill", async () => {
+        const module = await import("./core/refresh/source-icon-backfill");
+        await module.backfillSourceIcons();
+      }),
+    )
+    .then(
+      step("YouTube Short poster repair", async () => {
+        const module =
+          await import("./core/refresh/youtube-short-poster-repair");
+        await module.repairYoutubeShortPosters();
+      }),
+    )
+    .then(
+      step("article backfill", async () => {
+        const module = await import("./core/refresh/article-backfill");
+        await module.startArticleBackfill();
+      }),
+    )
+    .then(
+      step("media cover backfill", async () => {
+        const module = await import("./core/refresh/media-cover-backfill");
+        await module.startMediaCoverBackfill();
+      }),
+    );
+  void import("./core/rules/service")
+    .then((module) => (live() ? module.startRules() : undefined))
+    .catch((cause: unknown) => log.warn("[pond] rules failed to start", cause));
+  void enrichmentModule
+    .backfillEnrichmentSidecars()
+    .catch((cause: unknown) =>
+      log.warn("[pond] enrichment sidecar backfill failed", cause),
+    );
+}
+
+export function stopLibraryBackgroundWork(): void {
+  generation += 1;
+  void import("./core/rules/service").then((module) => module.stopRules());
+  stopMediaWarmer?.();
+  stopFingerprintWorker?.();
+  stopDisplacementWatch?.();
+  stopDisplacementWatch = null;
+}

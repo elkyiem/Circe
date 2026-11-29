@@ -6,8 +6,10 @@ import type { ComponentProps, ReactNode } from "react";
 import { gentleSpring } from "@/shared/lib/motion";
 import styles from "./styles.module.css";
 
-export interface ToggleProps
-  extends Omit<ComponentProps<typeof Button>, "children" | "onClick"> {
+export interface ToggleProps extends Omit<
+  ComponentProps<typeof Button>,
+  "children" | "onClick"
+> {
   open: boolean;
   active?: boolean;
   controlsId: string;
@@ -42,14 +44,15 @@ function Toggle({
   );
 }
 
-export interface BarProps
-  extends Omit<ComponentProps<typeof motion.fieldset>, "children" | "id"> {
+export interface BarProps extends Omit<
+  ComponentProps<typeof motion.fieldset>,
+  "children" | "id"
+> {
   open: boolean;
   id: string;
   label: string;
   children: ReactNode;
   actions?: ReactNode;
-  wrap?: boolean;
 }
 
 function Bar({
@@ -58,7 +61,6 @@ function Bar({
   label,
   children,
   actions,
-  wrap,
   className,
   ...props
 }: BarProps) {
@@ -72,18 +74,13 @@ function Bar({
           id={id}
           className={cn(styles.shell, className)}
           aria-label={label}
-          initial={{ height: 0, opacity: 0, y: -4 }}
-          animate={{ height: "auto", opacity: 1, y: 0 }}
-          exit={{ height: 0, opacity: 0, y: -4, pointerEvents: "none" }}
+          exit={{ height: 0, opacity: 0, pointerEvents: "none" }}
           transition={transition}
           {...props}
         >
-          <div className={styles.bar} data-wrap={wrap || undefined}>
+          <div className={styles.bar}>
             <div className={styles.viewport}>
-              <div
-                className={styles.filters}
-                data-scroll-fade={wrap ? undefined : "horizontal"}
-              >
+              <div className={styles.filters} data-scroll-fade="horizontal">
                 {children}
               </div>
             </div>

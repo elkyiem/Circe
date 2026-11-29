@@ -26,6 +26,7 @@ const ExportKind = z.enum([
   "export_files",
   "export_package",
   "export_eagle_package",
+  "export_share_page",
 ]);
 const Ownership = z.strictObject({
   libraryId: z.string(),
@@ -49,12 +50,17 @@ const layouts = {
     file: "download.eaglepack",
     filename: "Saves.eaglepack",
   },
+  export_share_page: {
+    destination: "package",
+    file: "download.zip",
+    filename: "Share Page.zip",
+  },
 } as const;
 
 type Directory = { id: string; path: string };
 export interface WebTransferOperations<Result> {
   libraryRoot(): string;
-  list(): Promise<TransferJob[]>;
+  list(): Promise<Array<TransferJob>>;
   run<T>(
     request: TransferRequest,
     operation: () => Promise<T>,
@@ -62,18 +68,36 @@ export interface WebTransferOperations<Result> {
   ): Promise<T>;
   retry(id: string, options?: TransferRetryOptions<Result>): Promise<OkResult>;
   exportFiles(
-    ids: readonly string[],
+    ids: ReadonlyArray<string>,
     destination: string,
   ): Promise<{ exported: number }>;
   exportEagle(
-    ids: readonly string[],
+    ids: ReadonlyArray<string>,
     destination: string,
   ): Promise<{ exported: number }>;
   exportPackage(
-    ids: readonly string[],
+    ids: ReadonlyArray<string>,
+    destination: string,
+  ): Promise<{ exported: number }>;
+  /** Writes the page folder at `destination` itself, so it must not exist yet. */
+  exportSharePage(
+    ids: ReadonlyArray<string>,
+    folderId: string | undefined,
     destination: string,
   ): Promise<{ exported: number }>;
 }
+async function removeOutput(path: string) {
+  const file = await lstat(path).catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return null;
+    throw cause;
+  });
+  if (!file) return;
+  if (!file.isFile() || file.isSymbolicLink())
+    throw new WebRequestError("This export destination changed.", 409);
+  await rm(path);
+}
+
 export function createWebTransfers<Result>(options: {
   operations: WebTransferOperations<Result>;
   imports?: Pick<
@@ -131,25 +155,14 @@ export function createWebTransfers<Result>(options: {
         "This export belongs to another Library or folder. Start a new export.",
         409,
       );
-    const target = await lstat(request.destination).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      },
-    );
+    const target = await lstat(request.destination).catch((cause: unknown) => {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        return null;
+      throw cause;
+    });
     if (target?.isSymbolicLink())
       throw new WebRequestError("This export destination changed.", 409);
     return { id, path, kind };
-  }
-  async function removeOutput(path: string) {
-    const file = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (!file) return;
-    if (!file.isFile() || file.isSymbolicLink())
-      throw new WebRequestError("This export destination changed.", 409);
-    await rm(path);
   }
   async function complete(
     request: TransferRequest,
@@ -257,8 +270,9 @@ export function createWebTransfers<Result>(options: {
     },
     async export(
       kind: z.infer<typeof ExportKind>,
-      ids: string[],
+      ids: Array<string>,
       expected: string,
+      folderId?: string,
     ) {
       const directory = { id: randomUUID(), path: "" };
       directory.path = join(downloads, directory.id);
@@ -281,6 +295,7 @@ export function createWebTransfers<Result>(options: {
         destination: join(directory.path, layouts[kind].destination),
         ids,
       };
+      if (folderId) request.folderId = folderId;
       return options.operations.run(request, async () => {
         await owned(request, expected);
         let result: { exported: number };
@@ -292,6 +307,12 @@ export function createWebTransfers<Result>(options: {
         else if (kind === "export_package")
           result = await options.operations.exportPackage(
             ids,
+            request.destination,
+          );
+        else if (kind === "export_share_page")
+          result = await options.operations.exportSharePage(
+            ids,
+            folderId,
             request.destination,
           );
         else {
@@ -335,7 +356,10 @@ export function createWebTransfers<Result>(options: {
           await removeOutput(join(directory.path, "download.json"));
           if (directory.kind === "export_eagle_package")
             await removeOutput(request.destination);
-          else if (directory.kind === "export_package")
+          else if (
+            directory.kind === "export_package" ||
+            directory.kind === "export_share_page"
+          )
             await rm(request.destination, { recursive: true, force: true });
           if (directory.kind !== "export_eagle_package")
             await removeOutput(join(directory.path, "download.zip"));

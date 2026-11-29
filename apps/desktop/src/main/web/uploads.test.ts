@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createWebUploads, visitingFilename } from "./uploads";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(async () => {
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
@@ -59,7 +59,7 @@ it("rejects streamed overflow and releases the allowance for a later upload", as
   ).rejects.toThrow("allowance");
 });
 it("normalizes cross-platform filenames and rejects empty names", () => {
-  expect(visitingFilename("C:\\private\\photo.png")).toBe("photo.png");
+  expect(visitingFilename(String.raw`C:\private\photo.png`)).toBe("photo.png");
   expect(visitingFilename(".hidden")).toBe("_.hidden");
   expect(visitingFilename("line\nfeed.txt")).toBe("line_feed.txt");
   expect(() => visitingFilename("..")).toThrow();
@@ -102,11 +102,8 @@ it("rejects insufficient disk headroom and removes a partial stream when availab
   ).rejects.toThrow("free disk space");
   expect(await readdir(directory)).toEqual([]);
   let checks = 0;
-  const streamed = createWebUploads(
-    directory,
-    undefined,
-    undefined,
-    async () => (++checks === 1 ? 4 : 0),
+  const streamed = createWebUploads(directory, undefined, undefined, async () =>
+    ++checks === 1 ? 4 : 0,
   );
   const body = new ReadableStream<Uint8Array>({
     start(controller) {

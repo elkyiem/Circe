@@ -10,14 +10,7 @@ const {
   rmSync,
   writeFileSync,
 } = require("node:fs");
-const {
-  basename,
-  dirname,
-  join,
-  relative,
-  resolve,
-  sep,
-} = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { isDeepStrictEqual } = require("node:util");
 const sharp = require("sharp");
@@ -26,6 +19,33 @@ const picker = '[data-maintenance-picker="true"]';
 const repair = '[data-maintenance-repair="true"]';
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+const waitUntil = async (read, label, timeout = 30_000) => {
+  const deadline = Date.now() + timeout;
+  let cause;
+  while (Date.now() < deadline) {
+    try {
+      const value = await read();
+      if (value) return value;
+    } catch (error) {
+      cause = error;
+    }
+    await pause(100);
+  }
+  throw new Error(`Host maintenance timed out: ${label}`, { cause });
+};
+
+const png = async (index) =>
+  sharp({
+    create: {
+      width: 64,
+      height: 48,
+      channels: 3,
+      background: { r: 20 + index * 17, g: 85, b: 120 },
+    },
+  })
+    .png()
+    .toBuffer();
 
 exports.verifyBrowserHostMaintenance =
   async function verifyBrowserHostMaintenance({
@@ -42,7 +62,7 @@ exports.verifyBrowserHostMaintenance =
   }) {
     const recoveryOnly = process.argv.includes("--host-maintenance-restore");
     const chooserOnly = process.argv.includes("--maintenance-chooser");
-    const recordPath = join(evidence, "host-maintenance-restore.json");
+    const recordPath = nodePath.join(evidence, "host-maintenance-restore.json");
     const saved = recoveryOnly ? readJson(recordPath) : null;
     const initial = saved?.original ?? (await query("library.info"));
     const originalPrefs =
@@ -52,17 +72,22 @@ exports.verifyBrowserHostMaintenance =
       false,
       "Maintenance smoke requires the original watched folder to be disabled.",
     );
-    const originalId = readJson(join(initial.path, "metadata.json")).id;
-    const parent = dirname(resolve(initial.path));
+    const originalId = readJson(
+      nodePath.join(initial.path, "metadata.json"),
+    ).id;
+    const parent = nodePath.dirname(nodePath.resolve(initial.path));
     const owned =
       saved?.owned ??
-      join(parent, `Circe host maintenance ${process.pid}-${Date.now()}`);
-    const activePath = join(owned, "Maintenance.pond");
-    const emptyPath = join(owned, "Empty.pond");
-    const watchPath = join(owned, "Incoming");
+      nodePath.join(
+        parent,
+        `Circe host maintenance ${process.pid}-${Date.now()}`,
+      );
+    const activePath = nodePath.join(owned, "Maintenance.pond");
+    const emptyPath = nodePath.join(owned, "Empty.pond");
+    const watchPath = nodePath.join(owned, "Incoming");
     const pointerPath = [
-      join(sandbox, "app-data", "library-location.json"),
-      join(sandbox, "library-location.json"),
+      nodePath.join(sandbox, "app-data", "library-location.json"),
+      nodePath.join(sandbox, "library-location.json"),
     ].find(existsSync);
     if (!recoveryOnly) assert.equal(existsSync(owned), false);
     const record = saved ?? {
@@ -100,20 +125,6 @@ exports.verifyBrowserHostMaintenance =
       phase(`Clicked: ${selector}`);
     };
 
-    const waitUntil = async (read, label, timeout = 30000) => {
-      const deadline = Date.now() + timeout;
-      let cause;
-      while (Date.now() < deadline) {
-        try {
-          const value = await read();
-          if (value) return value;
-        } catch (error) {
-          cause = error;
-        }
-        await pause(100);
-      }
-      throw new Error(`Host maintenance timed out: ${label}`, { cause });
-    };
     const key = (keyCode, modifiers = []) => {
       win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
       win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
@@ -199,7 +210,7 @@ exports.verifyBrowserHostMaintenance =
       const cookie = `iris_session=${cookies[0].value}`;
       const session = await fetch(`${origin}/web/session`, {
         headers: { cookie },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(15_000),
       });
       assert.equal(
         session.status,
@@ -224,7 +235,7 @@ exports.verifyBrowserHostMaintenance =
           : body === undefined
             ? undefined
             : JSON.stringify(body),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(30_000),
       });
       const result = await response.json();
       if (!allowFailure)
@@ -241,8 +252,8 @@ exports.verifyBrowserHostMaintenance =
       const root = roots
         .filter(
           (entry) =>
-            resolve(path) === entry.path ||
-            resolve(path).startsWith(`${entry.path}${sep}`),
+            nodePath.resolve(path) === entry.path ||
+            nodePath.resolve(path).startsWith(`${entry.path}${nodePath.sep}`),
         )
         .sort((a, b) => b.path.length - a.path.length)[0];
       assert.ok(
@@ -250,8 +261,9 @@ exports.verifyBrowserHostMaintenance =
         "Fixture path must belong to an advertised host location.",
       );
       let entry = root;
-      for (const name of relative(root.path, resolve(path))
-        .split(sep)
+      for (const name of nodePath
+        .relative(root.path, nodePath.resolve(path))
+        .split(nodePath.sep)
         .filter(Boolean)) {
         const listing = (
           await api("locations", {
@@ -290,6 +302,22 @@ exports.verifyBrowserHostMaintenance =
       saveRecord();
     };
     win.webContents.on("did-start-navigation", onNavigation);
+    const captureReply = async (name, requestId) => {
+      try {
+        const { body, base64Encoded } = await debuggerApi.sendCommand(
+          "Network.getResponseBody",
+          { requestId },
+        );
+        replies.push({
+          name,
+          result: JSON.parse(
+            base64Encoded ? Buffer.from(body, "base64").toString() : body,
+          ),
+        });
+      } catch {
+        // Chromium can evict a response body before it is read; only readable replies are evidence.
+      }
+    };
     const network = (_event, method, params) => {
       if (method === "Network.eventSourceMessageReceived") {
         record.sseEvents.push({
@@ -316,17 +344,7 @@ exports.verifyBrowserHostMaintenance =
         return;
       const name = requests.get(params.requestId);
       requests.delete(params.requestId);
-      void debuggerApi
-        .sendCommand("Network.getResponseBody", { requestId: params.requestId })
-        .then(({ body, base64Encoded }) => {
-          replies.push({
-            name,
-            result: JSON.parse(
-              base64Encoded ? Buffer.from(body, "base64").toString() : body,
-            ),
-          });
-        })
-        .catch(() => {});
+      void captureReply(name, params.requestId);
     };
     debuggerApi.on("message", network);
     const pickKeyFile = async () => {
@@ -336,7 +354,7 @@ exports.verifyBrowserHostMaintenance =
         timer = setTimeout(
           () =>
             reject(new Error("Maintenance access-key chooser did not open.")),
-          15000,
+          15_000,
         );
         listener = (_event, method, params) => {
           if (method === "Page.fileChooserOpened") resolve(params);
@@ -350,7 +368,7 @@ exports.verifyBrowserHostMaintenance =
         ]);
         await debuggerApi.sendCommand("DOM.setFileInputFiles", {
           backendNodeId: chosen.backendNodeId,
-          files: [join(sandbox, "web-access-key")],
+          files: [nodePath.join(sandbox, "web-access-key")],
         });
       } finally {
         clearTimeout(timer);
@@ -362,7 +380,7 @@ exports.verifyBrowserHostMaintenance =
         await waitUntil(
           async () => (await instance()) !== previous,
           "replacement host",
-          60000,
+          60_000,
         );
       await win.loadURL(origin);
       const login = "Boolean(document.querySelector('#host-key-file'))";
@@ -371,17 +389,17 @@ exports.verifyBrowserHostMaintenance =
       await waitUntil(
         () => run(`(${login}) || (${ready})`),
         "login or authenticated application",
-        60000,
+        60_000,
       );
       if (await run(login)) {
         await pickKeyFile();
-        await waitUntil(() => run(ready), "real access-key file login", 60000);
+        await waitUntil(() => run(ready), "real access-key file login", 60_000);
       }
       await refreshSession({ allowLibraryChange: true });
       const current = await query("library.info");
       return {
         ...current,
-        libraryId: readJson(join(current.path, "metadata.json")).id,
+        libraryId: readJson(nodePath.join(current.path, "metadata.json")).id,
       };
     };
     async function setupTransition(name, params) {
@@ -485,12 +503,12 @@ exports.verifyBrowserHostMaintenance =
       await rootFolder();
       await replaceInput(
         `${picker} [aria-label="Filter host folders"]`,
-        basename(path),
+        nodePath.basename(path),
       );
       await click(
         await mark(
           `${picker} [role="option"]`,
-          `node.querySelector('span')?.textContent === ${JSON.stringify(basename(path))}`,
+          `node.querySelector('span')?.textContent === ${JSON.stringify(nodePath.basename(path))}`,
         ),
       );
       await clickText(`${picker} button`, "Open");
@@ -533,24 +551,13 @@ exports.verifyBrowserHostMaintenance =
     const status = () => query("autoImport.status");
     const allSaves = async () =>
       (await query("saves.listPage", { limit: 100 })).rows;
-    const png = async (index) =>
-      sharp({
-        create: {
-          width: 64,
-          height: 48,
-          channels: 3,
-          background: { r: 20 + index * 17, g: 85, b: 120 },
-        },
-      })
-        .png()
-        .toBuffer();
     const assertOriginal = (row) => {
       const file = row.files.find(
         (file) => file.sha256 && !/thumbnail/.test(file.kind),
       );
       assert.ok(file);
       const bytes = readFileSync(
-        join(activePath, "items", `${row.id}.info`, file.path),
+        nodePath.join(activePath, "items", `${row.id}.info`, file.path),
       );
       assert.equal(bytes.byteLength, file.size);
       assert.equal(digest(bytes), file.sha256);
@@ -572,14 +579,17 @@ exports.verifyBrowserHostMaintenance =
         if (row?.status !== "complete") return false;
         assert.equal(assertOriginal(row).sha256, digest(bytes));
         const checkpoints = readJson(
-          join(activePath, "auto-import-checkpoints.json"),
+          nodePath.join(activePath, "auto-import-checkpoints.json"),
         );
-        assert.equal(checkpoints[join(watchPath, name)], digest(bytes));
+        assert.equal(
+          checkpoints[nodePath.join(watchPath, name)],
+          digest(bytes),
+        );
         return row;
       }, `durable watched import ${name}`);
     const drop = async (name, index, { move = false, stable = false } = {}) => {
       const bytes = await png(index);
-      const path = join(watchPath, name);
+      const path = nodePath.join(watchPath, name);
       writeFileSync(path, bytes);
       if (stable) {
         await pause(1100);
@@ -694,7 +704,7 @@ exports.verifyBrowserHostMaintenance =
         false,
       );
       key("Z", process.platform === "darwin" ? ["meta"] : ["control"]);
-      await waitUntil(verify, "real browser keyboard Undo", 10000);
+      await waitUntil(verify, "real browser keyboard Undo", 10_000);
     };
 
     let failure;
@@ -715,7 +725,7 @@ exports.verifyBrowserHostMaintenance =
             action: "mkdir",
             purpose: "parent",
             parent: parentEntry.handle,
-            name: basename(owned),
+            name: nodePath.basename(owned),
           })
         ).result;
         const empty = await setupTransition("library.createAt", {
@@ -810,11 +820,13 @@ exports.verifyBrowserHostMaintenance =
           });
           await drop("copy.png", 1, { stable: true });
           const checkpoint = readFileSync(
-            join(activePath, "auto-import-checkpoints.json"),
+            nodePath.join(activePath, "auto-import-checkpoints.json"),
           );
           await pause(2500);
           assert.deepEqual(
-            readFileSync(join(activePath, "auto-import-checkpoints.json")),
+            readFileSync(
+              nodePath.join(activePath, "auto-import-checkpoints.json"),
+            ),
             checkpoint,
           );
           checked("stableCopyAndCheckpoint");
@@ -826,7 +838,7 @@ exports.verifyBrowserHostMaintenance =
             "Pause Watching control",
           );
           const pausedBytes = await png(2);
-          writeFileSync(join(watchPath, "paused.png"), pausedBytes);
+          writeFileSync(nodePath.join(watchPath, "paused.png"), pausedBytes);
           await pause(3000);
           assert.equal(
             (await status()).history.some(
@@ -834,7 +846,10 @@ exports.verifyBrowserHostMaintenance =
             ),
             false,
           );
-          assert.equal(existsSync(join(watchPath, "paused.png")), true);
+          assert.equal(
+            existsSync(nodePath.join(watchPath, "paused.png")),
+            true,
+          );
           await folderMenu("Resume Watching");
           await imported("paused.png", pausedBytes);
           assert.equal(
@@ -846,8 +861,8 @@ exports.verifyBrowserHostMaintenance =
           checked("pauseResumeNoDuplicates");
 
           // Mode is setup through the real scoped controller; only files created by this probe can be moved.
-          rmSync(join(watchPath, "copy.png"));
-          rmSync(join(watchPath, "paused.png"));
+          rmSync(nodePath.join(watchPath, "copy.png"));
+          rmSync(nodePath.join(watchPath, "paused.png"));
           await api("watched-folder", {
             name: "autoImport.set",
             params: { mode: "move" },
@@ -878,11 +893,14 @@ exports.verifyBrowserHostMaintenance =
             return !cfg.enabled && cfg.path === "";
           }, "Stop Watching clears active configuration");
           const stoppedBytes = await png(6);
-          writeFileSync(join(watchPath, "after-stop.png"), stoppedBytes);
+          writeFileSync(
+            nodePath.join(watchPath, "after-stop.png"),
+            stoppedBytes,
+          );
           await pause(2500);
           assert.equal((await allSaves()).length, countBeforeStop);
           assert.equal(
-            digest(readFileSync(join(watchPath, "after-stop.png"))),
+            digest(readFileSync(nodePath.join(watchPath, "after-stop.png"))),
             digest(stoppedBytes),
           );
           checked("stopPreservesSavesAndSource");
@@ -900,8 +918,12 @@ exports.verifyBrowserHostMaintenance =
           checked("replacedFolderGrantRejected");
 
           let row = await seedImage();
-          const directory = join(activePath, "items", `${row.id}.info`);
-          const infoPath = join(directory, "info.json");
+          const directory = nodePath.join(
+            activePath,
+            "items",
+            `${row.id}.info`,
+          );
+          const infoPath = nodePath.join(directory, "info.json");
           const rescanTitle = `Rescanned maintenance ${process.pid}`;
           const external = readJson(infoPath);
           external.title = rescanTitle;
@@ -918,12 +940,14 @@ exports.verifyBrowserHostMaintenance =
           checked("rescanExternalMetadataVisible");
 
           const original = assertOriginal(row);
-          const originalBytes = readFileSync(join(directory, original.path));
+          const originalBytes = readFileSync(
+            nodePath.join(directory, original.path),
+          );
           const thumbnail = row.files.find((file) =>
             /thumbnail/.test(file.kind),
           );
           assert.ok(thumbnail);
-          const thumbnailPath = join(directory, thumbnail.path);
+          const thumbnailPath = nodePath.join(directory, thumbnail.path);
           const thumbnailBytes = readFileSync(thumbnailPath);
           const damaged = Buffer.from("deliberately damaged owned thumbnail");
           writeFileSync(thumbnailPath, damaged);
@@ -940,7 +964,7 @@ exports.verifyBrowserHostMaintenance =
           assert.equal(
             (
               await sharp(
-                readFileSync(join(directory, repairedThumb.path)),
+                readFileSync(nodePath.join(directory, repairedThumb.path)),
               ).metadata()
             ).format,
             "webp",
@@ -957,7 +981,10 @@ exports.verifyBrowserHostMaintenance =
           checked("thumbnailRepairAndKeyboardUndo");
 
           const badName = "bad:name.png";
-          renameSync(join(directory, original.path), join(directory, badName));
+          renameSync(
+            nodePath.join(directory, original.path),
+            nodePath.join(directory, badName),
+          );
           const physical = readJson(infoPath);
           physical.files = physical.files.map((file) =>
             file.path === original.path ? { ...file, path: badName } : file,
@@ -984,18 +1011,21 @@ exports.verifyBrowserHostMaintenance =
             false,
           );
           assertOriginal(repairedRow);
-          assert.equal(existsSync(join(directory, badName)), false);
+          assert.equal(existsSync(nodePath.join(directory, badName)), false);
           await undo(
             async () =>
               (await query("saves.get", { id: row.id })).files.some(
                 (file) => file.path === badName,
-              ) && existsSync(join(directory, badName)),
+              ) && existsSync(nodePath.join(directory, badName)),
           );
           assert.deepEqual(
-            readFileSync(join(directory, badName)),
+            readFileSync(nodePath.join(directory, badName)),
             originalBytes,
           );
-          renameSync(join(directory, badName), join(directory, original.path));
+          renameSync(
+            nodePath.join(directory, badName),
+            nodePath.join(directory, original.path),
+          );
           physical.files = row.files;
           writeFileSync(infoPath, JSON.stringify(physical));
           await newAction("Rescan Library");
@@ -1008,14 +1038,14 @@ exports.verifyBrowserHostMaintenance =
           );
           checked("physicalNamesRepairAndKeyboardUndo");
 
-          rmSync(join(directory, original.path));
+          rmSync(nodePath.join(directory, original.path));
           await openRepair("Repair Invalid Content", "invalid-content", row.id);
           await applyRepair("invalid-content", true);
           assert.ok((await query("saves.get", { id: row.id })).deletedAt);
           await undo(
             async () => !(await query("saves.get", { id: row.id })).deletedAt,
           );
-          writeFileSync(join(directory, original.path), originalBytes);
+          writeFileSync(nodePath.join(directory, original.path), originalBytes);
           assert.deepEqual(readFileSync(thumbnailPath), thumbnailBytes);
           checked("invalidContentRepairAndKeyboardUndo");
 
@@ -1037,7 +1067,7 @@ exports.verifyBrowserHostMaintenance =
           assert.equal(readJson(infoPath).id, row.id);
           assert.equal(readJson(infoPath).title, rescanTitle);
           assert.deepEqual(
-            readFileSync(join(directory, original.path)),
+            readFileSync(nodePath.join(directory, original.path)),
             originalBytes,
           );
           assert.deepEqual(readFileSync(thumbnailPath), thumbnailBytes);
@@ -1062,7 +1092,10 @@ exports.verifyBrowserHostMaintenance =
         record.restoreStage = "disable-test-watch";
         saveRecord();
         const currentWatch = await status();
-        if (recoveryOnly && !currentWatch.path.startsWith(`${owned}${sep}`)) {
+        if (
+          recoveryOnly &&
+          !currentWatch.path.startsWith(`${owned}${nodePath.sep}`)
+        ) {
           assert.deepEqual(
             {
               enabled: currentWatch.enabled,
@@ -1074,7 +1107,7 @@ exports.verifyBrowserHostMaintenance =
           );
         }
         const resetWatch =
-          activated || currentWatch.path.startsWith(`${owned}${sep}`);
+          activated || currentWatch.path.startsWith(`${owned}${nodePath.sep}`);
         if (resetWatch) {
           await api("watched-folder", {
             name: "autoImport.set",
@@ -1089,7 +1122,7 @@ exports.verifyBrowserHostMaintenance =
         }
         record.restoreStage = "open-original";
         saveRecord();
-        if (resolve(current.path) !== resolve(initial.path))
+        if (nodePath.resolve(current.path) !== nodePath.resolve(initial.path))
           await switchSetup(initial.path);
         record.restoreStage = "verify-original";
         saveRecord();
@@ -1103,7 +1136,7 @@ exports.verifyBrowserHostMaintenance =
         const final = await query("library.info");
         assert.equal(final.path, initial.path);
         assert.equal(
-          readJson(join(final.path, "metadata.json")).id,
+          readJson(nodePath.join(final.path, "metadata.json")).id,
           originalId,
         );
         for (const field of ["name", "icon", "mark", "accent"])
@@ -1121,9 +1154,12 @@ exports.verifyBrowserHostMaintenance =
         delete record.restoreError;
         record.restoreStage = "clean-fixtures";
         saveRecord();
-        assert.equal(dirname(owned), parent);
-        assert.match(basename(owned), /^Circe host maintenance \d+-\d+$/);
-        assert.equal(initial.path.startsWith(`${owned}${sep}`), false);
+        assert.equal(nodePath.dirname(owned), parent);
+        assert.match(
+          nodePath.basename(owned),
+          /^Circe host maintenance \d+-\d+$/,
+        );
+        assert.equal(initial.path.startsWith(`${owned}${nodePath.sep}`), false);
         for (const path of record.createdLibraries)
           await query("library.recent.remove", { path });
         rmSync(owned, { recursive: true, force: true });

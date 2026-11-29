@@ -61,6 +61,9 @@ jobs:
       - name: Package Windows installer
         run: pnpm dist:win
 
+      - name: Report package size
+        run: node apps/desktop/scripts/size-report.mjs
+
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
@@ -85,6 +88,9 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        # Pond only runs CPU sessions, so skip the CUDA and TensorRT download.
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: pnpm install --frozen-lockfile
 
       - name: Set up Turborepo Remote Cache
@@ -100,6 +106,9 @@ jobs:
 
       - name: Package Linux packages
         run: pnpm dist:linux
+
+      - name: Report package size
+        run: node apps/desktop/scripts/size-report.mjs
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
@@ -128,6 +137,9 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        # Pond only runs CPU sessions, so skip the CUDA and TensorRT download.
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: pnpm install --frozen-lockfile
 
       - name: Set up Turborepo Remote Cache
@@ -144,6 +156,9 @@ jobs:
       - name: Package Linux packages
         run: pnpm dist:linux
 
+      - name: Report package size
+        run: node apps/desktop/scripts/size-report.mjs
+
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
@@ -156,7 +171,8 @@ jobs:
           retention-days: 7
 
   macos:
-    runs-on: macos-latest
+    # icon.icon uses the Icon Composer 2.0 refractivity feature, which needs Xcode 27 actool.
+    runs-on: xcode-27
 
     steps:
       - uses: actions/checkout@v6
@@ -179,6 +195,19 @@ jobs:
         with:
           team: ${{ vars.TURBO_TEAM }}
 
+      # Posts on X, Threads and Bluesky draw through a WebAssembly build of
+      # upstream xeet with packages/render/patches/xeet applied.
+      # verify-binaries fails the pack when it is missing.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Fetch xeet and apply Pond's patches
+        run: node packages/render/scripts/fetch-xeet.mjs
+
+      - name: Build the post renderer
+        run: node packages/render/scripts/build.mjs --required
+
       # No signing identity is available to pull requests. Disabling discovery
       # keeps electron-builder from picking up a stray keychain certificate,
       # and notarization is skipped because the Apple variables are absent.
@@ -188,6 +217,9 @@ jobs:
         run: |
           pnpm exec turbo run build --filter @pond/desktop --filter @pond/extension
           pnpm --filter @pond/desktop dist:mac --publish never
+
+      - name: Report package size
+        run: node apps/desktop/scripts/size-report.mjs
 
       - name: Upload disk images
         uses: actions/upload-artifact@v7

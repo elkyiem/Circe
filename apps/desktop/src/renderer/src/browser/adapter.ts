@@ -1,16 +1,16 @@
 import { PrefsSchema } from "@pond/schema";
 import type { Query } from "@pond/schema/filters/types";
+import { isHTMLTag } from "@pond/ui/dom";
 import { agentStreamRequest } from "@shared/assistant";
-import {
-  type EnrichmentStatus,
-  HostInferenceSchema,
-} from "@shared/enrichment-contracts";
+import { HostInferenceSchema } from "@shared/enrichment-contracts";
+import type { EnrichmentStatus } from "@shared/enrichment-contracts";
 import type { QueryClient, QueryResult } from "@shared/query-contracts";
 import type { EagleImportProgress } from "@shared/saves-import-contracts";
 import type { UpdateNotice } from "@shared/update-notice";
 import { WebQueryNameSchema } from "@shared/web-contracts";
 import { WebHistorySchema } from "@shared/web-mutations";
-import { parseWebValue, type WebValue } from "@shared/web-serialization";
+import { parseWebValue } from "@shared/web-serialization";
+import type { WebValue } from "@shared/web-serialization";
 import type {
   WireJson,
   WireSessionImported,
@@ -18,6 +18,7 @@ import type {
   WireSyncAction,
   WireSyncStatusUpdate,
 } from "@shared/wire";
+import log from "electron-log/renderer";
 import { z } from "zod";
 import defaultAppIcon from "@/generated/app-icon-previews/aqua.png";
 import { version } from "../../../../package.json";
@@ -27,6 +28,7 @@ import { openBrowserCombine } from "./combine-images";
 import { createBrowserConnections } from "./connections";
 import { onBrowserEditRequest } from "./edit-requests";
 import { browserFeedback } from "./feedback";
+import type { NotificationSurface } from "./feedback";
 import { createBrowserFiles } from "./files";
 import { createBrowserInference } from "./inference";
 import { followBrowserInterfaceZoom } from "./interface-zoom";
@@ -36,6 +38,34 @@ import { createBrowserPreviews } from "./previews";
 import { installBrowserReplay } from "./replay";
 import { createBrowserWatchedFolder } from "./watched-folder";
 
+/** The host's server-sent event stream, as the adapter listens to it. */
+export interface HostEventStream {
+  addEventListener(
+    type: string,
+    listener: (event: MessageEvent<string>) => void,
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: (event: MessageEvent<string>) => void,
+  ): void;
+  close(): void;
+  onerror: ((event: Event) => void) | null;
+}
+
+/** What the visiting device provides; tests hand in a recording device instead of the network. */
+export interface BrowserDevice {
+  fetch: typeof fetch;
+  events: (url: string) => HostEventStream;
+  notifications: NotificationSurface | undefined;
+}
+
+const visitingDevice: BrowserDevice = {
+  fetch: (input, init) => fetch(input, init),
+  events: (url) => new EventSource(url),
+  notifications:
+    "Notification" in globalThis ? globalThis.Notification : undefined,
+};
+let device = visitingDevice;
 let boundLibraryId = "";
 let historyRevision = 0;
 let historySnapshot: ReturnType<typeof WebHistorySchema.parse> | null = null;
@@ -101,7 +131,7 @@ function runHistoryStep(kind: "undoStep" | "redoStep", step: string) {
 }
 
 export async function webRequest(path: string, body?: string, method = "POST") {
-  const response = await fetch(
+  const response = await device.fetch(
     `/web/${path}`,
     body === undefined
       ? {}
@@ -143,7 +173,11 @@ function unsupported(): never {
 /** Native menu and window events have no producers on the visiting device. */
 const noNativeEvents = () => () => {};
 
-export async function installBrowserAdapter(libraryId: string) {
+export async function installBrowserAdapter(
+  libraryId: string,
+  visiting: BrowserDevice = visitingDevice,
+) {
+  device = visiting;
   boundLibraryId = libraryId;
   installBrowserReplay({ request: webRequest, headers: webHeaders });
   const capabilities = z
@@ -178,6 +212,8 @@ export async function installBrowserAdapter(libraryId: string) {
   window.addEventListener("pagehide", stopZoom, { once: true });
   const eagleListeners = new Set<(event: EagleImportProgress) => void>();
   const files = createBrowserFiles({
+    fetch: visiting.fetch,
+    clipboard: () => navigator.clipboard,
     request: webRequest,
     headers: webHeaders,
     eagleProgress: (value) => {
@@ -189,6 +225,7 @@ export async function installBrowserAdapter(libraryId: string) {
   const connections = createBrowserConnections(webRequest);
   const watchedFolder = createBrowserWatchedFolder(webRequest);
   const infer = createBrowserInference({
+    fetch: visiting.fetch,
     request: webRequest,
     headers: webHeaders,
   });
@@ -196,7 +233,7 @@ export async function installBrowserAdapter(libraryId: string) {
     let result:
       | WebValue
       | QueryResult<"settings.getPrefs">
-      | QueryResult<"settings.setPrefs"> = null;
+      | QueryResult<"settings.setPrefs">;
     if (connections.handles(name))
       result = await connections.query(
         name,
@@ -229,6 +266,7 @@ export async function installBrowserAdapter(libraryId: string) {
       result = browserFeedback(
         z.record(z.string(), z.json()).parse(args[0]),
         preferences.read(),
+        visiting.notifications,
       );
     // A visiting browser cannot detect native MCP clients on its device.
     else if (name === "agent.mcpClients") result = { clients: [] };
@@ -249,10 +287,11 @@ export async function installBrowserAdapter(libraryId: string) {
         .object({ icon: z.string().nullable() })
         .safeParse(result);
       const favicon = document.querySelector('link[rel="icon"]');
-      if (identity.success && favicon instanceof HTMLLinkElement)
+      if (identity.success && isHTMLTag(favicon, "link"))
         favicon.href = identity.data.icon ?? defaultAppIcon;
     }
     /** SAFETY: the name is checked against the shared allowlist; host handlers validate inputs and retain QueryResults. Local prefs use PrefsSchema. */
+    // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- without the named result type, checking this against QueryClient exceeds TypeScript's union limit (TS2590)
     return result as QueryResult<typeof name>;
   };
   const previews = createBrowserPreviews({
@@ -264,10 +303,24 @@ export async function installBrowserAdapter(libraryId: string) {
     reduceMotion: () => preferences.read().preferences.reduceMotion,
     videoMuted: () => preferences.read().viewer.videoMuted,
     setVideoMuted: (videoMuted) =>
-      void preferences.write({ viewer: { videoMuted } }).catch(() => {}),
+      void preferences
+        .write({ viewer: { videoMuted } })
+        .catch((cause: unknown) => {
+          log.warn("Could not remember the video sound setting", cause);
+        }),
   });
   window.addEventListener("pagehide", () => previews.dispose(), { once: true });
   const api: PondApi = {
+    /** The visiting device's own language formats dates and numbers, as the desktop uses its system locale. */
+    systemLocale: navigator.language || undefined,
+    // React Scan is a desktop developer menu; the browser has no such menu to toggle it.
+    onReactScanToggle: () => () => {},
+    // Trackpad haptics come from the Mac's Force Touch hardware; a browser cannot drive them.
+    performHaptic: () => {},
+    // Chromium's decoded-image cache is not reachable from a page; the browser evicts it itself.
+    releaseDecodedImages: () => {},
+    onNotifications: (callback) => onEvent("notifications", callback),
+    onLibrarySwitch: (callback) => onEvent("library-switch", callback),
     query,
     libraryId: () => libraryId,
     onSyncAction: (callback) => {
@@ -325,11 +378,11 @@ export async function installBrowserAdapter(libraryId: string) {
     redo: () => runHistory("redo"),
     undoStep: (step) => runHistoryStep("undoStep", step),
     redoStep: (step) => runHistoryStep("redoStep", step),
-    openPreviewWindow: previews.open,
+    openPreviewWindow: (input) => previews.open(input),
     configurePreviewWindow: previews.configure,
     navigatePreviewWindow: previews.navigate,
     closePreviewWindow: previews.close,
-    pathForFile: files.pathForFile,
+    pathForFile: (file) => files.pathForFile(file),
     revealSave: async (id) => {
       location.assign(`/save/${encodeURIComponent(id)}`);
       return { ok: true };
@@ -374,12 +427,13 @@ export async function installBrowserAdapter(libraryId: string) {
     agentStream: (body, receive) => {
       const input = agentStreamRequest.parse(body);
       const controller = new AbortController();
-      void fetch("/web/agent", {
-        method: "POST",
-        headers: webHeaders(),
-        body: JSON.stringify(input),
-        signal: controller.signal,
-      })
+      void visiting
+        .fetch("/web/agent", {
+          method: "POST",
+          headers: webHeaders(),
+          body: JSON.stringify(input),
+          signal: controller.signal,
+        })
         .then(async (response) => {
           if (!response.ok)
             throw new Error(
@@ -396,13 +450,13 @@ export async function installBrowserAdapter(libraryId: string) {
             receive({ type: "data", data: Array.from(chunk.value) });
           }
         })
-        .catch((error) => {
+        .catch((cause: unknown) => {
           if (!controller.signal.aborted)
             receive({
               type: "error",
               error:
-                error instanceof Error
-                  ? error.message
+                cause instanceof Error
+                  ? cause.message
                   : "Could not read the reply.",
             });
         });
@@ -414,10 +468,12 @@ export async function installBrowserAdapter(libraryId: string) {
             name: "agent.stop",
             params: { chatId: input.chatId, requestId: input.requestId },
           }),
-        ).catch(() => {});
+        ).catch((cause: unknown) => {
+          log.warn("Could not stop the host reply", cause);
+        });
       };
     },
-    onPreviewNeighborRequested: previews.subscribe,
+    onPreviewNeighborRequested: (listener) => previews.subscribe(listener),
     onNavigate: noNativeEvents,
     onFullScreenChange: noNativeEvents,
     onNavigationSwipe: noNativeEvents,
@@ -455,22 +511,23 @@ export async function installBrowserAdapter(libraryId: string) {
   };
   window.pond = api;
   document.documentElement.dataset.runtime = "browser";
-  const events = new EventSource("/web/events");
+  const events = visiting.events("/web/events");
   function onEvent<Name extends keyof BrowserHostEvents>(
     name: Name,
     callback: (value: BrowserHostEvents[Name]) => void,
   ) {
     const receive = (event: MessageEvent<string>) => {
       /** SAFETY: the host forwards only the named, typed IPC broadcast for this event. */
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the authenticated host relays main's typed broadcast unchanged, as preload trusts IPC payloads
       callback(parseWebValue(event.data) as BrowserHostEvents[Name]);
     };
     events.addEventListener(name, receive);
     return () => events.removeEventListener(name, receive);
   }
-  events.addEventListener("prefs", (event) => {
+  events.addEventListener("prefs", (event: MessageEvent<string>) => {
     preferences.receiveHost(PrefsSchema.parse(parseWebValue(event.data)));
   });
-  events.addEventListener("history", (event) => {
+  events.addEventListener("history", (event: MessageEvent<string>) => {
     receiveHistory(WebHistorySchema.parse(parseWebValue(event.data)));
   });
   let connected = false;
@@ -484,8 +541,9 @@ export async function installBrowserAdapter(libraryId: string) {
       }),
     );
   });
-  events.addEventListener("sync", (event) => {
+  events.addEventListener("sync", (event: MessageEvent<string>) => {
     /** SAFETY: this same-origin authenticated event is emitted by toWireSyncAction on the host. */
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only toWireSyncAction on the authenticated host emits this event
     const action = parseWebValue(event.data) as WireSyncAction;
     for (const listener of syncListeners) listener(action);
   });
@@ -495,7 +553,8 @@ export async function installBrowserAdapter(libraryId: string) {
         detail: "Host disconnected · reconnecting…",
       }),
     );
-    void fetch("/web/session")
+    void visiting
+      .fetch("/web/session")
       .then((response) => {
         if (response.status === 401)
           window.dispatchEvent(
@@ -504,7 +563,9 @@ export async function installBrowserAdapter(libraryId: string) {
             }),
           );
       })
-      .catch(() => {});
+      .catch((cause: unknown) => {
+        log.warn("Could not check the host session", cause);
+      });
   };
   window.addEventListener("pagehide", () => events.close(), { once: true });
   window.addEventListener("pageshow", (event) => {
@@ -548,6 +609,7 @@ async function command<Name extends CommandName>(
     JSON.stringify({ name, ...params }),
   );
   /** SAFETY: command names select the corresponding existing host operation; WebCommandSchema validates the request. */
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the host runs the same main-process command the preload would invoke and returns its result
   return result as Awaited<ReturnType<PondApi[Name]>>;
 }
 
@@ -566,6 +628,8 @@ interface BrowserHostEvents {
   storage: StorageGuardStatusWire;
   update: UpdateNotice;
   "agent-filter": Query;
-  "agent-cite": string[];
+  "agent-cite": Array<string>;
   "agent-overlay": Parameters<Parameters<PondApi["onAgentOverlay"]>[0]>[0];
+  notifications: Parameters<Parameters<PondApi["onNotifications"]>[0]>[0];
+  "library-switch": Parameters<Parameters<PondApi["onLibrarySwitch"]>[0]>[0];
 }

@@ -1,14 +1,12 @@
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
   MCP_DETECTED_CLIENTS,
   MCP_HOST_CATALOG,
-  type McpClientStatus,
-  type McpDeeplinkHost,
-  type McpHostId,
 } from "../../../shared/mcp-hosts";
+import type { McpClientStatus, McpHostId } from "../../../shared/mcp-hosts";
 
 const McpConfigSchema = z.object({
   mcpServers: z.record(z.string(), z.unknown()),
@@ -28,11 +26,14 @@ export function mcpLaunchDescriptor(options: {
     "--mcp",
     ...(options.mockKeychain ? ["--use-mock-keychain"] : []),
   ];
-  if (!options.sandbox) return { command: options.executable, args };
-  if (options.platform === "win32")
+  if (!options.sandbox) {
+    return { command: options.executable, args };
+  }
+  if (options.platform === "win32") {
     throw new Error(
       "Sandbox MCP setup is supported on the Mac host. Use a packaged app on Windows.",
     );
+  }
   return {
     command: "/usr/bin/env",
     args: [
@@ -48,8 +49,28 @@ export function mcpLaunchDescriptor(options: {
 
 export function pondMcpSnippet(
   command = process.execPath,
-  args: string[] = ["--mcp"],
+  args: Array<string> = ["--mcp"],
+  host: McpHostId = "other",
 ) {
+  /**
+   * OpenCode 2 spawns the whole `command` array as the process argv, so `--mcp` rides along in it.
+   * A separate `args` key is ignored, which is how a headless launch ends up starting the GUI.
+   */
+  if (host === "opencode") {
+    return {
+      command,
+      args,
+      json: JSON.stringify(
+        {
+          mcp: {
+            servers: { pond: { type: "local", command: [command, ...args] } },
+          },
+        },
+        null,
+        2,
+      ),
+    };
+  }
   return {
     command,
     args,
@@ -60,7 +81,7 @@ export function pondMcpSnippet(
 export function mcpInstallUrl(
   id: McpHostId,
   command: string,
-  args: string[],
+  args: Array<string>,
 ): string | null {
   if (id === "cursor") {
     const config = Buffer.from(JSON.stringify({ command, args })).toString(
@@ -75,7 +96,7 @@ export function mcpInstallUrl(
 }
 
 export function mcpDeeplinkUrl(
-  id: McpDeeplinkHost,
+  id: "cursor" | "vscode",
   command = process.execPath,
   args = ["--mcp"],
 ): string | null {
@@ -106,8 +127,16 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/** Claude Desktop unpacks each installed `.mcpb` into a folder named after its id, which carries the bundle name. */
+async function claudeExtensionListsPond(configDir: string): Promise<boolean> {
+  const names = await readdir(join(configDir, "Claude Extensions")).catch(
+    () => [],
+  );
+  return names.some((name) => name.toLowerCase().includes("pond"));
+}
+
 /** A client's config folder exists once it has run, even before any MCP server is added. */
-export async function mcpClientStatus(): Promise<McpClientStatus[]> {
+export async function mcpClientStatus(): Promise<Array<McpClientStatus>> {
   return Promise.all(
     MCP_DETECTED_CLIENTS.map(async (id) => {
       const host = MCP_HOST_CATALOG.find((entry) => entry.id === id);
@@ -123,7 +152,11 @@ export async function mcpClientStatus(): Promise<McpClientStatus[]> {
         return { id, installed: false, connected: false };
       }
       const text = await readFile(path, "utf8").catch(() => "");
-      return { id, installed: true, connected: configListsPond(text) };
+      const connected =
+        configListsPond(text) ||
+        (id === "claude-desktop" &&
+          (await claudeExtensionListsPond(dirname(path))));
+      return { id, installed: true, connected };
     }),
   );
 }

@@ -1,21 +1,24 @@
-import { Server as HttpServer } from "node:http";
-import { type ServerType, serve } from "@hono/node-server";
+import { serve } from "@hono/node-server";
+import type { ServerType } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { API_VERSION } from "@pond/schema/api";
 import { app as electronApp } from "electron";
 import log from "electron-log/main.js";
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { DEFAULT_INGEST_PORT } from "../../shared/constants";
 import { pondMcpSnippet } from "../core/agent/mcp-hosts";
 import { LibraryTransitionError, libraryAccess } from "../core/library-access";
 import { getPrefs } from "../core/prefs";
 import { getIngestToken } from "../keychain";
 import { apiTokens } from "./api-tokens";
+import { appNavigateHandler } from "./app-navigate";
 import { createAuthLimiter, createRequireAuth } from "./auth";
 import { enqueueHandler } from "./enqueue";
 import { apiError, handleApiError } from "./errors";
 import { libraryRoutes } from "./library";
 import { libraryLocationRoutes } from "./library-locations";
+import { isLoopback } from "./loopback";
 import { operationRoutes } from "./operations";
 import { savesRoutes } from "./saves";
 import { sessionImportHandler } from "./session-import";
@@ -24,7 +27,7 @@ import { sessionPendingHandler } from "./session-pending";
 /** The CLI, Raycast and MCP send no `Origin`; browsers get extensions plus pages named in `prefs.api.allowedOrigins`. */
 export function isAllowedOrigin(
   origin: string | undefined,
-  extraAllowed: readonly string[],
+  extraAllowed: ReadonlyArray<string>,
 ): boolean {
   if (!origin || origin === "null") return false;
   if (origin.startsWith("chrome-extension://")) return true;
@@ -40,27 +43,21 @@ export function isAllowedOrigin(
   return false;
 }
 
-function isLoopback(address: string | undefined): boolean {
-  return (
-    address === "127.0.0.1" ||
-    address === "::1" ||
-    address === "::ffff:127.0.0.1"
-  );
-}
-
 const authLimiter = createAuthLimiter();
+
+const libraryGate: MiddlewareHandler = async (c, next) => {
+  try {
+    await libraryAccess.run(next);
+  } catch (error) {
+    if (error instanceof LibraryTransitionError)
+      return apiError(c, "library_unavailable", error.message);
+    throw error;
+  }
+};
 
 function buildApp(): Hono {
   const api = new Hono();
-  api.use("*", async (c, next) => {
-    try {
-      await libraryAccess.run(next);
-    } catch (error) {
-      if (error instanceof LibraryTransitionError)
-        return apiError(c, "library_unavailable", error.message);
-      throw error;
-    }
-  });
+  api.use("*", libraryGate);
 
   api.use("*", async (c, next) => {
     const origin = c.req.header("origin");
@@ -104,12 +101,14 @@ function buildApp(): Hono {
     remoteAddress: (c) => getConnInfo(c).remote.address,
   });
 
+  api.use("/api/v2/app/navigate", requireAuth);
   api.use("/api/v2/enqueue", requireAuth);
   api.use("/api/v2/saves/*", requireAuth);
   api.use("/api/v2/library/*", requireAuth);
   api.use("/api/v2/operations/*", requireAuth);
   api.use("/api/v2/session/*", requireAuth);
 
+  api.post("/api/v2/app/navigate", appNavigateHandler);
   api.post("/api/v2/enqueue", enqueueHandler);
   api.route("/api/v2/saves", savesRoutes());
   api.route("/api/v2/library", libraryRoutes());
@@ -158,7 +157,9 @@ export async function startHttpServer(
       new Promise<void>((resolve, reject) => {
         nodeServer.close((err) => (err ? reject(err) : resolve()));
         /** `close()` waits for open connections, so a held request would block quitting. */
-        if (nodeServer instanceof HttpServer) nodeServer.closeAllConnections();
+        if ("closeAllConnections" in nodeServer) {
+          nodeServer.closeAllConnections();
+        }
       }),
   };
 }

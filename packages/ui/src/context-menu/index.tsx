@@ -4,7 +4,8 @@ import { clsx as cn } from "clsx";
 import { Checkbox } from "../checkbox";
 import { Keyboard } from "../keyboard";
 import { Menu } from "../menu";
-import { type MenuItemSpec, renderMenuSpec } from "../menu/items";
+import { renderMenuSpec } from "../menu/items";
+import type { MenuItemSpec } from "../menu/items";
 import styles from "./styles.module.css";
 
 function Root(props: Base.Root.Props) {
@@ -106,13 +107,17 @@ function RadioItem({ className, ...props }: Base.RadioItem.Props) {
 
 function RadioItemIndicator({
   className,
+  keepMounted = true,
   ...props
 }: Base.RadioItemIndicator.Props) {
   return (
     <Base.RadioItemIndicator
-      className={cn(styles.indicator, className)}
+      keepMounted={keepMounted}
+      className={cn(styles["check-indicator"], className)}
       {...props}
-    />
+    >
+      <IconCheck size={14} aria-hidden />
+    </Base.RadioItemIndicator>
   );
 }
 
@@ -137,7 +142,7 @@ function CheckboxItemIndicator({
         className={cn(styles["check-indicator"], className)}
         {...props}
       >
-        <IconCheck size={12} aria-hidden />
+        <IconCheck size={14} aria-hidden />
       </Base.CheckboxItemIndicator>
     );
   }
@@ -167,7 +172,7 @@ function SubmenuTrigger({ className, ...props }: Base.SubmenuTrigger.Props) {
   );
 }
 
-function Items({ items }: { items: MenuItemSpec[] }) {
+function Items({ items }: { items: Array<MenuItemSpec> }) {
   return (
     <>
       {renderMenuSpec(items, {
@@ -177,6 +182,9 @@ function Items({ items }: { items: MenuItemSpec[] }) {
         ItemKeyboard,
         CheckboxItem,
         CheckboxItemIndicator,
+        RadioGroup,
+        RadioItem,
+        RadioItemIndicator,
         LinkItem,
         Separator,
         Group,

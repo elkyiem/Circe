@@ -1,4 +1,4 @@
-import { IconArrowRotateClockwise, IconGrid } from "@pond/icons";
+import { IconGrid, IconRefresh } from "@pond/icons";
 import { viewAccountItems } from "@/features/library";
 import { sourcesSelection } from "@/features/sources/state/sources-selection";
 import { SelectionBar } from "@/shared/components/selection-bar";
@@ -20,7 +20,7 @@ export function SourceSelectionBar() {
     <SelectionBar.Root
       label="Selected Sources"
       count={rows.length}
-      onClear={sourcesSelection.clear}
+      onClear={() => sourcesSelection.clear()}
     >
       <SelectionBar.Action
         label="Show Saved Items"
@@ -36,7 +36,7 @@ export function SourceSelectionBar() {
           for (const row of fetchable) void window.pond.syncRunNow(row.id);
         }}
       >
-        <IconArrowRotateClockwise />
+        <IconRefresh />
       </SelectionBar.Action>
     </SelectionBar.Root>
   );

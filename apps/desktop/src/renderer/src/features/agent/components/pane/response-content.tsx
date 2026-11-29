@@ -6,14 +6,14 @@ import type {
 import { assistant } from "@/features/agent/state/assistant";
 import { openSave } from "@/features/saves/navigation";
 import { AssistantResponse } from "./assistant-response";
-import { ConsultedSaves } from "./consulted-saves";
 import { KoiQuestion } from "./question";
 import { ResponseError } from "./response-error";
 import { ChangeReview } from "./review";
+import { SaveCards } from "./save-cards";
 
 export function inferredLookupResult(
   content: string,
-  sources: AssistantSource[],
+  sources: Array<AssistantSource>,
 ) {
   if (sources.length < 2) return null;
   const lines = content
@@ -21,8 +21,10 @@ export function inferredLookupResult(
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
-  if (lines.length < 2) return null;
-  const references: number[] = [];
+  if (lines.length < 2) {
+    return null;
+  }
+  const references: Array<number> = [];
   for (const line of lines) {
     if (!/^(?:(?:\d+[.)]|[-*+])\s+)?\[\d+\]/.test(line)) return null;
     const matches = [...line.matchAll(/\[(\d+)\](?:\(#save-(\d+)\))?/g)];
@@ -54,9 +56,9 @@ export function ResponseExtras({
   questionAnswer?: string;
   questionDisabled: boolean;
   provider: AssistantProvider;
-  attachedIds: string[];
+  attachedIds: Array<string>;
   busy: boolean;
-  attach: (sources: AssistantSource[]) => void;
+  attach: (sources: Array<AssistantSource>) => void;
   onAnswer?: (answer: string) => Promise<void>;
 }) {
   const sources = message.metadata?.sources ?? [];
@@ -69,11 +71,12 @@ export function ResponseExtras({
   const changed = new Set(
     (message.metadata?.changes ?? []).map((change) => change.saveId),
   );
-  const unchanged = (ids: string[]) => ids.filter((id) => !changed.has(id));
+  const unchanged = (ids: Array<string>) =>
+    ids.filter((id) => !changed.has(id));
   return (
     <>
       {results.map((result) => (
-        <ConsultedSaves
+        <SaveCards
           key={result.title}
           sources={sources}
           saveIds={unchanged(result.saveIds)}
@@ -86,6 +89,7 @@ export function ResponseExtras({
         <KoiQuestion
           question={message.metadata.question.question}
           options={message.metadata.question.options}
+          recommended={message.metadata.question.recommended}
           answered={questionAnswer}
           disabled={questionDisabled}
           onAnswer={async (answer) => {
@@ -108,7 +112,7 @@ export function ResponseExtras({
         <ResponseError error={message.metadata.error} />
       ) : null}
       {sources.length && !results.length ? (
-        <ConsultedSaves
+        <SaveCards
           sources={sources}
           saveIds={unchanged(sources.map((source) => source.id))}
           attachedIds={attachedIds}

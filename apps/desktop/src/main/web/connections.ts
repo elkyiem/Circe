@@ -10,6 +10,12 @@ import { createBrowserPairing } from "./pairing";
 type Request = z.infer<typeof BrowserConnectionsRequestSchema>;
 type Sessions = ReturnType<typeof createWebSessions>;
 
+function scopeOrigin(scope: string) {
+  const origin = scope.split("\0")[0];
+  if (!origin) throw new Error("Missing connection origin.");
+  return origin;
+}
+
 export function createWebConnections(options: {
   sessions: Sessions;
   origin: string;
@@ -20,11 +26,6 @@ export function createWebConnections(options: {
   const pairing = createBrowserPairing(options.now);
   let closed = false;
   const nativeScope = () => `${options.origin}\0${options.libraryId()}`;
-  function scopeOrigin(scope: string) {
-    const origin = scope.split("\0")[0];
-    if (!origin) throw new Error("Missing connection origin.");
-    return origin;
-  }
   function assertOpen() {
     if (closed || sessions.isClosed() || !libraryAccess.isOpen())
       throw new Error("Circé is reopening. Try again shortly.");

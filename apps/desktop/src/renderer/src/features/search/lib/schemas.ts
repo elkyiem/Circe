@@ -1,26 +1,27 @@
+import { QuerySchema } from "@pond/schema/filters";
 import { z } from "zod";
 
+/** Hand-written links like `/?q=2024` arrive JSON-parsed, so a numeric value is still text. */
+export const searchText = z
+  .union([z.string(), z.number()])
+  .transform(String)
+  .optional()
+  .catch(undefined);
+
+/** Search params every Library route shares: the open Save and what narrows the grid. */
 export const librarySearchSchema = z.looseObject({
-  q: z.string().optional(),
-  view: z.enum(["waterfall", "grid", "justified"]).optional(),
-  sort: z
-    .enum([
-      "savedAt",
-      "createdAt",
-      "title",
-      "fileSize",
-      "fileCount",
-      "dimensions",
-      "creator",
-      "source",
-      "type",
-    ])
-    .optional(),
-  dir: z.enum(["asc", "desc"]).optional(),
-  capture: z.literal("1").optional(),
-  url: z.string().optional(),
+  save: searchText,
+  q: searchText,
+  filters: QuerySchema.optional().catch(undefined),
+  semantic: searchText,
+  sort: z.string().optional().catch(undefined),
+  dir: z.enum(["asc", "desc"]).optional().catch(undefined),
+  scope: z.literal("all").optional().catch(undefined),
 });
 
-export function listBaseFromPath(pathname: string): string {
-  return pathname.replace(/\/save\/[^/]+\/?$/, "").replace(/\/+$/, "") || "/";
-}
+/** Query-string forms older builds and the main process used before collections had paths. */
+export const legacyIndexSearchSchema = z.looseObject({
+  folder: searchText,
+  view: searchText,
+  inbox: z.unknown().optional(),
+});

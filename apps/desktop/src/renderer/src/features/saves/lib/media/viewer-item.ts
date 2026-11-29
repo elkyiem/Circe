@@ -1,3 +1,4 @@
+import { posterIsCrossFile } from "@shared/poster-policy";
 import {
   ARTICLE_KIND,
   isAuxiliaryKind,
@@ -9,10 +10,8 @@ import {
   THUMBNAIL_KIND,
 } from "@shared/save-file-names";
 import { buildPondUrl } from "@/features/saves/lib/media/url";
-import {
-  type ViewerCapability,
-  viewerCapabilityFor,
-} from "@/features/saves/lib/media/viewer-capability";
+import { viewerCapabilityFor } from "@/features/saves/lib/media/viewer-capability";
+import type { ViewerCapability } from "@/features/saves/lib/media/viewer-capability";
 import type { Save } from "@/features/saves/types";
 import type { ResolvedTheme } from "@/shared/hooks/use-resolved-theme";
 
@@ -22,6 +21,8 @@ export interface ViewerItem {
   url: string;
   capability: ViewerCapability;
   posterUrl?: string;
+  /** Cross-file posters are covers, not frames; the viewer must not paint them as video frames. */
+  posterIsCrossFile?: boolean;
 }
 
 interface ViewerItemOptions {
@@ -31,7 +32,7 @@ interface ViewerItemOptions {
 export function buildViewerItems(
   save: Save,
   options: ViewerItemOptions = {},
-): ViewerItem[] {
+): Array<ViewerItem> {
   const posters = save.files.filter((file) => file.kind === "poster");
   let videoIndex = 0;
 
@@ -49,7 +50,12 @@ export function buildViewerItems(
     if (capability.surface === "temporal") {
       const poster = posters[videoIndex] ?? posters[0];
       videoIndex += 1;
-      if (poster) item.posterUrl = buildPondUrl(save.id, poster);
+      if (poster) {
+        item.posterUrl = buildPondUrl(save.id, poster);
+        if (posterIsCrossFile(poster, save.source)) {
+          item.posterIsCrossFile = true;
+        }
+      }
     }
 
     return [item];

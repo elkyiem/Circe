@@ -223,7 +223,9 @@ for (let attempt = 0; attempt < 100; attempt++) {
     params: { id: conversion.id },
   });
   if (converted.status !== "running") break;
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 100);
+  });
 }
 assert.equal(converted.status, "complete", converted.error);
 assert.ok(converted.download);

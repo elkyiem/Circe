@@ -6,15 +6,16 @@ import {
 } from "@dnd-kit/sortable";
 import { IconPlus } from "@pond/icons";
 import type { SavedView } from "@pond/schema/db";
-import { EMPTY_QUERY, type Query } from "@pond/schema/filters/types";
+import { EMPTY_QUERY } from "@pond/schema/filters/types";
+import type { Query } from "@pond/schema/filters/types";
 import { Menu, Sidebar } from "@pond/ui";
-import { useRouterState } from "@tanstack/react-router";
 import { useSelector } from "@tanstack/react-store";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   combineQueries,
   inheritedQueryFor,
 } from "@/features/library/lib/smart-folders";
+import { enterAll } from "@/features/library/operations/enter-folder";
 import { useFolders } from "@/features/library/state/folders";
 import { useLibraryNav } from "@/features/library/state/library-chrome";
 import {
@@ -30,18 +31,15 @@ import {
   useRevealSidebarSection,
 } from "@/features/settings";
 import { useTagGroups, useTags } from "@/features/tags";
+import { newRule } from "@/shared/components/conditions-editor";
+import { ruleChoices } from "@/shared/components/conditions-editor/choices";
 import { SIDEBAR_SORTABLE_SCREEN_READER_INSTRUCTIONS } from "@/shared/lib/dnd-kit";
-import { activeLibraryDestination } from "@/shared/lib/library-nav";
 import { usePrefs } from "@/shared/state/prefs";
 import { useOrganizationTree } from "../../hooks/use-organization-tree";
-import { resetFilters, setQuery } from "../../state/view-store";
-import { selectLibraryNav } from "../folder-sidebar/navigation";
 import { SmartFolderEntry } from "./entry";
 import { creationItems, quickAccessIdsFor } from "./menu-items";
 import { smartFolderRows, smartFolderSortableIds } from "./reorder";
 import { RuleDialog } from "./rule-dialog";
-import { newRule } from "./rule-editor";
-import { ruleChoices } from "./rule-editor/choices";
 import type { EditorRequest } from "./types";
 import { useSmartFolderDrag } from "./use-smart-folder-drag";
 
@@ -50,19 +48,9 @@ async function countMatches(query: Query): Promise<number> {
   return result.count;
 }
 
-export function SmartFoldersSection({
-  onSelect,
-  active = true,
-}: {
-  onSelect: () => void;
-  active?: boolean;
-}) {
+export function SmartFoldersSection({ active = true }: { active?: boolean }) {
   const views = useSavedViews();
-  const nav = useLibraryNav();
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
-  const destination = activeLibraryDestination(pathname, nav);
+  const destination = useLibraryNav();
   const activeViewId = useActiveViewId();
   const [presentations] = usePrefs("savedViewViews");
   const [sidebar] = usePrefs("sidebar");
@@ -83,32 +71,28 @@ export function SmartFoldersSection({
   const editingViewId = useEditingSavedViewId();
   useRevealSidebarSection("smartFolders", editingViewId !== null);
   const editorRequest = useSavedViewEditorRequest();
-  const handledEditorRequest = useRef(0);
-  useEffect(() => {
-    if (
-      editorRequest.token === 0 ||
-      editorRequest.token === handledEditorRequest.current
-    )
-      return;
-    handledEditorRequest.current = editorRequest.token;
+  const [handledEditorToken, setHandledEditorToken] = useState(0);
+  if (editorRequest.token !== 0 && editorRequest.token !== handledEditorToken) {
+    setHandledEditorToken(editorRequest.token);
     if (editorRequest.mode === "edit") {
       const view = views.find((entry) => entry.id === editorRequest.viewId);
-      if (view) setEditor({ mode: "edit", view });
-      return;
+      if (view) {
+        setEditor({ mode: "edit", view });
+      }
+    } else {
+      setOpen(true);
+      setEditor({
+        mode: "create",
+        kind: editorRequest.kind,
+        parentId: editorRequest.parentId,
+      });
     }
-    setOpen(true);
-    setEditor({
-      mode: "create",
-      kind: editorRequest.kind,
-      parentId: editorRequest.parentId,
-      onSaved: onSelect,
-    });
-  }, [editorRequest, views, onSelect]);
+  }
   const childrenByParent = useMemo(() => {
     const groups = new Set(
       views.filter((view) => view.kind === "group").map((view) => view.id),
     );
-    const children = new Map<string | null, SavedView[]>();
+    const children = new Map<string | null, Array<SavedView>>();
     for (const view of views) {
       const parentId =
         view.parentId && groups.has(view.parentId) ? view.parentId : null;
@@ -118,16 +102,13 @@ export function SmartFoldersSection({
     }
     return children;
   }, [views]);
-  const organization = useOrganizationTree(
+  const { root: treeRoot, ...organization } = useOrganizationTree(
     views,
     (ids) => {
       if (ids.length === 1 && ids[0]) {
         savedViews.select(ids[0]);
-        onSelect();
       } else if (ids.length > 1) {
-        resetFilters();
-        selectLibraryNav({ kind: "all" });
-        setQuery({
+        enterAll({
           combinator: "or",
           rules: views
             .filter((view) => ids.includes(view.id))
@@ -135,7 +116,6 @@ export function SmartFoldersSection({
               combineQueries([inheritedQueryFor(view, views), view.query]),
             ),
         });
-        onSelect();
       }
     },
     destination,
@@ -158,12 +138,9 @@ export function SmartFoldersSection({
   const items = () =>
     creationItems(
       null,
-      () => {
-        setOpen(true);
-        onSelect();
-      },
+      () => setOpen(true),
       setEditor,
-      savedViews.startEditing,
+      (id) => savedViews.startEditing(id),
     );
 
   const editorDialog = editor ? (
@@ -233,7 +210,7 @@ export function SmartFoldersSection({
             strategy={verticalListSortingStrategy}
           >
             <Sidebar.CollapsibleGroupContent
-              ref={organization.root}
+              ref={treeRoot}
               role="tree"
               aria-label="Smart Folders"
               aria-multiselectable
@@ -248,11 +225,10 @@ export function SmartFoldersSection({
                   views={views}
                   childrenByParent={childrenByParent}
                   activeId={active ? activeViewId : null}
-                  onSelect={onSelect}
                   depth={0}
                   editingViewId={editingViewId}
                   onFinishRenaming={() => savedViews.finishEditing()}
-                  onStartRenaming={savedViews.startEditing}
+                  onStartRenaming={(id) => savedViews.startEditing(id)}
                   openEditor={setEditor}
                   presentations={presentations}
                   quickAccessIds={quickAccessIds}
@@ -264,6 +240,22 @@ export function SmartFoldersSection({
             </Sidebar.CollapsibleGroupContent>
           </SortableContext>
         </DndContext>
+        {open && views.length === 0 ? (
+          <Sidebar.Item
+            onClick={() =>
+              setEditor({
+                mode: "create",
+                kind: "smart_folder",
+                parentId: null,
+              })
+            }
+          >
+            <Sidebar.Icon>
+              <IconPlus />
+            </Sidebar.Icon>
+            <Sidebar.ItemLabel>New Smart Folder</Sidebar.ItemLabel>
+          </Sidebar.Item>
+        ) : null}
       </Sidebar.CollapsibleGroup>
       {editorDialog}
     </>
@@ -275,7 +267,7 @@ function SmartFolderEditor({
   onClose,
 }: {
   request: EditorRequest;
-  views: SavedView[];
+  views: Array<SavedView>;
   onClose: () => void;
 }) {
   const libraryRevision = useSelector(savesStore, (state) => state.revision);
@@ -315,16 +307,16 @@ function SmartFolderEditor({
       count={countMatches}
       onClose={onClose}
       onSave={async (name, query) => {
-        if (request.mode === "edit")
+        if (request.mode === "edit") {
           await savedViews.edit(request.view.id, name, query);
-        else {
+        } else {
           await savedViews.create({
             name,
             query,
             kind: request.kind,
             parentId: request.parentId,
           });
-          request.onSaved();
+          request.onSaved?.();
         }
       }}
     />

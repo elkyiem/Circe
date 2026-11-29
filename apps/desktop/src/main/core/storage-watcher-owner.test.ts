@@ -14,24 +14,28 @@ function setup(snapshot = async () => ({ pondBytes: 1024 ** 3 })) {
     maxLibraryGb: 1,
     watchIntervalMinutes: 1,
   };
-  const published: StorageGuardStatus[] = [];
-  const pauseSync = vi.fn();
-  const warn = vi.fn();
-  const read = vi.fn(snapshot);
+  const published: Array<StorageGuardStatus> = [];
+  const warnings: Array<Error> = [];
+  const calls = { pauseSync: 0, read: 0, warnings };
   const owner = createStorageWatcher({
     preferences: async () => preferences,
-    snapshot: read,
+    snapshot: () => {
+      calls.read++;
+      return snapshot();
+    },
     publish: (value) => published.push(value),
-    pauseSync,
-    warn,
+    pauseSync: () => {
+      calls.pauseSync++;
+    },
+    warn: (error) => {
+      calls.warnings.push(error);
+    },
   });
   owners.push(owner);
   return {
     owner,
     published,
-    pauseSync,
-    warn,
-    read,
+    calls,
     configure(patch: Partial<typeof preferences>) {
       preferences = { ...preferences, ...patch };
       return owner.apply();
@@ -56,9 +60,9 @@ it("publishes without a visible desktop and applies changed limits immediately",
   const test = setup();
   await test.configure({ action: "pauseSync" });
   expect(test.owner.syncBlocked()).toBe(true);
-  expect(test.pauseSync).toHaveBeenCalledTimes(1);
+  expect(test.calls.pauseSync).toBe(1);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(test.pauseSync).toHaveBeenCalledTimes(1);
+  expect(test.calls.pauseSync).toBe(1);
   expect(test.published.at(-1)?.state).toBe("exceeded");
   await test.configure({ maxLibraryGb: 2 });
   expect(test.owner.syncBlocked()).toBe(false);
@@ -68,9 +72,9 @@ it("publishes without a visible desktop and applies changed limits immediately",
   await test.configure({ guardsEnabled: false });
   expect(test.owner.videoBlocked()).toBe(false);
   expect(test.published.at(-1)?.capBytes).toBeNull();
-  const reads = test.read.mock.calls.length;
+  const reads = test.calls.read;
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(test.read).toHaveBeenCalledTimes(reads);
+  expect(test.calls.read).toBe(reads);
 });
 
 it("drains a snapshot before transition and suppresses its stale guard decision", async () => {
@@ -79,12 +83,14 @@ it("drains a snapshot before transition and suppresses its stale guard decision"
   const applying = test.configure({ action: "pauseSync" });
   await vi.advanceTimersByTimeAsync(0);
   let transitioned = false;
+  let pausesAtTransition = -1;
+  let publishedAtTransition: Array<StorageGuardStatus> | null = null;
   const transition = libraryAccess.transition({
     prepare: () => test.owner.stop(),
     operation: async () => {
       transitioned = true;
-      expect(test.pauseSync).not.toHaveBeenCalled();
-      expect(test.published).toEqual([]);
+      pausesAtTransition = test.calls.pauseSync;
+      publishedAtTransition = [...test.published];
     },
     keepClosed: () => false,
   });
@@ -93,6 +99,8 @@ it("drains a snapshot before transition and suppresses its stale guard decision"
   pending.resolve({ pondBytes: 1024 ** 3 });
   await Promise.all([applying, transition]);
   expect(transitioned).toBe(true);
+  expect(pausesAtTransition).toBe(0);
+  expect(publishedAtTransition).toEqual([]);
 });
 
 it("does not overlap slow ticks or let an older configuration publish after a newer one", async () => {
@@ -125,7 +133,7 @@ it("retains the last committed status on measurement failure and retries later",
   expect(test.owner.state().state).toBe("warn");
   fail = true;
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(test.warn).toHaveBeenCalledTimes(1);
+  expect(test.calls.warnings).toHaveLength(1);
   expect(test.owner.state().state).toBe("warn");
   fail = false;
   await vi.advanceTimersByTimeAsync(60_000);
@@ -144,5 +152,5 @@ it("permanent shutdown drains pending work and prevents a late restart", async (
   expect(test.published).toEqual([]);
   expect(test.owner.syncBlocked()).toBe(false);
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(test.read).toHaveBeenCalledTimes(1);
+  expect(test.calls.read).toBe(1);
 });

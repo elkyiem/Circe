@@ -8,13 +8,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inverse, type Transaction } from "@pond/schema/tx";
+import { inverse } from "@pond/schema/tx";
+import type { Transaction } from "@pond/schema/tx";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LibraryIntegrityRuntime, RepairSave } from "./library-integrity";
 import { createLibraryRepairService } from "./library-repairs";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 
 afterEach(async () => {
   await Promise.all(
@@ -38,7 +39,7 @@ async function applySaveFiles(
 }
 
 function createFixture() {
-  let now = 1_000;
+  let now = 1000;
   let libraryId = "pond-a";
   let root = "/library-a";
   const runtime: LibraryIntegrityRuntime = {
@@ -50,7 +51,7 @@ function createFixture() {
         source: "web",
         sourceId: "empty",
         url: "https://example.com/empty",
-        files: [],
+        files: [{ kind: "image", path: "missing.png", size: 4, sha256: "sha" }],
       },
     ],
     getSave: async () => null,
@@ -127,11 +128,11 @@ describe("Library repair previews", () => {
       source: "web",
       sourceId: "empty",
       url: "https://example.com/empty",
-      files: [],
+      files: [{ kind: "image", path: "missing.png", size: 4, sha256: "sha" }],
       deletedAt: null,
     };
-    const committed: Transaction[][] = [];
-    const undo: Transaction[][] = [];
+    const committed: Array<Array<Transaction>> = [];
+    const undo: Array<Array<Transaction>> = [];
     const runtime: LibraryIntegrityRuntime = {
       root: () => "/library",
       listSaves: async () => [row],
@@ -146,7 +147,7 @@ describe("Library repair previews", () => {
       readInfo: async () => ({ status: "missing" }),
     };
     const service = createLibraryRepairService({
-      now: () => 1_000,
+      now: () => 1000,
       libraryId: () => "pond",
       root: () => "/library",
       integrityRuntime: runtime,
@@ -177,6 +178,103 @@ describe("Library repair previews", () => {
       skipped: 0,
       undoRecorded: true,
     });
+  });
+
+  it("doesn't offer Trash for a Save whose source format has no original file", async () => {
+    const row: RepairSave = {
+      id: "repo-save",
+      title: "Repository Save",
+      source: "github",
+      sourceId: "repo",
+      url: "https://github.com/example/repo",
+      files: [
+        { kind: "article", path: "repo.html", size: 4, sha256: "article" },
+        { kind: "avatar", path: "avatar.png", size: 4, sha256: "avatar" },
+      ],
+      deletedAt: null,
+    };
+    const service = createLibraryRepairService({
+      now: () => 1000,
+      libraryId: () => "pond",
+      root: () => "/library",
+      integrityRuntime: {
+        root: () => "/library",
+        listSaves: async () => [row],
+        getSave: async () => row,
+        inspectPayload: async () => ({
+          ok: true,
+          size: 4,
+          sha256: "sha",
+          reason: "ok",
+        }),
+        canRenderThumbnail: async () => false,
+        readInfo: async () => ({ status: "missing" }),
+      },
+      commit: async () => {},
+      recordUndo: () => {},
+      repairMetadata: async () => {},
+    });
+
+    const preview = await service.preview({ kind: "invalid-content" });
+
+    expect(preview.issues).toEqual([]);
+    expect(preview.confirmation.movesToTrash).toBe(false);
+  });
+
+  it("moves Eagle preview duplicates to Trash and skips one whose original left", async () => {
+    const preview: RepairSave = {
+      id: "preview-save",
+      title: "Sunset_thumbnail",
+      source: "local",
+      sourceId: "eagle-preview",
+      url: "pond:local/preview-save",
+      files: [],
+      deletedAt: null,
+    };
+    let original: { id: string; title: string } | null = {
+      id: "original-save",
+      title: "Sunset",
+    };
+    const committed: Array<Array<Transaction>> = [];
+    const runtime: LibraryIntegrityRuntime = {
+      root: () => "/library",
+      listSaves: async () => [preview],
+      getSave: async () => preview,
+      inspectPayload: async () => ({
+        ok: true,
+        size: 1,
+        sha256: null,
+        reason: "ok",
+      }),
+      canRenderThumbnail: async () => true,
+      readInfo: async () => ({ status: "missing" }),
+      eaglePreviewOriginal: async () => original,
+    };
+    const service = createLibraryRepairService({
+      now: () => 1000,
+      libraryId: () => "pond",
+      root: () => "/library",
+      integrityRuntime: runtime,
+      commit: async (transactions) => {
+        committed.push(transactions);
+      },
+      recordUndo: () => {},
+      repairMetadata: async () => {},
+    });
+
+    const first = await service.preview({ kind: "eagle-previews" });
+    expect(first.confirmation.movesToTrash).toBe(true);
+    await service.apply({ token: first.token });
+    expect(committed).toMatchObject([
+      [{ kind: "trash", model: "save", id: "preview-save" }],
+    ]);
+
+    const second = await service.preview({ kind: "eagle-previews" });
+    original = null;
+    await expect(service.apply({ token: second.token })).rejects.toThrow(
+      "changed",
+    );
+    expect(committed).toHaveLength(1);
   });
 
   it("replaces a damaged PNG thumbnail without orphaning it and restores it on Undo", async () => {
@@ -219,7 +317,7 @@ describe("Library repair previews", () => {
         },
       ],
     };
-    const committed: Transaction[][] = [];
+    const committed: Array<Array<Transaction>> = [];
     const runtime: LibraryIntegrityRuntime = {
       root: () => root,
       listSaves: async () => [row],
@@ -234,7 +332,7 @@ describe("Library repair previews", () => {
       readInfo: async () => ({ status: "missing" }),
     };
     const service = createLibraryRepairService({
-      now: () => 1_000,
+      now: () => 1000,
       libraryId: () => "pond",
       root: () => root,
       integrityRuntime: runtime,

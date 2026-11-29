@@ -25,7 +25,8 @@ import {
 import { getGlobalDb } from "../../db";
 import { getIngestToken, rotateIngestToken } from "../../keychain";
 import { syncShellChrome } from "../../window";
-import { type QueryHandlerMap, query } from "./params";
+import { query } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 const ExternalSourceParam = z.enum(EXTERNAL_SOURCE_IDS);
 
@@ -64,6 +65,7 @@ const ImageDownloadPatchSchema = z.object({
   preserveMetadata: z.boolean().optional().catch(undefined),
   maxFileSizeMb: z.number().nullable().optional().catch(undefined),
   splitPosts: z.boolean().optional().catch(undefined),
+  splitMinMedia: z.number().optional().catch(undefined),
   source: ExternalSourceParam.optional(),
 });
 
@@ -101,8 +103,7 @@ export const settingsQueries = {
     if (rows[0]) {
       return { ...rows[0], ...downloads };
     }
-    await db
-      .insert(settingsTable)
+    db.insert(settingsTable)
       .values({
         id: "singleton",
         videoDownload: DEFAULT_VIDEO_DOWNLOAD,
@@ -161,13 +162,11 @@ export const settingsQueries = {
 
   async "settings.setOnboarded"() {
     const db = await getGlobalDb();
-    await db
-      .insert(settingsTable)
+    db.insert(settingsTable)
       .values({ id: "singleton" })
       .onConflictDoNothing()
       .run();
-    await db
-      .update(settingsTable)
+    db.update(settingsTable)
       .set({ onboarded: true, updatedAt: new Date() })
       .where(eq(settingsTable.id, "singleton"))
       .run();
@@ -194,9 +193,8 @@ export const settingsQueries = {
     async (params): Promise<QueryResult<"settings.setPrefs">> => {
       const next = await setPrefs(params);
       if ("storage" in params) {
-        const { applyStorageWatcherPrefs } = await import(
-          "../../core/storage-watcher"
-        );
+        const { applyStorageWatcherPrefs } =
+          await import("../../core/storage-watcher");
         await applyStorageWatcherPrefs();
       }
       if ("preferences" in params) await syncShellChrome();

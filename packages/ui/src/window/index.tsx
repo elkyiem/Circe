@@ -1,17 +1,15 @@
 import { createParts } from "@ui-sdk/react/primitive";
 import { clsx as cn } from "clsx";
-import {
-  type ComponentPropsWithoutRef,
-  type ReactNode,
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useState,
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
+import type {
+  ComponentProps,
+  ComponentPropsWithoutRef,
+  ReactNode,
 } from "react";
 import { Tooltip } from "../tooltip";
-import { useWindow, WindowContext, type WindowEdge } from "./context";
-import { type WindowSide, windowHandle } from "./handle";
+import { useWindow, WindowContext } from "./context";
+import { windowHandle } from "./handle";
+import type { WindowSide } from "./handle";
 import styles from "./styles.module.css";
 
 const { Root: HandleRoot } = createParts(windowHandle, { root: "div" });
@@ -19,44 +17,24 @@ const { Root: HandleRoot } = createParts(windowHandle, { root: "div" });
 interface RootProps extends ComponentPropsWithoutRef<"div"> {
   leftOpen?: boolean;
   rightOpen?: boolean;
+  /** Skips the column animation for one layout change, like a navigation that adds or removes a column. */
+  instant?: boolean;
+  /** `island` rounds Panes and insets it from the window edges. */
+  surface?: "flush" | "island";
 }
 
 function Root({
   className,
   children,
-  leftOpen,
-  rightOpen,
+  leftOpen = false,
+  rightOpen = false,
+  instant = false,
+  surface = "flush",
   ...props
 }: RootProps) {
-  const [state, setState] = useState<Record<WindowEdge, boolean>>({
-    top: false,
-    left: false,
-    right: false,
-    bottom: false,
-  });
-
-  const setOpen = useCallback((edge: WindowEdge, open: boolean) => {
-    setState((prev) =>
-      prev[edge] === open ? prev : { ...prev, [edge]: open },
-    );
-  }, []);
-
-  const resolvedState = useMemo(
-    () => ({
-      ...state,
-      left: leftOpen ?? state.left,
-      right: rightOpen ?? state.right,
-    }),
-    [state, leftOpen, rightOpen],
-  );
-  const actions = useMemo(() => ({ setOpen }), [setOpen]);
   const value = useMemo(
-    () => ({
-      state: resolvedState,
-      actions,
-      meta: {},
-    }),
-    [resolvedState, actions],
+    () => ({ state: { left: leftOpen, right: rightOpen } }),
+    [leftOpen, rightOpen],
   );
 
   return (
@@ -64,10 +42,10 @@ function Root({
       <div
         className={cn(styles.root, className)}
         data-slot="window"
-        data-top-open={resolvedState.top || undefined}
-        data-left-open={resolvedState.left || undefined}
-        data-right-open={resolvedState.right || undefined}
-        data-bottom-open={resolvedState.bottom || undefined}
+        data-left-open={leftOpen || undefined}
+        data-right-open={rightOpen || undefined}
+        data-instant={instant || undefined}
+        data-surface={surface === "island" ? surface : undefined}
         {...props}
       >
         {children}
@@ -76,80 +54,100 @@ function Root({
   );
 }
 
-function useEdgeOpen(edge: WindowEdge, open: boolean) {
-  const {
-    actions: { setOpen },
-  } = useWindow();
-  useLayoutEffect(() => {
-    setOpen(edge, open);
-    return () => {
-      setOpen(edge, false);
-    };
-  }, [setOpen, edge, open]);
-}
+type ToolbarProps = ComponentPropsWithoutRef<"div">;
 
-interface TopProps extends ComponentPropsWithoutRef<"header"> {
-  open?: boolean;
-}
-
-function Top({ className, open = true, ...props }: TopProps) {
-  useEdgeOpen("top", open);
+function Toolbar({ className, ...props }: ToolbarProps) {
   return (
-    <header
-      className={cn(styles.top, className)}
-      data-slot="top"
-      data-open={open || undefined}
+    <div
+      className={cn(styles.toolbar, className)}
+      data-slot="toolbar"
       {...props}
     />
   );
 }
 
+type ClusterProps = ComponentPropsWithoutRef<"div">;
+
+function Leading({ className, ...props }: ClusterProps) {
+  return (
+    <div
+      className={cn(styles.leading, className)}
+      data-slot="leading"
+      {...props}
+    />
+  );
+}
+
+function Trailing({ className, ...props }: ClusterProps) {
+  return (
+    <div
+      className={cn(styles.trailing, className)}
+      data-slot="trailing"
+      {...props}
+    />
+  );
+}
+
+type PanesProps = ComponentPropsWithoutRef<"div">;
+
+function Panes({ className, ...props }: PanesProps) {
+  return (
+    <div className={cn(styles.panes, className)} data-slot="panes" {...props} />
+  );
+}
+
 interface SideProps extends ComponentPropsWithoutRef<"aside"> {
-  /** Both panes are `aside` landmarks, so each needs its own name. */
+  /** Both columns are `aside` landmarks, so each needs its own name. */
   "aria-label": string;
-  open?: boolean;
   minWidth?: number;
   maxWidth?: number;
   defaultWidth?: number;
   width?: number;
+  /** `false` drops the handle, for a column the page sizes itself. */
+  resizable?: boolean;
   resizeLabel?: string;
   collapseShortcut?: ReactNode;
   onResize?: (width: number) => void;
   onCollapse?: () => void;
 }
 
-function Left({
+function Side({
+  edge,
   className,
   id,
-  open = true,
   children,
-  minWidth = 180,
-  maxWidth = 420,
+  minWidth,
+  maxWidth,
   defaultWidth,
   width,
+  resizable = true,
   resizeLabel,
   collapseShortcut,
   onResize,
   onCollapse,
   ...props
-}: SideProps) {
-  useEdgeOpen("left", open);
+}: SideProps & {
+  edge: WindowSide;
+  minWidth: number;
+  maxWidth: number;
+}) {
+  const open = useWindow().state[edge];
   const fallbackId = useId();
   const paneId = id ?? fallbackId;
   return (
     <aside
-      className={cn(styles.left, className)}
+      className={cn(styles.side, className)}
       id={paneId}
-      data-slot="left"
+      data-slot={edge}
       data-open={open || undefined}
       {...props}
       inert={!open || undefined}
       aria-hidden={!open || undefined}
     >
-      <div className={styles["edge-content"]}>{children}</div>
-      {open ? (
+      <div className={styles.grid}>{children}</div>
+      {open && resizable ? (
         <Handle
-          edge="left"
+          edge={edge}
           controls={paneId}
           minWidth={minWidth}
           maxWidth={maxWidth}
@@ -165,67 +163,53 @@ function Left({
   );
 }
 
-function Center({
-  className,
-  children,
-  ...props
-}: ComponentPropsWithoutRef<"div">) {
+function Left({ minWidth = 180, maxWidth = 420, ...props }: SideProps) {
+  return (
+    <Side edge="left" minWidth={minWidth} maxWidth={maxWidth} {...props} />
+  );
+}
+
+function Right({ minWidth = 280, maxWidth = 560, ...props }: SideProps) {
+  return (
+    <Side edge="right" minWidth={minWidth} maxWidth={maxWidth} {...props} />
+  );
+}
+
+/** Publishes its width on the root so Leading spans it along with the sidebar. */
+function Rail({ className, ...props }: ComponentPropsWithoutRef<"div">) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const root = element?.closest<HTMLElement>('[data-slot="window"]');
+    if (!element || !root) return;
+    const write = () =>
+      root.style.setProperty("--window-rail-width", `${element.offsetWidth}px`);
+    const resize = new ResizeObserver(write);
+    resize.observe(element);
+    write();
+    return () => {
+      resize.disconnect();
+      root.style.removeProperty("--window-rail-width");
+    };
+  }, []);
   return (
     <div
-      className={cn(styles.center, className)}
+      ref={ref}
+      className={cn(styles.rail, className)}
+      data-slot="rail"
+      {...props}
+    />
+  );
+}
+
+function Center({ className, ...props }: ComponentPropsWithoutRef<"div">) {
+  return (
+    <div
+      className={cn(styles.center, styles.grid, className)}
       data-slot="center"
       tabIndex={-1}
       {...props}
-    >
-      {children}
-    </div>
-  );
-}
-
-function Right({
-  className,
-  id,
-  open = true,
-  children,
-  minWidth = 280,
-  maxWidth = 560,
-  defaultWidth,
-  width,
-  resizeLabel,
-  collapseShortcut,
-  onResize,
-  onCollapse,
-  ...props
-}: SideProps) {
-  useEdgeOpen("right", open);
-  const fallbackId = useId();
-  const paneId = id ?? fallbackId;
-  return (
-    <aside
-      className={cn(styles.right, className)}
-      id={paneId}
-      data-slot="right"
-      data-open={open || undefined}
-      {...props}
-      inert={!open || undefined}
-      aria-hidden={!open || undefined}
-    >
-      <div className={styles["edge-content"]}>{children}</div>
-      {open ? (
-        <Handle
-          edge="right"
-          controls={paneId}
-          minWidth={minWidth}
-          maxWidth={maxWidth}
-          defaultWidth={defaultWidth}
-          width={width}
-          resizeLabel={resizeLabel}
-          collapseShortcut={collapseShortcut}
-          onResize={onResize}
-          onCollapse={onCollapse}
-        />
-      ) : null}
-    </aside>
+    />
   );
 }
 
@@ -250,6 +234,19 @@ function Handle({
   onCollapse,
   ...options
 }: HandleProps) {
+  const handle = (
+    <HandleRoot
+      {...options}
+      edge={edge}
+      className={styles.handle}
+      aria-label={
+        resizeLabel ?? (edge === "left" ? "Resize Sidebar" : "Resize Panel")
+      }
+      onWidthChange={onResize}
+      onCollapse={onCollapse}
+    />
+  );
+  if (!onCollapse) return handle;
   return (
     <Tooltip
       label={Tooltip.Label("Click to collapse", collapseShortcut)}
@@ -257,39 +254,49 @@ function Handle({
       delay={400}
       trackCursorAxis="y"
     >
-      <HandleRoot
-        {...options}
-        edge={edge}
-        className={styles.handle}
-        aria-label={
-          resizeLabel ?? (edge === "left" ? "Resize Sidebar" : "Resize Panel")
-        }
-        onWidthChange={onResize}
-        onCollapse={onCollapse}
-      />
+      {handle}
     </Tooltip>
   );
 }
 
-interface BottomProps extends ComponentPropsWithoutRef<"footer"> {
-  open?: boolean;
+/** Takes a `ref`, so a page can portal its own controls into the row. */
+type PartProps = ComponentProps<"div">;
+
+function Bar({ className, ...props }: PartProps) {
+  return (
+    <div className={cn(styles.bar, className)} data-slot="bar" {...props} />
+  );
 }
 
-function Bottom({ className, open = true, ...props }: BottomProps) {
-  useEdgeOpen("bottom", open);
+function Header({ className, ...props }: PartProps) {
   return (
-    <footer
-      className={cn(styles.bottom, className)}
-      data-slot="bottom"
-      data-open={open || undefined}
+    <div
+      className={cn(styles.header, className)}
+      data-slot="header"
       {...props}
     />
   );
 }
 
-export const Window = { Root, Top, Left, Center, Right, Bottom };
-export {
-  useWindow,
-  type WindowContextValue,
-  type WindowEdge,
-} from "./context";
+function Body({ className, ...props }: PartProps) {
+  return (
+    <div className={cn(styles.body, className)} data-slot="body" {...props} />
+  );
+}
+
+export const Window = {
+  Root,
+  Toolbar,
+  Leading,
+  Trailing,
+  Rail,
+  Panes,
+  Left,
+  Center,
+  Right,
+  Bar,
+  Header,
+  Body,
+};
+export { useWindow, type WindowContextValue } from "./context";
+export type { WindowSide } from "./handle";

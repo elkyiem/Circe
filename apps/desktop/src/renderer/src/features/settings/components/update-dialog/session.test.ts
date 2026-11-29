@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   dismissUpdateDialog,
+  openUpdateOverlay,
   presentUpdateNotice,
   readUpdateDialog,
+  readUpdateNotice,
   requestUpdateCheck,
-  type UpdateCheckClient,
+  updateNoticeStore,
 } from "./session";
+import type { UpdateCheckClient } from "./session";
 
 const current = { version: "1.0.0" };
 
@@ -19,7 +22,9 @@ function client(overrides: Partial<UpdateCheckClient> = {}): UpdateCheckClient {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   dismissUpdateDialog();
+  updateNoticeStore.setState(() => null);
 });
 
 describe("requestUpdateCheck", () => {
@@ -29,11 +34,12 @@ describe("requestUpdateCheck", () => {
       open: true,
       view: { kind: "checking" },
     });
-    await viWait();
-    expect(readUpdateDialog()).toEqual({
-      open: true,
-      view: { kind: "current", version: "1.0.0" },
-    });
+    await vi.waitFor(() =>
+      expect(readUpdateDialog()).toEqual({
+        open: true,
+        view: { kind: "current", version: "1.0.0" },
+      }),
+    );
   });
 
   it("opens the update dialog immediately when a newer build is already downloading", async () => {
@@ -48,11 +54,12 @@ describe("requestUpdateCheck", () => {
         currentNotice: async () => notice,
       }),
     );
-    await viWait();
-    expect(readUpdateDialog()).toEqual({
-      open: true,
-      view: { kind: "update", notice, explicit: true },
-    });
+    await vi.waitFor(() =>
+      expect(readUpdateDialog()).toEqual({
+        open: true,
+        view: { kind: "update", notice },
+      }),
+    );
   });
 
   it("offers Restart when the update is already downloaded", async () => {
@@ -63,12 +70,9 @@ describe("requestUpdateCheck", () => {
         currentNotice: async () => notice,
       }),
     );
-    await viWait();
-    expect(readUpdateDialog().view).toEqual({
-      kind: "update",
-      notice,
-      explicit: true,
-    });
+    await vi.waitFor(() =>
+      expect(readUpdateDialog().view).toEqual({ kind: "update", notice }),
+    );
   });
 
   it("explains a development build without offering a retry", async () => {
@@ -77,12 +81,13 @@ describe("requestUpdateCheck", () => {
         checkNow: async () => ({ ok: false, reason: "dev_build" }),
       }),
     );
-    await viWait();
-    expect(readUpdateDialog().view).toEqual({
-      kind: "failed",
-      message: "Updates are only available in packaged builds.",
-      retry: false,
-    });
+    await vi.waitFor(() =>
+      expect(readUpdateDialog().view).toEqual({
+        kind: "failed",
+        message: "Updates are only available in packaged builds.",
+        retry: false,
+      }),
+    );
   });
 
   it("keeps a failed check retryable", async () => {
@@ -91,71 +96,57 @@ describe("requestUpdateCheck", () => {
         checkNow: async () => ({ ok: false, error: "Network unavailable" }),
       }),
     );
-    await viWait();
-    expect(readUpdateDialog().view).toEqual({
-      kind: "failed",
-      message: "Network unavailable",
-      retry: true,
-    });
+    await vi.waitFor(() =>
+      expect(readUpdateDialog().view).toEqual({
+        kind: "failed",
+        message: "Network unavailable",
+        retry: true,
+      }),
+    );
   });
 
   it("ignores a second check while the first is still running", async () => {
     let checks = 0;
-    let release: (value: { ok: true; version: string }) => void = () => {};
-    const pending = new Promise<{ ok: true; version: string }>((resolve) => {
-      release = resolve;
-    });
+    const pending = Promise.withResolvers<{ ok: true; version: string }>();
     const shared = client({
       checkNow: () => {
         checks += 1;
-        return pending;
+        return pending.promise;
       },
     });
     requestUpdateCheck(shared);
     requestUpdateCheck(shared);
     expect(checks).toBe(1);
     expect(readUpdateDialog().view).toEqual({ kind: "checking" });
-    release({ ok: true, version: "1.0.0" });
-    await viWait();
-    expect(readUpdateDialog().view).toEqual({
-      kind: "current",
-      version: "1.0.0",
-    });
+    pending.resolve({ ok: true, version: "1.0.0" });
+    await vi.waitFor(() =>
+      expect(readUpdateDialog().view).toEqual({
+        kind: "current",
+        version: "1.0.0",
+      }),
+    );
   });
 
   it("does not reopen after the check is dismissed", async () => {
-    let release: (value: { ok: true; version: string }) => void = () => {};
-    const pending = new Promise<{ ok: true; version: string }>((resolve) => {
-      release = resolve;
-    });
-    requestUpdateCheck(client({ checkNow: () => pending }));
+    vi.useFakeTimers();
+    const pending = Promise.withResolvers<{ ok: true; version: string }>();
+    requestUpdateCheck(client({ checkNow: () => pending.promise }));
     dismissUpdateDialog();
-    release({ ok: true, version: "9.0.0" });
-    await viWait();
+    pending.resolve({ ok: true, version: "9.0.0" });
+    await vi.runAllTimersAsync();
     expect(readUpdateDialog().open).toBe(false);
   });
 });
 
 describe("presentUpdateNotice", () => {
-  it("stays closed while an automatic download is running", () => {
-    presentUpdateNotice({
-      phase: "available",
-      version: "2.0.0",
-      downloading: true,
-    });
-    expect(readUpdateDialog().open).toBe(false);
-  });
-
-  it("still opens when an automatic download finishes", () => {
+  it("keeps the overlay closed and hands a background notice to the sidebar", () => {
     const notice = { phase: "downloaded" as const, version: "2.0.0" };
     presentUpdateNotice(notice);
-    expect(readUpdateDialog()).toEqual({
-      open: true,
-      view: { kind: "update", notice, explicit: false },
-    });
+    expect(readUpdateDialog().open).toBe(false);
+    expect(readUpdateNotice()).toEqual(notice);
   });
 
-  it("updates an open check result when the download finishes", async () => {
+  it("updates an open check result as the download progresses and finishes", async () => {
     requestUpdateCheck(
       client({
         checkNow: async () => ({ ok: true, version: "2.0.0" }),
@@ -166,17 +157,54 @@ describe("presentUpdateNotice", () => {
         }),
       }),
     );
-    await viWait();
+    await vi.waitFor(() =>
+      expect(readUpdateDialog().view).toEqual({
+        kind: "update",
+        notice: { phase: "available", version: "2.0.0", downloading: true },
+      }),
+    );
+    const progressing = {
+      phase: "available" as const,
+      version: "2.0.0",
+      downloading: true,
+      progress: 0.5,
+    };
+    presentUpdateNotice(progressing);
+    expect(readUpdateDialog().view).toEqual({
+      kind: "update",
+      notice: progressing,
+    });
     const downloaded = { phase: "downloaded" as const, version: "2.0.0" };
     presentUpdateNotice(downloaded);
     expect(readUpdateDialog().view).toEqual({
       kind: "update",
       notice: downloaded,
-      explicit: true,
     });
   });
 });
 
-function viWait(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
+describe("openUpdateOverlay", () => {
+  it("shows the pending update without checking again", () => {
+    let checks = 0;
+    const notice = { phase: "downloaded" as const, version: "2.0.0" };
+    presentUpdateNotice(notice);
+    openUpdateOverlay(
+      client({
+        checkNow: async () => {
+          checks += 1;
+          return { ok: true, version: "2.0.0" };
+        },
+      }),
+    );
+    expect(checks).toBe(0);
+    expect(readUpdateDialog()).toEqual({
+      open: true,
+      view: { kind: "update", notice },
+    });
+  });
+
+  it("checks when nothing is pending", () => {
+    openUpdateOverlay(client());
+    expect(readUpdateDialog().view).toEqual({ kind: "checking" });
+  });
+});

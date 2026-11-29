@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
   needsPosterRepair,
   posterFilename,
+  platformPosterUrl,
   posterRepairIndexes,
   remotePosterUrl,
   usesPlatformPoster,
   videoFilename,
-  youtubeThumbnailUrl,
 } from "./poster-policy";
 
 function file(
@@ -31,8 +31,9 @@ function file(
 }
 
 describe("usesPlatformPoster", () => {
-  it("is true only for youtube", () => {
+  it("is true for sources whose posters are platform covers", () => {
     expect(usesPlatformPoster("youtube")).toBe(true);
+    expect(usesPlatformPoster("instagram")).toBe(true);
     expect(usesPlatformPoster("tiktok")).toBe(false);
     expect(usesPlatformPoster(null)).toBe(false);
   });
@@ -52,46 +53,90 @@ describe("needsPosterRepair", () => {
     expect(needsPosterRepair([file("video", "video.mp4")])).toBe(true);
   });
 
-  it("keeps existing posters even when aspects disagree", () => {
+  it("repairs a landscape poster on a portrait video", () => {
     expect(
       needsPosterRepair([
         file("video", "video.mp4", { width: 1080, height: 1920 }),
         file("poster", "poster.jpg", { width: 1280, height: 720 }),
       ]),
+    ).toBe(true);
+  });
+
+  it("repairs a portrait poster on a landscape video", () => {
+    expect(
+      needsPosterRepair([
+        file("video", "video.mp4", { width: 1920, height: 1080 }),
+        file("poster", "poster.jpg", { width: 1080, height: 1920 }),
+      ]),
+    ).toBe(true);
+  });
+
+  it("keeps posters within the aspect tolerance", () => {
+    expect(
+      needsPosterRepair([
+        file("video", "video.mp4", { width: 1080, height: 1920 }),
+        file("poster", "poster.jpg", { width: 1080, height: 1350 }),
+      ]),
+    ).toBe(false);
+    expect(
+      needsPosterRepair([
+        file("video", "video.mp4", { width: 1920, height: 1080 }),
+        file("poster", "poster.jpg", { width: 640, height: 480 }),
+      ]),
+    ).toBe(false);
+    expect(
+      needsPosterRepair([
+        file("video", "video.mp4", { width: 1080, height: 1920 }),
+        file("poster", "poster.jpg", { width: 540, height: 960 }),
+      ]),
     ).toBe(false);
   });
 
-  it("keeps undimmed existing posters", () => {
+  it("keeps a poster when either side has no dimensions", () => {
     expect(
       needsPosterRepair([
         file("video", "video.mp4"),
         file("poster", "poster.jpg"),
       ]),
     ).toBe(false);
+    expect(
+      needsPosterRepair([
+        file("video", "video.mp4"),
+        file("poster", "poster.jpg", { width: 1280, height: 720 }),
+      ]),
+    ).toBe(false);
+    expect(
+      needsPosterRepair([
+        file("video", "video.mp4", { width: 1080, height: 1920 }),
+        file("poster", "poster.jpg"),
+      ]),
+    ).toBe(false);
   });
 
-  it("returns only missing poster indexes", () => {
+  it("returns missing and wrong-aspect poster indexes", () => {
     expect(
       posterRepairIndexes([
         file("video", "a.mp4", { width: 1920, height: 1080 }),
         file("video", "b.mp4", { width: 1080, height: 1920 }),
-        file("poster", "poster.jpg", { width: 1280, height: 720 }),
+        file("video", "c.mp4", { width: 1080, height: 1920 }),
+        file("poster", "poster-1.jpg", { width: 1280, height: 720 }),
+        file("poster", "poster-2.jpg", { width: 1280, height: 720 }),
       ]),
-    ).toEqual([1]);
+    ).toEqual([1, 2]);
   });
 });
 
-describe("youtubeThumbnailUrl", () => {
+describe("platformPosterUrl legacy YouTube lookup", () => {
   it("prefers ytdlp thumbnail then capture posterUrl", () => {
     expect(
-      youtubeThumbnailUrl(
+      platformPosterUrl(
         storedAsRawJson({
           ytdlp: { thumbnail: "https://i.ytimg.com/vi/x/hqdefault.jpg" },
         }),
       ),
     ).toBe("https://i.ytimg.com/vi/x/hqdefault.jpg");
     expect(
-      youtubeThumbnailUrl(
+      platformPosterUrl(
         storedAsRawJson({
           capture: {
             media: [
@@ -105,6 +150,72 @@ describe("youtubeThumbnailUrl", () => {
         }),
       ),
     ).toBe("https://i.ytimg.com/vi/y/hqdefault.jpg");
+  });
+});
+
+describe("platformPosterUrl", () => {
+  it("uses the poster for the matching carousel video slot", () => {
+    const rawJson = storedAsRawJson({
+      capture: {
+        media: [
+          { type: "image", url: "https://cdn.test/image.jpg" },
+          {
+            type: "video",
+            url: "https://cdn.test/first.mp4",
+            posterUrl: "https://cdn.test/first-cover.jpg",
+          },
+          {
+            type: "video",
+            url: "https://cdn.test/second.mp4",
+            posterUrl: "https://cdn.test/second-cover.jpg",
+          },
+        ],
+      },
+    });
+
+    expect(platformPosterUrl(rawJson, 0)).toBe(
+      "https://cdn.test/first-cover.jpg",
+    );
+    expect(platformPosterUrl(rawJson, 1)).toBe(
+      "https://cdn.test/second-cover.jpg",
+    );
+  });
+
+  it("does not reuse a later carousel poster when the first video has none", () => {
+    const rawJson = storedAsRawJson({
+      capture: {
+        media: [
+          { type: "video", url: "https://cdn.test/first.mp4" },
+          {
+            type: "video",
+            url: "https://cdn.test/second.mp4",
+            posterUrl: "https://cdn.test/second-cover.jpg",
+          },
+        ],
+      },
+    });
+
+    expect(platformPosterUrl(rawJson, 0)).toBeNull();
+    expect(platformPosterUrl(rawJson, 1)).toBe(
+      "https://cdn.test/second-cover.jpg",
+    );
+  });
+
+  it("does not reuse the first carousel poster for a later video without one", () => {
+    const rawJson = storedAsRawJson({
+      capture: {
+        media: [
+          {
+            type: "video",
+            url: "https://cdn.test/first.mp4",
+            posterUrl: "https://cdn.test/first-cover.jpg",
+          },
+          { type: "video", url: "https://cdn.test/second.mp4" },
+        ],
+      },
+    });
+
+    expect(platformPosterUrl(rawJson, 1)).toBeNull();
   });
 });
 

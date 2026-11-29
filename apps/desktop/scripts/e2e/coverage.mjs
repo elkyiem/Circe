@@ -20,9 +20,9 @@ async function currentCoverage() {
     Object.entries(WEB_QUERY_ACCESS)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, access]) => {
-        const covering = scenarios
-          .filter((scenario) => scenario.queries.includes(name))
-          .map((scenario) => scenario.id);
+        const covering = scenarios.flatMap((scenario) =>
+          scenario.queries.includes(name) ? [scenario.id] : [],
+        );
         return [
           name,
           `${access}:${covering.length ? covering.join(",") : "pending"}`,

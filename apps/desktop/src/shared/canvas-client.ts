@@ -21,20 +21,20 @@ const WriteInput = z.object({
   expectedContent: CanvasContentVersionSchema.optional(),
 });
 
+const handles = (name: string) =>
+  [
+    "canvases.get",
+    "canvases.create",
+    "canvases.addSaves",
+    "canvases.update",
+  ].includes(name);
+
 /** Both UI transports save against the last host acknowledgement, never an optimistic draft. */
 export function createCanvasClient<Result>(
   request: (name: string, params: CanvasClientParams) => Promise<Result>,
 ) {
   const versions = new Map<string, string>();
   const pending = new Map<string, Promise<Result>>();
-  const handles = (name: string) =>
-    [
-      "canvases.get",
-      "canvases.create",
-      "canvases.addSaves",
-      "canvases.update",
-    ].includes(name);
-
   async function perform(name: string, params: CanvasClientParams) {
     const id =
       name === "canvases.create" ? null : CanvasIdSchema.parse(params.id);

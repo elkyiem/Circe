@@ -1,18 +1,21 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createRoute } from "@tanstack/react-router";
+import type { AnyRoute } from "@tanstack/react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { currentLocation, openLibraryAt } from "@/app/test/library-router";
+import { filterToolbar } from "@/features/library/components/filter-menu/toolbar-state";
 import { searchViewKey } from "@/features/library/lib/search-view";
-import { libraryChrome } from "@/features/library/state/library-chrome";
+import { libraryHeader } from "@/features/library/state/library-header";
 import {
   getViewState,
   resetFilters,
   setSearchDraft,
+  setSort,
 } from "@/features/library/state/view-store";
-import { setAppRouter } from "@/shared/lib/app-router";
+import { selectOnlySave } from "@/features/saves";
+import { primarySelection, selection } from "@/features/saves/state/selection";
+import { Route as SplitPostsRoute } from "@/routes/_library/split-posts";
+import { bridge } from "@/shared/test/pond-bridge";
 import {
   handleNativeMenuAction,
   shouldIgnoreMenuAction,
@@ -75,29 +78,13 @@ it("allows an explicit menu command while an editor has focus", () => {
 });
 
 describe("Search All Saves", () => {
-  async function openAt(path: string) {
-    const rootRoute = createRootRoute();
-    const router = createRouter({
-      routeTree: rootRoute.addChildren(
-        ["/", "/trash"].map((route) =>
-          createRoute({ getParentRoute: () => rootRoute, path: route }),
-        ),
-      ),
-      history: createMemoryHistory({ initialEntries: [path] }),
-    });
-    setAppRouter(router);
-    await router.load();
-    return router;
-  }
-
   beforeEach(() => {
     resetFilters();
   });
 
   it("widens a folder search in place", async () => {
-    libraryChrome.setNav({ kind: "folder", id: "design" });
     setSearchDraft("poster");
-    const router = await openAt("/");
+    const router = await openLibraryAt("/folders/design");
 
     handleNativeMenuAction("find.search-all");
 
@@ -105,24 +92,181 @@ describe("Search All Saves", () => {
       q: "poster",
       searchAllView: searchViewKey({ kind: "folder", id: "design" }),
     });
-    expect(libraryChrome.getState().nav).toEqual({
-      kind: "folder",
-      id: "design",
-    });
-    expect(router.history.location.pathname).toBe("/");
+    expect(currentLocation(router).pathname).toBe("/folders/design");
 
     handleNativeMenuAction("find.search");
     expect(getViewState().searchAllView).toBeNull();
   });
 
   it("leaves Trash for the Library instead of mixing deleted Saves in", async () => {
-    libraryChrome.setNav({ kind: "trash" });
-    const router = await openAt("/trash");
+    setSearchDraft("poster");
+    const router = await openLibraryAt("/trash");
 
     handleNativeMenuAction("find.search-all");
 
     expect(getViewState().searchAllView).toBeNull();
-    expect(libraryChrome.getState().nav).toEqual({ kind: "all" });
-    expect(router.history.location.pathname).toBe("/");
+    expect(currentLocation(router).pathname).toBe("/");
+    expect(currentLocation(router).search).toMatchObject({ q: "poster" });
   });
+});
+
+function runGridCommands() {
+  const focusSearch = vi.spyOn(libraryHeader, "focusSearch");
+  const subfolders = getViewState().includeSubfolders;
+  handleNativeMenuAction("find.search");
+  handleNativeMenuAction("find.filters.toggle");
+  handleNativeMenuAction("view.random");
+  handleNativeMenuAction("view.subfolders.toggle");
+  const result = {
+    searched: focusSearch.mock.calls.length > 0,
+    filtersOpen: filterToolbar.isOpen(),
+    sortKey: getViewState().sortKey,
+    subfoldersChanged: getViewState().includeSubfolders !== subfolders,
+  };
+  focusSearch.mockRestore();
+  return result;
+}
+
+describe("grid-only commands", () => {
+  beforeEach(() => {
+    resetFilters();
+    filterToolbar.setOpen(false);
+    setSort({ key: "savedAt", dir: "desc" });
+  });
+
+  it("apply on a Library grid", async () => {
+    await openLibraryAt("/folders/design");
+
+    expect(runGridCommands()).toEqual({
+      searched: true,
+      filtersOpen: true,
+      sortKey: "random",
+      subfoldersChanged: true,
+    });
+  });
+
+  it.each(["/downloads", "/tags", "/sources"])(
+    "leave hidden view state alone on %s",
+    async (path) => {
+      await openLibraryAt(path);
+
+      expect(runGridCommands()).toEqual({
+        searched: false,
+        filtersOpen: false,
+        sortKey: "savedAt",
+        subfoldersChanged: false,
+      });
+    },
+  );
+
+  it("leave the grid under an open Save alone", async () => {
+    await openLibraryAt("/folders/design?save=demo");
+
+    expect(runGridCommands()).toEqual({
+      searched: false,
+      filtersOpen: false,
+      sortKey: "savedAt",
+      subfoldersChanged: false,
+    });
+  });
+
+  it("keep search and filters in Inbox review but not view options", async () => {
+    await openLibraryAt("/inbox");
+
+    expect(runGridCommands()).toEqual({
+      searched: true,
+      filtersOpen: true,
+      sortKey: "savedAt",
+      subfoldersChanged: false,
+    });
+  });
+
+  it("still lets Search All Saves leave a page for All", async () => {
+    setSearchDraft("poster");
+    const router = await openLibraryAt("/downloads");
+
+    handleNativeMenuAction("find.search-all");
+
+    expect(currentLocation(router).pathname).toBe("/");
+  });
+});
+
+const NoticeSchema = z.object({ title: z.string() });
+
+/** Split Posts and Canvas are full pages the shared test router leaves out. */
+function pageRoutes(library: AnyRoute): Array<AnyRoute> {
+  return [
+    createRoute({
+      getParentRoute: () => library,
+      path: "split-posts",
+      staticData: SplitPostsRoute.options.staticData,
+    }),
+    createRoute({ getParentRoute: () => library, path: "canvas/$id" }),
+  ];
+}
+
+describe("Save commands follow the surface that owns Save selection", () => {
+  const copied: Array<ReadonlyArray<string>> = [];
+  const notices: Array<string> = [];
+  const onNotice = (event: Event) => {
+    const notice = NoticeSchema.safeParse("detail" in event && event.detail);
+    if (notice.success) notices.push(notice.data.title);
+  };
+
+  beforeEach(() => {
+    copied.length = 0;
+    notices.length = 0;
+    window.addEventListener("pond:notification", onNotice);
+    bridge.use({
+      query: {
+        "saves.copyInternalLinks": ({ ids }) => {
+          copied.push(ids);
+          return { ok: true };
+        },
+      },
+    });
+    selectOnlySave("picked");
+  });
+
+  afterEach(() => {
+    window.removeEventListener("pond:notification", onNotice);
+    selection.clear();
+    primarySelection.set(null);
+  });
+
+  it.each(["/", "/inbox", "/canvas/board"])(
+    "act on the selection on %s",
+    async (path) => {
+      await openLibraryAt(path, { routes: pageRoutes });
+
+      handleNativeMenuAction("save.copy-pond-link");
+
+      expect(copied).toEqual([["picked"]]);
+    },
+  );
+
+  it.each(["/tags", "/downloads", "/sources", "/split-posts"])(
+    "ask for a Save instead of acting on a selection %s doesn't show",
+    async (path) => {
+      await openLibraryAt(path, { routes: pageRoutes });
+
+      handleNativeMenuAction("save.copy-pond-link");
+      handleNativeMenuAction("selection.clear");
+
+      expect(copied).toEqual([]);
+      expect(notices).toEqual(["Select Saves first"]);
+      expect(selection.snapshot()).toEqual(["picked"]);
+    },
+  );
+
+  it.each(["/tags", "/downloads", "/split-posts"])(
+    "act on the Save open over %s",
+    async (path) => {
+      await openLibraryAt(`${path}?save=open`, { routes: pageRoutes });
+
+      handleNativeMenuAction("save.copy-pond-link");
+
+      expect(copied).toEqual([["open"]]);
+    },
+  );
 });

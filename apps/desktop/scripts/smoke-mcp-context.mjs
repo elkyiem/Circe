@@ -78,7 +78,7 @@ const request = (path, body, method = "POST") => {
   const options = {
     method,
     headers,
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(15_000),
   };
   if (body !== undefined) options.body = JSON.stringify(body);
   return fetch(`${origin}/web/${path}`, options);
@@ -127,7 +127,7 @@ const rpc = (method, params) =>
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new Error(`MCP request timed out: ${method}`));
-    }, 20000);
+    }, 20_000);
     pending.set(id, { method, timer, resolve: resolveResponse, reject });
     try {
       send({ jsonrpc: "2.0", id, method, params });
@@ -165,7 +165,7 @@ const stopChild = async () => {
 const deadline = setTimeout(() => {
   failPending(new Error("The finite MCP context smoke budget expired."));
   if (child && child.exitCode === null) child.kill("SIGTERM");
-}, 75000);
+}, 75_000);
 try {
   // Reading metadata/pointers/settings/keychain bytes for hashes never exports their contents.
   await protect(join(sandbox, "app-data", "library-location.json"));

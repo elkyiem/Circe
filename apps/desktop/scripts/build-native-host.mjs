@@ -3,18 +3,23 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(import.meta.dirname, "..");
 const outDir = resolve(root, "resources/bin");
 const src = resolve(root, "native-host/pond-native-host.c");
 const out = resolve(
   outDir,
   process.platform === "win32" ? "pond-native-host.exe" : "pond-native-host",
 );
-/** Both Mac builds package from one runner, so the host must carry both slices. */
-const MAC_ARCHS = ["-arch", "arm64", "-arch", "x86_64"];
+/** Both Mac builds package from one runner, so the host must carry both slices and pin the deployment target. */
+const MAC_FLAGS = [
+  "-arch",
+  "arm64",
+  "-arch",
+  "x86_64",
+  "-mmacosx-version-min=13.5",
+];
 
 mkdirSync(outDir, { recursive: true });
 
@@ -32,8 +37,8 @@ console.log(`[pond] native host ok (${out})`);
 
 function buildUnixHost() {
   const compiler = process.env.CC || "cc";
-  const archs = process.platform === "darwin" ? MAC_ARCHS : [];
-  return spawnSync(compiler, ["-O2", ...archs, "-o", out, src], {
+  const flags = process.platform === "darwin" ? MAC_FLAGS : [];
+  return spawnSync(compiler, ["-O2", ...flags, "-o", out, src], {
     stdio: "inherit",
   });
 }

@@ -3,6 +3,7 @@ import type {
   DownloadRange,
   DownloadRequest,
 } from "@shared/downloader-contracts";
+import { usesPlatformPoster } from "@shared/poster-policy";
 import { YTDLP_PROGRESS_TEMPLATE } from "./yt-dlp-progress";
 
 const YTDLP_CONCURRENT_FRAGMENTS = 8;
@@ -48,7 +49,7 @@ function formatSelector(
   const vf = videoCodecFilter(prefs.videoCodec);
   const af = audioCodecFilter(prefs.audioCodec);
 
-  const chain: string[] = [];
+  const chain: Array<string> = [];
   if (source === "tiktok") {
     chain.push(`bv*${vf}[format_note*=play]${limits}+ba${af}`);
   }
@@ -69,8 +70,10 @@ function formatSelector(
 export function cookieAttempts(
   source: Source | null,
   cookieCount: number,
-): readonly boolean[] {
-  if (cookieCount === 0) return [false];
+): ReadonlyArray<boolean> {
+  if (cookieCount === 0) {
+    return [false];
+  }
   return source === "youtube" ? [false, true] : [true];
 }
 
@@ -101,7 +104,7 @@ interface DownloadArgvInput {
 }
 
 /** Everything but cookies, the manifest and the output template, which change per attempt. */
-export function downloadArgv(input: DownloadArgvInput): string[] {
+export function downloadArgv(input: DownloadArgvInput): Array<string> {
   const { source, request, ffmpeg } = input;
   const audio = request?.mode === "audio";
   const prefs: VideoDownloadSettings = request
@@ -133,7 +136,7 @@ export function downloadArgv(input: DownloadArgvInput): string[] {
         : "ba[ext=m4a]/ba/b"
       : formatSelector(source, prefs),
   ];
-  if (request || source === "youtube" || prefs.embedThumbnail) {
+  if (request || usesPlatformPoster(source) || prefs.embedThumbnail) {
     argv.push("--write-thumbnail", "--convert-thumbnails", "jpg");
   }
   const filesize = maxFilesizeArg(prefs);

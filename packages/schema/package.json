@@ -56,13 +56,13 @@
     "./folder-rules": "./src/folder-rules.ts",
     "./file-ring": "./src/file-ring.ts",
     "./folder-presentation": "./src/folder-presentation.ts",
+    "./folder-templates": "./src/folder-templates.ts",
     "./saved-view-presentation": "./src/saved-view-presentation.ts",
     "./source-ids": "./src/source-ids.ts",
-    "./watches": "./src/watches.ts"
+    "./watches": "./src/watches.ts",
+    "./share-page": "./src/share-page.ts"
   },
   "scripts": {
-    "generate": "node --experimental-strip-types scripts/generate-supported-sources.ts",
-    "generate:check": "node --experimental-strip-types scripts/generate-supported-sources.ts --check",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

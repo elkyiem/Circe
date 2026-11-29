@@ -26,7 +26,7 @@
 
 .top {
   top: 0;
-  min-height: var(--window-header-height, 56px);
+  min-height: var(--window-header-height, 44px);
 }
 
 .bottom {

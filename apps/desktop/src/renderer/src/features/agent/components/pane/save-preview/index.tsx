@@ -1,9 +1,16 @@
-import { IconBookmark, IconFile } from "@pond/icons";
+import { IconFile } from "@pond/icons";
 import { Button } from "@pond/ui";
 import type { AssistantSource } from "@shared/assistant";
 import { sourceExcerpt } from "@shared/assistant-text";
-import type { CSSProperties } from "react";
+import log from "electron-log/renderer";
+import type {
+  ComponentProps,
+  CSSProperties,
+  ReactElement,
+  ReactNode,
+} from "react";
 import { useEffect, useMemo, useState } from "react";
+import { SaveContextMenu } from "@/features/saves";
 import {
   aspectFor,
   clampRatio,
@@ -11,6 +18,7 @@ import {
   thumbUrlFor,
 } from "@/features/saves/media";
 import { ensureSaves, useSave } from "@/features/saves/pool";
+import { hideCitedSentence, showCitedSentence } from "./cited-sentence";
 import styles from "./styles.module.css";
 
 interface ThumbnailStyle extends CSSProperties {
@@ -19,10 +27,22 @@ interface ThumbnailStyle extends CSSProperties {
   "--thumbnail-width-scale": number;
 }
 
-export function useSourceCovers(ids: string[]) {
+function isIdList(value: unknown): value is Array<string> {
+  return (
+    Array.isArray(value) &&
+    value.every((id): id is string => typeof id === "string")
+  );
+}
+
+export function useSourceCovers(ids: Array<string>) {
   const key = JSON.stringify(ids);
   useEffect(() => {
-    if (key !== "[]") void ensureSaves(JSON.parse(key)).catch(() => undefined);
+    const parsed: unknown = JSON.parse(key);
+    if (key !== "[]" && isIdList(parsed)) {
+      void ensureSaves(parsed).catch((cause: unknown) => {
+        log.warn("[pond fish] loading source covers failed", cause);
+      });
+    }
   }, [key]);
 }
 
@@ -107,6 +127,75 @@ export function SourceThumbnail({
   );
 }
 
+/** The Save menu on a right-click, once the Save has loaded; until then the reference only opens it. */
+export function SaveMenu({
+  id,
+  children,
+}: {
+  id: string;
+  children: ReactElement;
+}) {
+  const save = useSave(id);
+  return save ? (
+    <SaveContextMenu save={save}>{children}</SaveContextMenu>
+  ) : (
+    children
+  );
+}
+
+/** An inline reference in running text: a small picture or icon, then an underlined name. */
+export function InlineReference({
+  media,
+  label,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof Button>, "children"> & {
+  media: ReactNode;
+  label: ReactNode;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="bare"
+      className={
+        className ? `${styles.reference} ${className}` : styles.reference
+      }
+      {...props}
+    >
+      <span className={styles.media} aria-hidden>
+        {media}
+      </span>
+      <span className={styles.label}>{label}</span>
+    </Button>
+  );
+}
+
+/** A Save named inline by its own thumbnail and title. */
+export function SaveReference({
+  id,
+  title,
+  fullTitle = title,
+  onOpenSave,
+}: {
+  id: string;
+  title: string;
+  /** The untrimmed title, for the accessible name and the hover tooltip. */
+  fullTitle?: string;
+  onOpenSave: (id: string) => void;
+}) {
+  return (
+    <SaveMenu id={id}>
+      <InlineReference
+        media={<SourceThumbnail id={id} size="compact" />}
+        label={title}
+        title={fullTitle}
+        aria-label={`Open ${fullTitle}`}
+        onClick={() => onOpenSave(id)}
+      />
+    </SaveMenu>
+  );
+}
+
 export function SaveCitation({
   source,
   reference,
@@ -119,23 +208,43 @@ export function SaveCitation({
   compact?: boolean;
 }) {
   const title = sourceExcerpt(source.title, 200) || "Untitled";
+  const hover = {
+    onPointerEnter: (event: { currentTarget: HTMLElement }) =>
+      showCitedSentence(event.currentTarget),
+    onPointerLeave: hideCitedSentence,
+    onFocus: (event: { currentTarget: HTMLElement }) =>
+      showCitedSentence(event.currentTarget),
+    onBlur: hideCitedSentence,
+  };
+  if (compact) {
+    return (
+      <SaveMenu id={source.id}>
+        <Button
+          type="button"
+          variant="bare"
+          className={styles.citation}
+          data-citation=""
+          aria-label={`Open source ${reference}: ${title}`}
+          onClick={() => onOpenSave(source.id)}
+          title={`Open ${title}`}
+          {...hover}
+        >
+          <span>{reference}</span>
+        </Button>
+      </SaveMenu>
+    );
+  }
   return (
-    <Button
-      type="button"
-      variant="bare"
-      className={styles.citation}
-      aria-label={`Open source ${reference}: ${title}`}
-      onClick={() => onOpenSave(source.id)}
-      title={`Open ${title}`}
-    >
-      {compact ? (
-        <span>{reference}</span>
-      ) : (
-        <>
-          <IconBookmark size={12} className={styles.icon} />
-          <span className={styles.title}>{title}</span>
-        </>
-      )}
-    </Button>
+    <SaveMenu id={source.id}>
+      <InlineReference
+        data-citation=""
+        media={<SourceThumbnail id={source.id} size="compact" />}
+        label={title}
+        aria-label={`Open source ${reference}: ${title}`}
+        onClick={() => onOpenSave(source.id)}
+        title={`Open ${title}`}
+        {...hover}
+      />
+    </SaveMenu>
   );
 }

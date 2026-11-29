@@ -7,7 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import { WARCParser, WARCRecord, WARCSerializer } from "warcio";
 import { sanitizeReplayArchive } from "./replay-sanitize";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
@@ -82,9 +82,16 @@ it("removes captured credentials and request bodies while preserving replay payl
     `sha256:${createHash("sha256").update(block).digest("hex")}`,
   );
   expect(await readFile(test.source)).toEqual(test.original);
-  if (process.platform !== "win32")
-    expect((await stat(test.destination)).mode & 0o777).toBe(0o600);
 });
+
+it.skipIf(process.platform === "win32")(
+  "writes the sanitized derivative with owner-only permissions",
+  async () => {
+    const test = await fixture();
+    await sanitizeReplayArchive(test);
+    expect((await stat(test.destination)).mode & 0o777).toBe(0o600);
+  },
+);
 
 it("never deletes an occupied destination when exclusive creation fails", async () => {
   const test = await fixture();

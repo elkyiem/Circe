@@ -6,18 +6,12 @@ import {
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { bridge } from "@/shared/test/pond-bridge";
 import { LibraryIdentityBridge } from "./library-identity-bridge";
 
 it("refreshes identity in two open clients after a host commit and releases subscriptions", async () => {
-  const listeners = new Set<(id: string) => void>();
   let identity = "My Pond";
-  vi.stubGlobal("pond", {
-    libraryId: () => "active-library",
-    onLibraryIdentityChanged: (callback: (id: string) => void) => {
-      listeners.add(callback);
-      return () => listeners.delete(callback);
-    },
-  });
+  bridge.use({ libraryId: () => "active-library" });
   function Identity() {
     const { data } = useQuery({
       queryKey: ["library-info"],
@@ -53,15 +47,16 @@ it("refreshes identity in two open clients after a host commit and releases subs
       ]),
     );
     identity = "Twitter";
+    expect(bridge.listening("onLibraryIdentityChanged")).toBe(true);
     await act(async () => {
-      for (const listener of listeners) listener("other-library");
+      bridge.emit("onLibraryIdentityChanged", "other-library");
     });
     expect(surfaces.map((surface) => surface.textContent)).toEqual([
       "My Pond",
       "My Pond",
     ]);
     await act(async () => {
-      for (const listener of listeners) listener("active-library");
+      bridge.emit("onLibraryIdentityChanged", "active-library");
     });
     await vi.waitFor(() =>
       expect(surfaces.map((surface) => surface.textContent)).toEqual([
@@ -75,7 +70,6 @@ it("refreshes identity in two open clients after a host commit and releases subs
     });
     for (const surface of surfaces) surface.remove();
     for (const client of clients) client.clear();
-    vi.unstubAllGlobals();
   }
-  expect(listeners.size).toBe(0);
+  expect(bridge.listening("onLibraryIdentityChanged")).toBe(false);
 });

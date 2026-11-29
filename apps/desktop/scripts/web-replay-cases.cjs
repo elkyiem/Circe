@@ -15,7 +15,7 @@ const http = require("node:http");
 const https = require("node:https");
 const { isIP } = require("node:net");
 const { homedir } = require("node:os");
-const { basename, join, relative, sep } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { gunzipSync, gzipSync } = require("node:zlib");
 const { app } = require("electron");
@@ -24,7 +24,8 @@ const sharp = require("sharp");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const frames = (frame) => [frame, ...frame.frames.flatMap(frames)];
-const quote = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
+const quote = (value) =>
+  JSON.stringify(value).replaceAll("<", String.raw`\u003c`);
 const archiveRoot = "[data-browser-archive]";
 const archiveIframe = `${archiveRoot} iframe[title="Archived page"]`;
 const archiveHud =
@@ -156,6 +157,50 @@ function archiveFixture({ label, collector, gif, revision = 1 }) {
   };
 }
 
+const responseStatus = (response) => response.status;
+const errorCode = (error) => error.code;
+
+const sourceRequest = async (url, authorization, options = {}) =>
+  new Promise((resolveRequest, reject) => {
+    const target = new URL(url);
+    const requestHeaders = { ...options.headers };
+    if (authorization) requestHeaders.Authorization = authorization;
+    const configuration = {
+      method: options.method ?? "GET",
+      headers: requestHeaders,
+    };
+    if (options.address) {
+      // A pooled socket for this hostname may already point at the OS-local
+      // address. A routing assertion needs a fresh TLS connection.
+      configuration.agent = false;
+      configuration.autoSelectFamily = false;
+      configuration.lookup = (_hostname, _options, callback) =>
+        callback(null, options.address.address, options.address.family);
+    }
+    const req = https.request(target, configuration, (response) => {
+      const chunks = [];
+      const tls = {
+        authorized: response.socket.authorized,
+        servername: target.hostname,
+        remoteAddress: response.socket.remoteAddress,
+      };
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () =>
+        resolveRequest({
+          status: response.statusCode,
+          headers: response.headers,
+          bytes: Buffer.concat(chunks),
+          tls,
+        }),
+      );
+    });
+    req.setTimeout(6000, () =>
+      req.destroy(new Error("Replay source request timeout")),
+    );
+    req.on("error", reject);
+    req.end();
+  });
+
 /** Finite acceptance against the already-running host; owns only its fixture Saves and replay tickets. */
 exports.verifyBrowserReplay = async function verifyBrowserReplay({
   win,
@@ -169,7 +214,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
   sandbox,
 }) {
   const started = Date.now();
-  const deadline = started + 255000;
+  const deadline = started + 255_000;
   assert.equal(
     new URL(origin).protocol,
     "https:",
@@ -181,25 +226,25 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     "Use the harness disposable profile.",
   );
   const initial = await query("library.info");
-  const libraryId = readJson(join(initial.path, "metadata.json")).id;
+  const libraryId = readJson(nodePath.join(initial.path, "metadata.json")).id;
   const originalViewer = (await query("settings.getPrefs")).viewer;
   const pointers = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
-  ]
-    .filter(existsSync)
-    .map((path) => ({ path, bytes: readFileSync(path, "utf8") }));
-  const directory = join(evidence, `replay-${Date.now()}`);
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+  ].flatMap((path) =>
+    existsSync(path) ? [{ path, bytes: readFileSync(path, "utf8") }] : [],
+  );
+  const directory = nodePath.join(evidence, `replay-${Date.now()}`);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const recordPath = join(directory, "ownership-and-results.json");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const prefix = `circereplay${randomUUID().replaceAll("-", "")}`;
   const secrets = new Set();
   const tickets = new Map();
   const collectorHits = [];
   const popupWindows = [];
   const capturePopup = (child) => popupWindows.push(child);
-  const routeFile = join(
-    process.env.PORTLESS_STATE_DIR ?? join(homedir(), ".portless"),
+  const routeFile = nodePath.join(
+    process.env.PORTLESS_STATE_DIR ?? nodePath.join(homedir(), ".portless"),
     "routes.json",
   );
   const originalRoutes = readJson(routeFile);
@@ -239,7 +284,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
   };
   saveRecord();
   assert.equal(statSync(recordPath).mode & 0o777, 0o600);
-  const waitUntil = async (probe, label, timeout = 20000) => {
+  const waitUntil = async (probe, label, timeout = 20_000) => {
     const end = Math.min(deadline, Date.now() + timeout);
     let cause;
     while (Date.now() < end) {
@@ -269,7 +314,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     const response = await fetch(`${origin}${path}`, {
       ...options,
       headers: { ...(await headers()), ...options.headers },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(15_000),
     });
     assert.equal(
       response.status,
@@ -304,10 +349,17 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
   };
   const safeItem = async (fixture) => {
     await assertOwned(fixture);
-    const path = join(initial.path, "items", `${fixture.id}.info`);
+    const path = nodePath.join(initial.path, "items", `${fixture.id}.info`);
     assert.equal(lstatSync(path).isSymbolicLink(), false);
-    const inside = relative(realpathSync(initial.path), realpathSync(path));
-    assert(inside && !inside.startsWith(`..${sep}`) && !inside.startsWith(sep));
+    const inside = nodePath.relative(
+      realpathSync(initial.path),
+      realpathSync(path),
+    );
+    assert(
+      inside &&
+        !inside.startsWith(`..${nodePath.sep}`) &&
+        !inside.startsWith(nodePath.sep),
+    );
     return path;
   };
   const addTicket = (ticket, saveId) => {
@@ -366,46 +418,6 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     controlled(ticket).executeJavaScript(
       `fetch('/replay/w/api/'+${quote(path)},{method:${quote(method)},headers:{'Content-Type':'application/json'},body:${body === undefined ? "undefined" : quote(JSON.stringify(body))}}).then(async response=>({status:response.status,text:await response.text()}))`,
     );
-  const sourceRequest = async (url, authorization, options = {}) =>
-    new Promise((resolveRequest, reject) => {
-      const target = new URL(url);
-      const requestHeaders = { ...options.headers };
-      if (authorization) requestHeaders.Authorization = authorization;
-      const configuration = {
-        method: options.method ?? "GET",
-        headers: requestHeaders,
-      };
-      if (options.address) {
-        // A pooled socket for this hostname may already point at the OS-local
-        // address. A routing assertion needs a fresh TLS connection.
-        configuration.agent = false;
-        configuration.autoSelectFamily = false;
-        configuration.lookup = (_hostname, _options, callback) =>
-          callback(null, options.address.address, options.address.family);
-      }
-      const req = https.request(target, configuration, (response) => {
-        const chunks = [];
-        const tls = {
-          authorized: response.socket.authorized,
-          servername: target.hostname,
-          remoteAddress: response.socket.remoteAddress,
-        };
-        response.on("data", (chunk) => chunks.push(chunk));
-        response.on("end", () =>
-          resolveRequest({
-            status: response.statusCode,
-            headers: response.headers,
-            bytes: Buffer.concat(chunks),
-            tls,
-          }),
-        );
-      });
-      req.setTimeout(6000, () =>
-        req.destroy(new Error("Replay source request timeout")),
-      );
-      req.on("error", reject);
-      req.end();
-    });
   const selectText = async (selector, text) => {
     const marker = `replay-${randomUUID()}`;
     const found = await run(
@@ -529,6 +541,21 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     "Release the previous UI probe first.",
   );
   const requestIds = new Map();
+  const captureTicket = async (saveId, requestId) => {
+    try {
+      const value = await debuggerApi.sendCommand("Network.getResponseBody", {
+        requestId,
+      });
+      const parsed = JSON.parse(
+        value.base64Encoded
+          ? Buffer.from(value.body, "base64").toString()
+          : value.body,
+      );
+      if (parsed.id && parsed.origin) addTicket(parsed, saveId);
+    } catch {
+      // Chromium can evict a response body before it is read; only readable tickets are evidence.
+    }
+  };
   const network = (_event, method, data) => {
     if (
       method === "Network.requestWillBeSent" &&
@@ -544,17 +571,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     ) {
       const saveId = requestIds.get(data.requestId);
       requestIds.delete(data.requestId);
-      void debuggerApi
-        .sendCommand("Network.getResponseBody", { requestId: data.requestId })
-        .then((value) => {
-          const parsed = JSON.parse(
-            value.base64Encoded
-              ? Buffer.from(value.body, "base64").toString()
-              : value.body,
-          );
-          if (parsed.id && parsed.origin) addTicket(parsed, saveId);
-        })
-        .catch(() => {});
+      void captureTicket(saveId, data.requestId);
     }
   };
   const createSave = async (label) => {
@@ -601,20 +618,28 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     saveRecord();
     await assertOwned(fixture);
     const item = await safeItem(fixture);
-    const info = readJson(join(item, "info.json"));
-    assert.equal(lstatSync(join(item, "info.json")).isSymbolicLink(), false);
+    const info = readJson(nodePath.join(item, "info.json"));
+    assert.equal(
+      lstatSync(nodePath.join(item, "info.json")).isSymbolicLink(),
+      false,
+    );
     assert.equal(info.id, fixture.id);
     assert.equal(info.name ?? info.title, fixture.title);
     for (const [name, kind, mimeType] of [
       ["archive.warc.gz", "archive", "application/warc"],
       ["archive-manifest.json", "archive_manifest", "application/json"],
     ]) {
-      const file = info.files.find((value) => basename(value.path) === name);
+      const file = info.files.find(
+        (value) => nodePath.basename(value.path) === name,
+      );
       assert(file, `Uploaded archive member missing: ${name}`);
       file.kind = kind;
       file.mimeType = mimeType;
     }
-    writeFileSync(join(item, "info.json"), JSON.stringify(info, null, 2));
+    writeFileSync(
+      nodePath.join(item, "info.json"),
+      JSON.stringify(info, null, 2),
+    );
     fixture.base = built.base;
     fixture.archiveFile = info.files.find(
       (value) => value.kind === "archive",
@@ -649,9 +674,9 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
       collectorHits.push({ method: "UPGRADE", path: req.url });
       socket.destroy();
     });
-    await new Promise((resolveListen) =>
-      collector.listen(0, "127.0.0.1", resolveListen),
-    );
+    await new Promise((resolveListen) => {
+      collector.listen(0, "127.0.0.1", resolveListen);
+    });
     collectorOrigin = `http://127.0.0.1:${collector.address().port}`;
     const pixels = Buffer.alloc(16 * 16 * 2 * 3);
     for (let index = 0; index < 512; index++)
@@ -688,16 +713,19 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     checked("Two owned native archive fixtures hydrated through real Rescan");
     const firstTicket = await openSave(first);
     const hostname = new URL(firstTicket.origin).hostname;
-    const address = await Promise.race([
-      lookup(hostname, { all: true }),
-      pause(5000).then(() => {
-        throw new Error("Mac OS replay DNS lookup exceeded five seconds.");
-      }),
-    ]).catch((error) => {
+    let address;
+    try {
+      address = await Promise.race([
+        lookup(hostname, { all: true }),
+        pause(5000).then(() => {
+          throw new Error("Mac OS replay DNS lookup exceeded five seconds.");
+        }),
+      ]);
+    } catch (error) {
       record.dns.push({ hostname, error: error.code ?? error.message });
       saveRecord();
       throw error;
-    });
+    }
     assert(address.length > 0);
     record.dns.push({
       hostname: new URL(firstTicket.origin).hostname,
@@ -723,7 +751,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     assert.equal(source.status, 200);
     assert.equal(source.tls.authorized, true);
     const nativeArchive = readFileSync(
-      join(await safeItem(first), first.archiveFile),
+      nodePath.join(await safeItem(first), first.archiveFile),
     );
     assert.equal(sha256(nativeArchive), first.nativeArchiveSha256);
     const nativeRecords = gunzipSync(nativeArchive).toString();
@@ -1201,10 +1229,13 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
       gif,
       revision: 2,
     });
-    writeFileSync(join(item, second.archiveFile), revision.bytes);
+    writeFileSync(nodePath.join(item, second.archiveFile), revision.bytes);
     second.nativeArchiveSha256 = sha256(revision.bytes);
-    writeFileSync(join(item, second.manifestFile), revision.manifestBytes);
-    const info = readJson(join(item, "info.json"));
+    writeFileSync(
+      nodePath.join(item, second.manifestFile),
+      revision.manifestBytes,
+    );
+    const info = readJson(nodePath.join(item, "info.json"));
     for (const [path, bytes] of [
       [second.archiveFile, revision.bytes],
       [second.manifestFile, revision.manifestBytes],
@@ -1213,7 +1244,10 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
       file.sha256 = sha256(bytes);
       file.size = bytes.length;
     }
-    writeFileSync(join(item, "info.json"), JSON.stringify(info, null, 2));
+    writeFileSync(
+      nodePath.join(item, "info.json"),
+      JSON.stringify(info, null, 2),
+    );
     await rescan();
     await waitUntil(
       async () =>
@@ -1248,10 +1282,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     const staleSource = await sourceRequest(
       oldPin.source,
       oldPin.authorization,
-    ).then(
-      (response) => response.status,
-      (error) => error.code,
-    );
+    ).then(responseStatus, errorCode);
     assert.notEqual(staleSource, 200);
     checked(
       "New archive revision receives fresh origin and cannot reuse old revision grant",
@@ -1262,17 +1293,11 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
       firstPin.source,
       firstPin.authorization,
       { address: address[0] },
-    ).then(
-      (response) => response.status,
-      (error) => error.code,
-    );
+    ).then(responseStatus, errorCode);
     assert.notEqual(deniedFresh, 200);
     const deniedViewer = await sourceRequest(firstTicket.url, undefined, {
       address: address[0],
-    }).then(
-      (response) => response.status,
-      (error) => error.code,
-    );
+    }).then(responseStatus, errorCode);
     assert.notEqual(deniedViewer, 200);
     assert(
       await leaf(firstTicket, "index.html").executeJavaScript(
@@ -1332,7 +1357,7 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
               assert.equal(
                 sha256(
                   readFileSync(
-                    join(await safeItem(fixture), fixture.archiveFile),
+                    nodePath.join(await safeItem(fixture), fixture.archiveFile),
                   ),
                 ),
                 fixture.nativeArchiveSha256,
@@ -1375,7 +1400,10 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
       assert.equal(active.icon, initial.icon);
       assert.deepEqual(active.mark, initial.mark);
       assert.equal(active.accent, initial.accent);
-      assert.equal(readJson(join(active.path, "metadata.json")).id, libraryId);
+      assert.equal(
+        readJson(nodePath.join(active.path, "metadata.json")).id,
+        libraryId,
+      );
       for (const pointer of pointers)
         assert.equal(readFileSync(pointer.path, "utf8"), pointer.bytes);
       const remaining = readJson(routeFile);
@@ -1406,9 +1434,10 @@ exports.verifyBrowserReplay = async function verifyBrowserReplay({
     if (debuggerApi.isAttached()) debuggerApi.detach();
     try {
       collector?.closeAllConnections();
-      await new Promise((resolveClose) =>
-        collector ? collector.close(resolveClose) : resolveClose(),
-      );
+      await new Promise((resolveClose) => {
+        if (collector) collector.close(resolveClose);
+        else resolveClose();
+      });
     } catch (error) {
       record.cleanup.errors.push(`Collector close: ${error.message}`);
     }

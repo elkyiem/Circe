@@ -1,17 +1,15 @@
-import {
-  type IncomingSaveRule,
-  type SourceSyncPrefs,
-  saves,
-} from "@pond/schema/db";
+import { saves } from "@pond/schema/db";
+import type { SourceSyncPrefs } from "@pond/schema/db";
 import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { OkResult } from "../../../shared/query-contracts-shared";
 import { getAccount, patchAccountSync } from "../../core/sync/accounts";
+import { syncBaselineWhere } from "../../core/sync/sync-baseline";
 import { getWatch, patchWatchSync } from "../../core/sync/watches";
-import { normalizeTagList } from "../../core/tags";
 import { getDb } from "../../db";
 import { lastNativeContactAt } from "../../native/rpc";
-import { type QueryHandlerMap, query, StringParam } from "./params";
+import { query, StringParam } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 const RECENT_LIMIT = 12;
 
@@ -57,33 +55,21 @@ export const sourcesQueries = {
       }),
   ),
 
-  "sources.setIncoming": query(
-    TargetSchema.extend({
-      folderId: z.string().min(1).nullable().catch(null),
-      tags: z.array(z.string()).catch([]),
-    }),
-    (params) => {
-      const tags = normalizeTagList(params.tags);
-      const incoming: IncomingSaveRule = {};
-      if (params.folderId) incoming.folderId = params.folderId;
-      if (tags.length > 0) incoming.tags = tags;
-      return patchTargetSync(params, {
-        incoming: incoming.folderId || incoming.tags ? incoming : undefined,
-      });
-    },
-  ),
-
   "sources.extensionLastSeen": query(z.object({}), () => ({
     at: lastNativeContactAt(),
   })),
 
   "sources.overview": query(z.object({ id: StringParam }), async (params) => {
     const db = await getDb();
-    const owned = and(
-      eq(saves.accountId, params.id),
-      isNull(saves.deletedAt),
-      ne(saves.status, "skipped"),
-    );
+    const account = await getAccount(params.id);
+    /** Accounts match like `countSavesForAccount`, so saves from that source with no account count too. */
+    const owned = account
+      ? and(syncBaselineWhere(account), ne(saves.status, "skipped"))
+      : and(
+          eq(saves.accountId, params.id),
+          isNull(saves.deletedAt),
+          ne(saves.status, "skipped"),
+        );
     const [totals] = await db
       .select({
         saves: sql<number>`count(*)`,

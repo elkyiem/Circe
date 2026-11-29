@@ -1,8 +1,5 @@
-import {
-  type Hotkey,
-  normalizeHotkey,
-  validateHotkey,
-} from "@tanstack/hotkeys";
+import { normalizeHotkey, validateHotkey } from "@tanstack/hotkeys";
+import type { Hotkey } from "@tanstack/hotkeys";
 import { GLOBAL_SHORTCUTS, LAYOUT_CYCLE_SHORTCUT } from "./global-shortcuts";
 
 /** An unknown platform (such as jsdom's empty string) keeps the original macOS behavior. */
@@ -40,7 +37,7 @@ export interface ShortcutDef {
   label: string;
   group: ShortcutGroup;
   keys?: Hotkey;
-  sequence?: readonly Hotkey[];
+  sequence?: ReadonlyArray<Hotkey>;
 }
 
 export const SHORTCUTS = {
@@ -48,6 +45,21 @@ export const SHORTCUTS = {
   "nav.library": {
     sequence: ["G", "L"],
     label: "Go to Library",
+    group: "Navigate",
+  },
+  "nav.inbox": {
+    sequence: ["G", "I"],
+    label: "Go to Inbox",
+    group: "Navigate",
+  },
+  "nav.fish": {
+    sequence: ["G", "F"],
+    label: "Go to Fish",
+    group: "Navigate",
+  },
+  "nav.canvases": {
+    sequence: ["G", "C"],
+    label: "Go to Canvases",
     group: "Navigate",
   },
   "nav.sources": {
@@ -536,11 +548,12 @@ export function resolveShortcuts(
   }
   for (const id of Object.keys(resolved).filter(isShortcutId)) {
     const override = preferences.overrides[id];
-    if (override && isRecordable(resolved[id]) && isValidShortcut(override))
+    if (override && isRecordable(resolved[id]) && isValidShortcut(override)) {
       resolved[id] = {
         ...resolved[id],
         keys: normalizeHotkey(override, SHORTCUT_PLATFORM),
       };
+    }
   }
   return resolved;
 }

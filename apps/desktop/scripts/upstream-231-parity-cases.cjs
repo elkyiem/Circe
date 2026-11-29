@@ -5,7 +5,8 @@ const {
   renameSync,
   writeFileSync,
 } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
+const { createNavigation } = require("./e2e/navigation.cjs");
 
 const ids = {
   desktop: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -19,7 +20,7 @@ exports.transferFixtures = (root) =>
     request: {
       kind: "copy_library",
       origin: root,
-      destination: join(root, `${mode}-transfer`),
+      destination: nodePath.join(root, `${mode}-transfer`),
     },
     status: mode === "desktop" ? "failed" : "completed",
     phase: "Finished",
@@ -53,14 +54,14 @@ exports.verify231Parity = async ({
     return '[data-parity-231="true"]';
   };
   const prefs = await query("settings.getPrefs");
-  const save = (await query("saves.list", { limit: 10000 })).find(
+  const save = (await query("saves.list", { limit: 10_000 })).find(
     (row) =>
       row.status === "complete" &&
       row.title?.startsWith("Parity carousel") &&
-      existsSync(join(root, "items", `${row.id}.info`)),
+      existsSync(nodePath.join(root, "items", `${row.id}.info`)),
   );
   assert.ok(save, "Expected a disposable carousel Save");
-  const path = join(root, "items", `${save.id}.info`);
+  const path = nodePath.join(root, "items", `${save.id}.info`);
   const backup = `${path}.parity-backup`;
   let hidden = false;
   let rootHidden = false;
@@ -86,8 +87,9 @@ exports.verify231Parity = async ({
     await waitFor(
       `window.pond.query('enrichment.status',{}).then(status=>status.missingOriginals?.some(row=>row.id===${JSON.stringify(save.id)}))`,
     );
-    await click(await control('[aria-label="Settings"] button', "Processing"));
-    await waitFor(
+    // Every Settings section is a route since Pond 2.8.3.1.
+    await createNavigation({ run, waitFor, click }).navigate(
+      "/settings/processing",
       `document.body.innerText.includes('Files missing') && document.body.innerText.includes(${JSON.stringify(save.title)})`,
     );
     await snapshot(`${mode}-missing-original`);
@@ -136,8 +138,11 @@ exports.verify231Parity = async ({
     await waitFor(
       `window.pond.query('saves.get',{id:${JSON.stringify(save.id)}}).then(row=>row.status==='complete')`,
     );
-    await click(await control("button", "Exit settings"));
-    await click(await control("button", "Downloads"));
+    // The Library Transfers panel lives in Settings › Backups since Pond 2.8.3.1.
+    await createNavigation({ run, waitFor, click }).navigate(
+      "/settings/backups",
+      "document.querySelector('[aria-label=\"Library transfers\"]')",
+    );
     const id = ids[mode];
     const job = (await query("transferJobs.list")).find((row) => row.id === id);
     assert.ok(job);
@@ -167,7 +172,7 @@ exports.verify231Parity = async ({
       returnedLibraryRecovers: true,
     };
     writeFileSync(
-      join(directory, `${mode}-231-parity.json`),
+      nodePath.join(directory, `${mode}-231-parity.json`),
       JSON.stringify(result, null, 2),
     );
     console.log("UPSTREAM_231_PARITY_PASSED", mode, JSON.stringify(result));

@@ -1,23 +1,46 @@
-import { type MenuItemSpec, menuLabelText } from "@pond/ui";
+import { menuLabelText } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
 import type { MenuEntry } from "./types";
 
-function glyphs(shortcut: string | string[] | undefined): readonly string[] {
-  if (!shortcut) return [];
+function glyphs(
+  shortcut: string | Array<string> | undefined,
+): ReadonlyArray<string> {
+  if (!shortcut) {
+    return [];
+  }
   return Array.isArray(shortcut) ? shortcut : [shortcut];
 }
 
 /** Turns a context menu spec into command entries, so both surfaces offer the same actions; submenus become pages. */
 export function specEntries(
-  items: readonly MenuItemSpec[],
+  items: ReadonlyArray<MenuItemSpec>,
   group: string,
   key: string,
-): MenuEntry[] {
-  const entries: MenuEntry[] = [];
+): Array<MenuEntry> {
+  const entries: Array<MenuEntry> = [];
   items.forEach((item, index) => {
-    if (item.type === "separator" || item.type === "custom" || item.hidden)
+    if (item.type === "separator" || item.type === "custom" || item.hidden) {
       return;
+    }
     if (item.type === "group") {
       entries.push(...specEntries(item.items, group, `${key}.${index}`));
+      return;
+    }
+    if (item.type === "radio") {
+      for (const option of item.options) {
+        const label = menuLabelText(option.label);
+        if (option.disabled || label === null) continue;
+        entries.push({
+          id: `${key}.${index}.${option.value}`,
+          group,
+          label,
+          keywords: option.keywords,
+          icon: option.icon ?? null,
+          keys: [],
+          checked: item.value === option.value,
+          run: () => item.onValueChange(option.value),
+        });
+      }
       return;
     }
     const label = menuLabelText(item.label);
@@ -34,6 +57,7 @@ export function specEntries(
       if (children.length === 0) return;
       entries.push({
         ...base,
+        nested: children,
         page: () => ({
           kind: "actions",
           key: base.id,

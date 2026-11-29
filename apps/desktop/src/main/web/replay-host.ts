@@ -48,6 +48,28 @@ interface Grant {
   expires: number;
 }
 
+function respond(
+  body: BodyInit | null,
+  type: string,
+  policy: string,
+  method: string,
+  status = 200,
+) {
+  return new Response(method === "HEAD" ? null : body, {
+    status,
+    headers: {
+      "content-type": type,
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": policy,
+      "cross-origin-resource-policy": "same-origin",
+    },
+  });
+}
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
 /** Exact-Host replay exposes one sanitized Save revision and no application authority. */
 export function createReplayHost(dependencies: {
   routes: ReturnType<typeof createReplayRoutes>;
@@ -124,25 +146,6 @@ export function createReplayHost(dependencies: {
       grant.expires > now() &&
       grant.scope.valid()
     );
-  }
-  function respond(
-    body: BodyInit | null,
-    type: string,
-    policy: string,
-    method: string,
-    status = 200,
-  ) {
-    return new Response(method === "HEAD" ? null : body, {
-      status,
-      headers: {
-        "content-type": type,
-        "cache-control": "private, no-store",
-        "x-content-type-options": "nosniff",
-        "referrer-policy": "no-referrer",
-        "content-security-policy": policy,
-        "cross-origin-resource-policy": "same-origin",
-      },
-    });
   }
   async function open(
     input: Extract<
@@ -311,8 +314,6 @@ export function createReplayHost(dependencies: {
       grant.expires = now() + lifetimeMs;
       const url = new URL(request.url);
       if (url.pathname === "/archive/source.warc.gz") {
-        const digest = (value: string) =>
-          createHash("sha256").update(value).digest();
         if (
           url.search ||
           !timingSafeEqual(
@@ -404,7 +405,7 @@ export function createReplayHost(dependencies: {
           ...[...opening].map((pending) => pending.settled),
         ]);
         dependencies.routes.close();
-        const errors = results.flatMap((result) =>
+        const errors = results.flatMap((result): Array<unknown> =>
           result.status === "rejected" ? [result.reason] : [],
         );
         if (errors.length)

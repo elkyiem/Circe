@@ -30,7 +30,7 @@ export function localApiLaunchPolicy(env: NodeJS.ProcessEnv) {
   if (env.CIRCE_WEB !== "1" || !env.CIRCE_LOCAL_API_PORT)
     return { enabled: false };
   const port = Number(env.CIRCE_LOCAL_API_PORT);
-  if (!Number.isInteger(port) || port < 1024 || port > 65535)
+  if (!Number.isInteger(port) || port < 1024 || port > 65_535)
     throw new Error("CIRCE_LOCAL_API_PORT must be a port from 1024 to 65535.");
   return { enabled: true, port };
 }

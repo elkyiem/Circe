@@ -1,7 +1,12 @@
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const sharp = require("sharp");
+
+const pause = (ms = 850) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
   win,
@@ -22,13 +27,13 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
     0,
     "Use a fresh disposable Library for this entire workflow.",
   );
-  const directory = join(sandbox, "workflow-inputs");
+  const directory = nodePath.join(sandbox, "workflow-inputs");
   mkdirSync(directory, { recursive: true });
   const names = ["Mountain study", "Coastal palette", "Evening light"];
   const colors = ["#52796f", "#219ebc", "#c8553d"];
   const files = [];
   for (let index = 0; index < names.length; index++) {
-    const file = join(directory, `${names[index]}.png`);
+    const file = nodePath.join(directory, `${names[index]}.png`);
     await sharp(
       Buffer.from(
         `<svg width="960" height="640" xmlns="http://www.w3.org/2000/svg"><rect width="960" height="640" fill="${colors[index]}"/><circle cx="735" cy="160" r="75" fill="#f9d78b"/><path d="M0 500L280 130L590 550L740 350L960 640H0Z" fill="#223b44"/><text x="50" y="590" fill="white" font-family="Helvetica" font-size="44">${names[index]}</text></svg>`,
@@ -38,7 +43,6 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
       .toFile(file);
     files.push(file);
   }
-  const pause = (ms = 850) => new Promise((resolve) => setTimeout(resolve, ms));
   const proofs = [];
   const step = async (label) => {
     console.log("WORKFLOW_STEP", label);
@@ -87,7 +91,7 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
   };
   const clickText = async (label, roles) => click(await markText(label, roles));
   const poll = async (label, inspect) => {
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       const result = await inspect();
       if (result) {
@@ -99,9 +103,9 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
     assert.fail(label);
   };
   const reload = async () => {
-    const loaded = new Promise((resolve) =>
-      win.webContents.once("did-finish-load", resolve),
-    );
+    const loaded = new Promise((resolve) => {
+      win.webContents.once("did-finish-load", resolve);
+    });
     win.reload();
     await loaded;
   };
@@ -145,7 +149,7 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
             reject(
               new Error("Import Files did not open the Chromium file chooser"),
             ),
-          12000,
+          12_000,
         );
         listener = (_event, method, params) => {
           if (method === "Page.fileChooserOpened") resolve(params);
@@ -255,7 +259,7 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
       await click('[aria-label="Clear Search"]');
     await click(`[data-folder-sortable="${folder.id}"] [role="treeitem"]`);
     await waitFor(
-      `new URLSearchParams(location.search).get('folder') === '${folder.id}' && document.querySelectorAll('[data-save-id]').length === 1`,
+      `location.pathname === '/folders/${folder.id}' && document.querySelectorAll('[data-save-id]').length === 1`,
     );
     await reload();
     await waitFor(
@@ -362,7 +366,7 @@ exports.verifyBrowserWorkflow = async function verifyBrowserWorkflow({
     );
     await pause(1800);
     writeFileSync(
-      join(evidence, "workflow-results.json"),
+      nodePath.join(evidence, "workflow-results.json"),
       JSON.stringify(
         {
           proofs,

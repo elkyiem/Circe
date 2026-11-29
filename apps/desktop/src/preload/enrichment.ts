@@ -36,7 +36,10 @@ const subscribe = <Value>(
   return () => ipcRenderer.off(channel, listener);
 };
 contextBridge.exposeInMainWorld("pond", {
-  libraryId: () => ipcRenderer.sendSync(IPC.libraryId),
+  libraryId(): string {
+    const value: unknown = ipcRenderer.sendSync(IPC.libraryId);
+    return String(value);
+  },
   query: (name: QueryName, params: QueryInput<QueryName>) =>
     ipcRenderer.invoke(ENRICHMENT_IPC.query, name, params),
   rendererReady: () => {},

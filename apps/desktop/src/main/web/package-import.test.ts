@@ -17,7 +17,7 @@ import { createTransferJobStore } from "../core/transfer-jobs";
 import { createTransferRetry } from "../core/transfer-retry";
 import { createWebPackageImports } from "./package-import";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
@@ -36,7 +36,7 @@ async function fixture() {
   await writeFile(source, await archive.generateAsync({ type: "nodebuffer" }));
   let jobs = createTransferJobStore(join(root, "jobs"));
   const state = { fail: false, cancel: false, imported: 0 };
-  const warnings: Error[] = [];
+  const warnings: Array<Error> = [];
   const importPackage = async (directory: string) => {
     expect((await jobs.list())[0]?.status).toBe("running");
     if (state.fail) throw new Error("Fixture import failure");

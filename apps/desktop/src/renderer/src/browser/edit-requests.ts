@@ -1,7 +1,5 @@
-import {
-  SHORTCUT_PLATFORM,
-  type shortcutPlatformFromName,
-} from "@shared/shortcuts";
+import { SHORTCUT_PLATFORM } from "@shared/shortcuts";
+import type { shortcutPlatformFromName } from "@shared/shortcuts";
 import { eventFromEditable } from "@/shared/lib/editable-target";
 
 /** Browser Edit shortcuts feed the same surface/history owner as the native Edit menu. */

@@ -15,8 +15,8 @@ async function fixture(size = 256 * 1024) {
   const file = join(root, "PRIVATE-source.warc.gz");
   const bytes = Buffer.alloc(size, 71);
   await writeFile(file, bytes, { mode: 0o600 });
-  const tracked: Promise<void>[] = [];
-  const responses: Response[] = [];
+  const tracked: Array<Promise<void>> = [];
+  const responses: Array<Response> = [];
   const controller = new AbortController();
   let authorized = true;
   const response = (method = "GET", range?: string) => {
@@ -150,7 +150,8 @@ it("stops subsequent chunks when its source capability is revoked", async () => 
     expect((await reader.read()).done).toBe(false);
     test.revoke();
     const drained = (async () => {
-      while (!(await reader.read()).done) {}
+      let chunk = await reader.read();
+      while (!chunk.done) chunk = await reader.read();
     })();
     await expect(drained).rejects.toThrow("archive session has ended");
   } finally {

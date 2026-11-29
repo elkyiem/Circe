@@ -1,5 +1,6 @@
 import { WebReplayTicketSchema } from "@shared/web-replay-contracts";
 import type { WebValue } from "@shared/web-serialization";
+import log from "electron-log/renderer";
 import { configureBrowserReplay } from "@/features/saves/browser-replay";
 import bootstrapAsset from "./replay-bootstrap?worker&url";
 import workerAsset from "./replay-worker?worker&url";
@@ -41,7 +42,9 @@ export function installBrowserReplay(input: {
           headers: input.headers(),
           body: JSON.stringify({ action: "close", id }),
           keepalive: true,
-        }).catch(() => {});
+        }).catch((cause: unknown) => {
+          log.warn("Could not close an archived page", cause);
+        });
       opened.clear();
     },
     { once: true },

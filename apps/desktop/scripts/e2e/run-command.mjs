@@ -34,7 +34,10 @@ export async function runCommand({
     stopping ??= group
       ? group.stop(5000)
       : new Promise((resolve) => {
-          if (!child.pid) return resolve();
+          if (!child.pid) {
+            resolve();
+            return;
+          }
           const killer = spawn(
             "taskkill",
             ["/pid", String(child.pid), "/T", "/F"],
@@ -65,8 +68,8 @@ export async function runCommand({
   clearTimeout(timer);
   signal?.removeEventListener("abort", abort);
   // Clean descendants even when the Electron parent exited unsuccessfully.
-  await stop().catch((failure) => {
-    error ??= failure.message;
+  await stop().catch((error_) => {
+    error ??= error_.message;
   });
   log.end();
   await finished(log);

@@ -12,8 +12,8 @@ it("serializes durable writes and setup before admitting the next configuration"
   const finishStart = Promise.withResolvers<void>();
   let stored = { ...initial };
   let reads = 0;
-  const starts: WatchConfig[] = [];
-  const writes: WatchConfig[] = [];
+  const starts: Array<WatchConfig> = [];
+  const writes: Array<WatchConfig> = [];
   const { configure } = createAutoImportConfiguration({
     read: async () => {
       reads++;
@@ -98,8 +98,8 @@ it("restores the prior durable preferences and worker when new setup fails, then
   const failure = new Error("Corrupt watched-folder checkpoints");
   let stored = { ...initial };
   let running: string | null = initial.path;
-  const writes: WatchConfig[] = [];
-  const starts: string[] = [];
+  const writes: Array<WatchConfig> = [];
+  const starts: Array<string> = [];
   const { configure } = createAutoImportConfiguration({
     read: async () => ({ ...stored }),
     normalize: async (next) => next,
@@ -137,7 +137,7 @@ it("leaves watching explicitly paused if both setup and recovery fail", async ()
   const recovery = new Error("Previous folder unavailable");
   let stored = { ...initial };
   let running: string | null = initial.path;
-  const writes: WatchConfig[] = [];
+  const writes: Array<WatchConfig> = [];
   const { configure } = createAutoImportConfiguration({
     read: async () => ({ ...stored }),
     normalize: async (next) => next,
@@ -200,8 +200,8 @@ it("persists a paused prior configuration when rollback itself cannot be written
   const startup = new Error("New worker failed");
   const recovery = new Error("Rollback write failed");
   let stored = { ...initial };
-  const attempted: WatchConfig[] = [];
-  const starts: string[] = [];
+  const attempted: Array<WatchConfig> = [];
+  const starts: Array<string> = [];
   const { configure } = createAutoImportConfiguration({
     read: async () => ({ ...stored }),
     normalize: async (next) => next,
@@ -252,7 +252,7 @@ it("preserves all failure causes when the paused fallback cannot be persisted", 
 });
 
 it("seals configuration admission synchronously and keeps repeated close calls harmless", async () => {
-  const calls: string[] = [];
+  const calls: Array<string> = [];
   const manager = createAutoImportConfiguration({
     read: async () => {
       calls.push("read");

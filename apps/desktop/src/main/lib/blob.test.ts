@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { fetchMediaBatch, isReadableImage } from "./blob";
+import type { MediaFetcher } from "./download-transfer";
 
 const png = () =>
   sharp({
@@ -49,18 +50,78 @@ it("rejects an ICO file whose entry points past the end", async () => {
   expect(await isReadableImage(ico(bytes, bytes.length + 100))).toBe(false);
 });
 
+const oversizedVideo: MediaFetcher = async () =>
+  new Response(null, {
+    headers: {
+      "content-type": "video/mp4",
+      "content-length": String(51 * 1024 * 1024),
+    },
+  });
+
 describe("fetchMediaBatch", () => {
   it("reports the download size ceiling instead of a missing original", async () => {
     const url = "https://example.com/video.mp4";
-    const fetcher: typeof fetch = async () =>
-      new Response(null, {
-        headers: {
-          "content-type": "video/mp4",
-          "content-length": String(51 * 1024 * 1024),
-        },
-      });
-    expect(await fetchMediaBatch([url], { fetcher })).toEqual([
+    expect(await fetchMediaBatch([url], { fetcher: oversizedVideo })).toEqual([
       { url, file: null, miss: "size_limit" },
     ]);
+  });
+});
+
+const challenge = () =>
+  new Response("<html>challenge</html>", {
+    status: 429,
+    headers: { "x-vercel-mitigated": "challenge" },
+  });
+
+describe("bot challenges", () => {
+  const url = "https://site.example/_next/image?url=%2Fa.png&w=3840";
+
+  it("retries a challenged download in the harvest session", async () => {
+    const image = await png();
+    const sessionUrls: Array<string> = [];
+    const challengeFetcher: MediaFetcher = async (requested) => {
+      sessionUrls.push(requested);
+      return new Response(new Uint8Array(image), {
+        headers: { "content-type": "image/png" },
+      });
+    };
+
+    const [entry] = await fetchMediaBatch([url], {
+      fetcher: async () => challenge(),
+      challengeFetcher,
+    });
+
+    expect(sessionUrls).toEqual([url]);
+    expect(entry?.file?.bytes).toEqual(image);
+    expect(entry?.miss).toBeUndefined();
+  });
+
+  it("reports a challenge the harvest session cannot pass", async () => {
+    const [entry] = await fetchMediaBatch([url], {
+      fetcher: async () =>
+        new Response("", {
+          status: 403,
+          headers: { "cf-mitigated": "challenge" },
+        }),
+      challengeFetcher: async () => challenge(),
+    });
+
+    expect(entry).toMatchObject({ file: null, miss: "challenged" });
+  });
+
+  it("still retries an ordinary rate limit later", async () => {
+    const sessionUrls: Array<string> = [];
+    const challengeFetcher: MediaFetcher = async (requested) => {
+      sessionUrls.push(requested);
+      return challenge();
+    };
+
+    const [entry] = await fetchMediaBatch([url], {
+      fetcher: async () => new Response("", { status: 429 }),
+      challengeFetcher,
+    });
+
+    expect(sessionUrls).toEqual([]);
+    expect(entry).toMatchObject({ file: null, miss: "transient" });
   });
 });

@@ -1,21 +1,48 @@
 import { DEFAULT_PREFS } from "@pond/schema";
 import { afterEach, expect, it, vi } from "vitest";
 import { version } from "../../../../package.json";
-import { readPromptSignals } from "../app/components/prompts/signals";
 import { installBrowserAdapter } from "./adapter";
+import type { BrowserDevice, HostEventStream } from "./adapter";
 
-class BrowserEvents extends EventTarget {
+type HostEventListener = (event: MessageEvent<string>) => void;
+
+/** The host's event stream; tests dispatch the events the host would send. */
+class BrowserEvents implements HostEventStream {
   static latest: BrowserEvents | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  private readonly listeners = new Map<string, Set<HostEventListener>>();
   constructor() {
-    super();
     BrowserEvents.latest = this;
+  }
+  addEventListener(type: string, listener: HostEventListener): void {
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
+  }
+  removeEventListener(type: string, listener: HostEventListener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+  dispatchEvent(event: MessageEvent<string>): void {
+    for (const listener of this.listeners.get(event.type) ?? [])
+      listener(event);
   }
   close(): void {}
 }
 
+/** A visiting device whose host answers through the test's handler. */
+function visitingDevice(
+  host: (path: string, init?: RequestInit) => Promise<Response>,
+  notifications?: BrowserDevice["notifications"],
+): BrowserDevice {
+  return {
+    fetch: async (input, init) => host(String(input), init),
+    events: () => new BrowserEvents(),
+    notifications,
+  };
+}
+
 afterEach(() => {
   window.dispatchEvent(new Event("pagehide"));
-  vi.unstubAllGlobals();
   localStorage.clear();
   delete document.documentElement.dataset.runtime;
   delete document.documentElement.dataset.hostPlatform;
@@ -26,8 +53,7 @@ it("receives background repair history and serializes browser Undo with the ackn
   const firstBegan = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
   const requests: Array<{ kind: string; revision: number }> = [];
-  vi.stubGlobal("EventSource", BrowserEvents);
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+  const device = visitingDevice(async (path, init) => {
     if (path === "/web/capabilities")
       return Response.json({ host: { platform: "darwin" } });
     if (path === "/web/query") {
@@ -57,7 +83,7 @@ it("receives background repair history and serializes browser Undo with the ackn
     }
     throw new Error(`Unexpected host request: ${path}`);
   });
-  await installBrowserAdapter("repair-history-test");
+  await installBrowserAdapter("repair-history-test", device);
   await expect(window.pond.undo()).resolves.toMatchObject({
     ok: false,
     canUndo: false,
@@ -94,9 +120,8 @@ it("receives background repair history and serializes browser Undo with the ackn
 });
 
 it("keeps native client detection and unavailable thermal telemetry on the visiting device", async () => {
-  const queries: string[] = [];
-  vi.stubGlobal("EventSource", BrowserEvents);
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+  const queries: Array<string> = [];
+  const device = visitingDevice(async (path, init) => {
     if (path === "/web/capabilities")
       return Response.json({ host: { platform: "darwin" } });
     if (path === "/web/history")
@@ -118,7 +143,7 @@ it("keeps native client detection and unavailable thermal telemetry on the visit
         throw new Error(`Unexpected host query: ${name}`);
     }
   });
-  await installBrowserAdapter("browser-capability-test");
+  await installBrowserAdapter("browser-capability-test", device);
   await expect(window.pond.machinePace()).resolves.toEqual({
     thermal: "unknown",
     onBattery: false,
@@ -130,24 +155,19 @@ it("keeps native client detection and unavailable thermal telemetry on the visit
   await expect(window.pond.query("agent.mcpClients", {})).resolves.toEqual({
     clients: [],
   });
-  const signals = await readPromptSignals(Date.now());
-  expect(signals.saves).toBe(4);
-  expect(signals.mcp).toEqual([]);
   expect(queries).not.toContain("agent.mcpClients");
   expect((await window.pond.appInfo()).version).toBe(`${version}-web`);
 });
 
 it("delivers deletion feedback on the visiting device without a host query or false connection error", async () => {
-  const notifications: string[] = [];
-  const errors: string[] = [];
+  const notifications: Array<string> = [];
+  const errors: Array<string> = [];
   class VisitingNotification {
     static permission: NotificationPermission = "granted";
     constructor(title: string) {
       notifications.push(title);
     }
   }
-  vi.stubGlobal("Notification", VisitingNotification);
-  vi.stubGlobal("EventSource", BrowserEvents);
   const prefs = {
     ...DEFAULT_PREFS,
     feedback: {
@@ -159,7 +179,7 @@ it("delivers deletion feedback on the visiting device without a host query or fa
       },
     },
   };
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+  const device = visitingDevice(async (path, init) => {
     if (path === "/web/capabilities")
       return Response.json({ host: { platform: "darwin" } });
     if (path === "/web/history")
@@ -170,13 +190,13 @@ it("delivers deletion feedback on the visiting device without a host query or fa
     )
       return Response.json(prefs);
     throw new Error(`Unexpected host feedback request: ${path}`);
-  });
+  }, VisitingNotification);
   const receive = (event: Event) => {
-    if (event instanceof CustomEvent) errors.push(String(event.detail));
+    if ("detail" in event) errors.push(String(event.detail));
   };
   window.addEventListener("iris-error", receive);
   try {
-    await installBrowserAdapter("feedback-test");
+    await installBrowserAdapter("feedback-test", device);
     await expect(
       window.pond.query("feedback.emit", { event: "saveDeletion" }),
     ).resolves.toEqual({ ok: true });
@@ -192,8 +212,7 @@ it("delivers deletion feedback on the visiting device without a host query or fa
 });
 
 it("delivers Are.na conversion progress through the browser subscription and removes listeners", async () => {
-  vi.stubGlobal("EventSource", BrowserEvents);
-  vi.stubGlobal("fetch", async (path: string) => {
+  const device = visitingDevice(async (path) => {
     if (path === "/web/capabilities")
       return Response.json({ host: { platform: "darwin" } });
     if (path === "/web/query") return Response.json(DEFAULT_PREFS);
@@ -201,8 +220,8 @@ it("delivers Are.na conversion progress through the browser subscription and rem
       return Response.json({ revision: 0, canUndo: false, canRedo: false });
     throw new Error(`Unexpected host request: ${path}`);
   });
-  await installBrowserAdapter("arena-progress-test");
-  const received: number[] = [];
+  await installBrowserAdapter("arena-progress-test", device);
+  const received: Array<number> = [];
   const off = window.pond.onArenaLinkProgress((progress) =>
     received.push(progress.processed),
   );

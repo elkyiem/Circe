@@ -8,12 +8,17 @@ dist
 build
 out
 *.tsbuildinfo
+next-env.d.ts
 
 # env
-.env
-.env.local
-.env.*.local
+.env*
 !.env.example
+
+# Apple signing material
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
 
 # logs / test output
 *.log
@@ -21,6 +26,8 @@ coverage/
 playwright-report/
 test-results/
 .vitest/
+.stryker-tmp/
+apps/desktop/reports/
 
 # packed tarballs
 *.tgz
@@ -45,22 +52,19 @@ apps/raycast/raycast-env.d.ts
 # vercel
 .vercel
 
-# agent caches
+# agent skills, installed from skills-lock.json
 .agents
+.claude/skills/
 
-# cursor local config, skills, prototype assets
+# cursor local config; project rules are shared
 .cursor/*
-!.cursor/hooks.json
+!.cursor/rules/
 
-# Repository hooks are shared; Codex local state remains private.
-.codex/*
-!.codex/hooks.json
+# codex local state
+.codex/
 
 # mobbin UI evidence boards (design-exploration scratch)
 .mobbin/
-
-# impeccable design-exploration scratch
-.impeccable/
 
 # TanStack Router cache
 **/.tanstack/
@@ -81,15 +85,17 @@ packages/render/target/
 # Per-architecture Mac ffmpeg fetched by apps/desktop/scripts/fetch-mac-ffmpeg.mjs
 apps/desktop/vendor/
 apps/desktop/resources/bin/pond-icon-style
+apps/desktop/resources/bin/pond-haptics
 apps/desktop/resources/DockTile/
 
 # Safari App Extension compiled by apps/desktop/scripts/build-safari-extension.mjs
 apps/desktop/resources/SafariExtension/
 apps/desktop/.safari-build/
 
-# Share extension compiled by apps/desktop/scripts/build-share-extension.mjs
+# Share extension and Finder Quick Action compiled by apps/desktop/scripts/lib/build-appex.mjs
 apps/desktop/resources/ShareExtension/
-apps/desktop/.share-build/
+apps/desktop/resources/FinderAction/
+apps/desktop/.appex-build/
 
 # Alfred workflow staging from apps/alfred/scripts/pack.mjs
 apps/alfred/.pack/
@@ -97,8 +103,6 @@ apps/alfred/.pack/
 # generated icon previews
 apps/desktop/src/renderer/src/generated/
 
-# video media pulled from a local library
-packages/video/videos/*/public/
 __pycache__/
 
 # Local caches, scratch files, and UI inspection captures
@@ -111,3 +115,8 @@ __pycache__/
 brag-output/
 brag-output-*/
 .gather/
+.audit/
+.match/
+.icons/
+.iconset/
+packages/icons/REPORT.md

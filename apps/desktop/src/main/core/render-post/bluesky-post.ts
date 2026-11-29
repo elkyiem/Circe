@@ -7,6 +7,7 @@ import type {
 } from "@pond/render";
 import type { Capture, CaptureFacet, CaptureMedia } from "@pond/schema/raw";
 import { z } from "zod";
+import { systemLocale } from "../../lib/system-locale";
 
 const isDataUrl = (url: string | undefined): url is string =>
   url?.startsWith("data:image/") === true;
@@ -18,7 +19,7 @@ const FacetSchema = z.object({
 }) satisfies z.ZodType<CaptureFacet>;
 
 /** Extras are stored JSON, so a facet from an older or hand-edited save is checked before use. */
-function facetsOf(capture: Capture): CaptureFacet[] {
+function facetsOf(capture: Capture): Array<CaptureFacet> {
   const raw = capture.extras?.facets;
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((facet) => {
@@ -42,11 +43,14 @@ function toShortUrl(url: string): string {
 }
 
 /** Facet offsets are UTF-8 bytes into the record text. */
-function facetRuns(text: string, facets: readonly CaptureFacet[]): TextRun[] {
+function facetRuns(
+  text: string,
+  facets: ReadonlyArray<CaptureFacet>,
+): Array<TextRun> {
   const bytes = new TextEncoder().encode(text);
   const decode = (a: number, b: number) =>
     new TextDecoder().decode(bytes.subarray(a, b));
-  const out: TextRun[] = [];
+  const out: Array<TextRun> = [];
   let at = 0;
   for (const f of [...facets].sort((a, b) => a.start - b.start)) {
     if (f.start < at || f.end > bytes.length || f.end <= f.start) continue;
@@ -83,7 +87,7 @@ function author(a: Capture["author"], fallback: string): BlueskyAuthor {
 }
 
 function media(
-  list: readonly CaptureMedia[],
+  list: ReadonlyArray<CaptureMedia>,
   cardThumb: string | undefined,
 ): BlueskyMedia {
   const out: BlueskyMedia = { images: [] };
@@ -114,15 +118,14 @@ function cardOf(card: Capture["card"]): BlueskyCard | undefined {
   return out;
 }
 
-const timeShort = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-const dateMedium = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const dateShort = new Intl.DateTimeFormat(undefined);
-
 /** `niceDate(…, 'dot separated')`. */
 function niceDate(iso: string | undefined): string {
   const d = iso ? new Date(iso) : undefined;
   if (!d || !Number.isFinite(d.getTime())) return "";
-  return `${timeShort.format(d)} · ${dateMedium.format(d)}`;
+  const locale = systemLocale();
+  const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
+  return `${time.format(d)} · ${date.format(d)}`;
 }
 
 /** `useGetTimeAgo` in its narrow form: months are 30 days, a year or more is a date. */
@@ -136,12 +139,14 @@ function timeAgo(iso: string | undefined, now: Date): string {
   if (s < 86_400) return `${Math.floor(s / 3600)}h`;
   if (s < 86_400 * 30) return `${Math.floor(s / 86_400)}d`;
   const months = Math.floor(s / (86_400 * 30));
-  return months < 12 ? `${months}mo` : dateShort.format(d);
+  return months < 12
+    ? `${months}mo`
+    : new Intl.DateTimeFormat(systemLocale()).format(d);
 }
 
 /** `formatPostStatCount`: compact, truncated, whole numbers from 10,000. */
 function statCount(n: number): string {
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat(systemLocale(), {
     notation: "compact",
     maximumFractionDigits: n >= 10_000 ? 0 : 1,
     roundingMode: "trunc",
@@ -166,8 +171,9 @@ export function captureToBlueskyPost(
     stats: [],
     controls: { replies: "", reposts: "", likes: "" },
   };
-  if (facets.length === 0 && text.length <= 15 && SINGLE_EMOJI_RE.test(text))
+  if (facets.length === 0 && text.length <= 15 && SINGLE_EMOJI_RE.test(text)) {
     post.emojiOnly = true;
+  }
 
   const card = cardOf(capture.card);
   if (card) post.card = card;
@@ -186,8 +192,9 @@ export function captureToBlueskyPost(
 
   const m = capture.metrics ?? {};
   const stat = (n: number | undefined, one: string, other: string) => {
-    if (n)
+    if (n) {
       post.stats.push({ value: statCount(n), label: n === 1 ? one : other });
+    }
   };
   stat(m.retweets, "repost", "reposts");
   stat(m.quotes, "quote", "quotes");

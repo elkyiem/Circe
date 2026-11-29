@@ -1,4 +1,5 @@
 import type { ImageCrop } from "@pond/schema/db";
+import { isElement } from "@pond/ui/dom";
 import type {
   Dispatch,
   PointerEventHandler,
@@ -6,7 +7,6 @@ import type {
   SetStateAction,
 } from "react";
 import {
-  type CropHandle,
   clampImagePoint,
   cropContains,
   inImage,
@@ -17,10 +17,9 @@ import {
   snapCrop,
   snapImagePoint,
 } from "@/features/saves/lib/image-regions";
-import {
-  type ImagePose,
-  zoomImageAt,
-} from "@/features/saves/lib/viewer-memory";
+import type { CropHandle } from "@/features/saves/lib/image-regions";
+import { zoomImageAt } from "@/features/saves/lib/viewer-memory";
+import type { ImagePose } from "@/features/saves/lib/viewer-memory";
 import { cropHandleFromTarget } from "./crop-handles";
 import type { InspectorMode } from "./types";
 
@@ -41,8 +40,8 @@ export interface ImageDrag {
 interface ImageGestureOptions {
   active: boolean;
   draft: ImageCrop | null;
-  drag: RefObject<ImageDrag | null>;
-  gestureMoved: RefObject<boolean>;
+  dragRef: RefObject<ImageDrag | null>;
+  gestureMovedRef: RefObject<boolean>;
   mode: InspectorMode;
   onNavigate: (delta: number) => void;
   pointFromClient: (
@@ -70,11 +69,11 @@ interface ImageGestures {
   onLostPointerCapture: PointerEventHandler<HTMLDivElement>;
 }
 
-export function createImageGestures({
+export function useImageGestures({
   active,
   draft,
-  drag,
-  gestureMoved,
+  dragRef,
+  gestureMovedRef,
   mode,
   onNavigate,
   pointFromClient,
@@ -86,8 +85,8 @@ export function createImageGestures({
   setPosition,
 }: ImageGestureOptions): ImageGestures {
   const cancel: PointerEventHandler<HTMLDivElement> = (event) => {
-    if (drag.current?.pointerId !== event.pointerId) return;
-    drag.current = null;
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    dragRef.current = null;
     onPanChange(false);
   };
   return {
@@ -95,22 +94,30 @@ export function createImageGestures({
       if (event.button === 1) event.preventDefault();
     },
     onContextMenu: (event) => {
-      if (gestureMoved.current) event.preventDefault();
+      if (gestureMovedRef.current) {
+        event.preventDefault();
+      }
     },
     onPointerDown: (event) => {
       if (!active) return;
-      if (drag.current) return;
+      if (dragRef.current) return;
       const handle = cropHandleFromTarget(event.target);
       if (
-        event.target instanceof Element &&
+        isElement(event.target) &&
         event.target.closest("button") &&
         !handle
-      )
+      ) {
         return;
-      if (mode !== "view" && event.button !== 0) return;
-      if (![0, 1, 2].includes(event.button)) return;
-      if (event.button === 0 && mode === "view" && poseZoom <= 1 && !panAtFit)
+      }
+      if (mode !== "view" && event.button !== 0) {
         return;
+      }
+      if (![0, 1, 2].includes(event.button)) {
+        return;
+      }
+      if (event.button === 0 && mode === "view" && poseZoom <= 1 && !panAtFit) {
+        return;
+      }
       const raw = pointFromClient(event.clientX, event.clientY);
       const point = snapImagePoint(clampImagePoint(raw));
       const moving =
@@ -122,7 +129,7 @@ export function createImageGestures({
         cropContains(draft, point);
       event.preventDefault();
       event.stopPropagation();
-      gestureMoved.current = false;
+      gestureMovedRef.current = false;
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
       onPanChange(mode === "view" && event.button !== 2);
@@ -131,7 +138,7 @@ export function createImageGestures({
         frame.clientWidth > 0
           ? frame.getBoundingClientRect().width / frame.clientWidth
           : 1;
-      drag.current = {
+      dragRef.current = {
         pointerId: event.pointerId,
         scale: scale > 0 ? scale : 1,
         button: event.button,
@@ -146,8 +153,10 @@ export function createImageGestures({
       };
     },
     onPointerMove: (event) => {
-      const origin = drag.current;
-      if (!origin || origin.pointerId !== event.pointerId) return;
+      const origin = dragRef.current;
+      if (!origin || origin.pointerId !== event.pointerId) {
+        return;
+      }
       event.stopPropagation();
       const dx = (event.clientX - origin.x) / origin.scale;
       const dy = (event.clientY - origin.y) / origin.scale;
@@ -156,12 +165,13 @@ export function createImageGestures({
           Math.abs(event.clientX - origin.startX) +
             Math.abs(event.clientY - origin.startY) >
           4
-        )
-          gestureMoved.current = true;
+        ) {
+          gestureMovedRef.current = true;
+        }
         if (
           Math.abs(event.clientY - origin.startY) >
           Math.abs(event.clientX - origin.startX)
-        )
+        ) {
           setPosition(
             (previous) =>
               zoomImageAt(previous, previous.zoom * Math.exp(-dy * 0.01), {
@@ -170,6 +180,7 @@ export function createImageGestures({
               }),
             true,
           );
+        }
       } else if (mode !== "view") {
         const point = snapImagePoint(
           clampImagePoint(pointFromClient(event.clientX, event.clientY)),
@@ -200,7 +211,7 @@ export function createImageGestures({
             event.shiftKey && ratio ? lockCropAspect(next, ratio) : next,
           );
         }
-      } else
+      } else {
         setPosition(
           (previous) => ({
             ...previous,
@@ -209,24 +220,29 @@ export function createImageGestures({
           }),
           true,
         );
+      }
       origin.x = event.clientX;
       origin.y = event.clientY;
     },
     onPointerUp: (event) => {
-      const origin = drag.current;
-      if (!origin || origin.pointerId !== event.pointerId) return;
+      const origin = dragRef.current;
+      if (!origin || origin.pointerId !== event.pointerId) {
+        return;
+      }
       if (
         origin?.button === 2 &&
         Math.abs(event.clientX - origin.startX) > 80 &&
         Math.abs(event.clientX - origin.startX) >
           Math.abs(event.clientY - origin.startY)
-      )
+      ) {
         onNavigate(event.clientX > origin.startX ? -1 : 1);
-      drag.current = null;
+      }
+      dragRef.current = null;
       onPanChange(false);
       event.stopPropagation();
-      if (event.currentTarget.hasPointerCapture(event.pointerId))
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
+      }
     },
     onPointerCancel: cancel,
     onLostPointerCapture: cancel,

@@ -1,16 +1,13 @@
-import { useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
+import { useLibraryNav } from "@/features/library/state/library-chrome";
 import {
   useEffectiveFilterQuery,
   useLayout,
   useSearchText,
 } from "@/features/library/state/view-store";
 import type { ViewMode } from "@/features/library/types";
-import {
-  listPathForLocation,
-  parseMode,
-  type SaveListMode,
-} from "@/features/saves";
+import { modeForNav } from "@/features/saves";
+import type { SaveListMode } from "@/features/saves";
 import { useBootReady } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
 import { useStableStrings } from "../../../shared/hooks/use-stable-array";
@@ -26,7 +23,6 @@ interface LibraryState {
   hasActiveFilter: boolean;
   searchText: string;
   viewMode: ViewMode;
-  unknown: boolean;
   paging: ReturnType<typeof useNarrowedSaves>;
 }
 
@@ -36,12 +32,7 @@ export function useLibraryState(): LibraryState {
   const searchText = useSearchText();
   const filterQuery = useEffectiveFilterQuery();
 
-  const parentBase = useRouterState({
-    select: (s) => listPathForLocation(s.location.pathname),
-  });
-  const recognized = parseMode(parentBase);
-  const mode: SaveListMode = recognized ?? "library";
-  const unknown = recognized === null;
+  const mode = modeForNav(useLibraryNav());
 
   const sourceFilter = "";
   const hasActiveSearch = searchText.trim().length > 0;
@@ -64,7 +55,6 @@ export function useLibraryState(): LibraryState {
     hasActiveFilter,
     searchText,
     viewMode,
-    unknown,
     paging,
   };
 }

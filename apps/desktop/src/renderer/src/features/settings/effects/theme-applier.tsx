@@ -1,9 +1,11 @@
 import { normalizeTheme, resolveActiveTheme } from "@pond/schema/db";
-import { type ShellHint, ShellHintSchema } from "@shared/shell-hint";
+import { ShellHintSchema } from "@shared/shell-hint";
+import type { ShellHint } from "@shared/shell-hint";
 import { useEffect } from "react";
 import { useMediaMatch } from "rooks";
 import { libraryScopedKey } from "@/shared/lib/library-scope";
 import { paintTheme } from "@/shared/lib/paint-theme";
+import { IS_MAC } from "@/shared/lib/platform";
 import { usePrefs } from "@/shared/state/prefs";
 
 const SHELL_KEY = libraryScopedKey("pondShell");
@@ -21,11 +23,14 @@ function persistShell(patch: ShellHint) {
       SHELL_KEY,
       JSON.stringify({ ...readShell(), ...patch }),
     );
-  } catch {}
+  } catch {
+    /** Storage can be full or blocked, and the shell hint is only a startup cache. */
+  }
 }
 
 export function ThemeApplier() {
   const [prefs] = usePrefs("preferences");
+  const [windowPrefs] = usePrefs("window");
   const prefersDark = useMediaMatch("(prefers-color-scheme: dark)");
   const prefersP3 = useMediaMatch("(color-gamut: p3)");
   const prefersReducedMotion = useMediaMatch(
@@ -64,6 +69,30 @@ export function ThemeApplier() {
     }
     setReduce(prefersReducedMotion);
   }, [prefs.reduceMotion, prefersReducedMotion]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--ds-font-roundness", String(prefs.fontRoundness));
+    root.style.setProperty(
+      "--ds-font-optical-size",
+      String(prefs.fontOpticalSize),
+    );
+    if (prefs.fontOpticalSizeAuto) {
+      root.removeAttribute("data-font-optical-size");
+    } else {
+      root.setAttribute("data-font-optical-size", "fixed");
+    }
+  }, [prefs.fontRoundness, prefs.fontOpticalSizeAuto, prefs.fontOpticalSize]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (IS_MAC && windowPrefs.translucent) {
+      root.setAttribute("data-translucent", "");
+    } else {
+      root.removeAttribute("data-translucent");
+    }
+    root.style.setProperty("--window-tint", `${windowPrefs.translucentTint}%`);
+  }, [windowPrefs.translucent, windowPrefs.translucentTint]);
 
   return null;
 }

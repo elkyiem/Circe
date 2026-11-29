@@ -1,5 +1,7 @@
 const assert = require("node:assert/strict");
 
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 exports.organizationCases = [
   {
     id: "tags.groups-and-rename",
@@ -342,7 +344,10 @@ exports.organizationCases = [
           keywords: keyword,
           limit: 50,
         });
-        assert.deepEqual(everywhere.ids.toSorted(), [kept, outside].toSorted());
+        assert.deepEqual(
+          everywhere.ids.toSorted(byCodeUnit),
+          [kept, outside].toSorted(byCodeUnit),
+        );
         return { folderScoped: 1, trashScoped: 1, unscoped: 2 };
       } finally {
         await query("folders.delete", { id: folder.id });

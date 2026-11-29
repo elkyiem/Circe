@@ -1,10 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { QueryResult } from "../../shared/query-contracts";
-import {
-  type WebSaveFileInputNameSchema,
-  WebUploadTokenSchema,
-} from "../../shared/web-files-contracts";
+import { WebUploadTokenSchema } from "../../shared/web-files-contracts";
+import type { WebSaveFileInputNameSchema } from "../../shared/web-files-contracts";
 import { persistSave } from "../core/persist-save";
 import { replaceSaveFile } from "../core/replace-file";
 import { persistSaveThumbnail, renderThumbnail } from "../core/save-thumbnail";

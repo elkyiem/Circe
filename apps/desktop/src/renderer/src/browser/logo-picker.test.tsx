@@ -1,17 +1,41 @@
+import { isHTMLTag } from "@pond/ui/dom";
 import { WebFileQuerySchema } from "@shared/web-files-contracts";
-import { afterEach, expect, it, vi } from "vitest";
+import type { WebValue } from "@shared/web-serialization";
+import { afterEach, expect, it } from "vitest";
 import { createBrowserFiles } from "./files";
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
 function picker() {
   const input = document.querySelector('input[type="file"]');
-  if (!(input instanceof HTMLInputElement))
-    throw new Error("Missing device picker");
+  if (!isHTMLTag(input, "input")) throw new Error("Missing device picker");
   return input;
+}
+
+/** A visiting device that records each upload and host request it makes. */
+function visitingDevice(input: {
+  upload?: () => Response;
+  reply: WebValue;
+  headers?: Record<string, string>;
+}) {
+  const uploads: Array<string> = [];
+  const requests: Array<[string, string | undefined]> = [];
+  const adapter = createBrowserFiles({
+    fetch: async (path) => {
+      uploads.push(String(path));
+      if (!input.upload) throw new Error("This test expects no upload.");
+      return input.upload();
+    },
+    clipboard: () => navigator.clipboard,
+    request: async (path, body) => {
+      requests.push([path, body]);
+      return input.reply;
+    },
+    headers: () => input.headers ?? {},
+  });
+  return { adapter, uploads, requests };
 }
 
 it("chooses one visiting-device logo and sends only its upload ticket to the host", async () => {
@@ -19,18 +43,11 @@ it("chooses one visiting-device logo and sends only its upload ticket to the hos
   const file = new File(["image bytes"], "personal logo.png", {
     type: "image/png",
   });
-  const upload = vi.fn(async () =>
-    Response.json({ token, name: file.name, size: file.size }),
-  );
-  vi.stubGlobal("fetch", upload);
   const icon = "data:image/png;base64,aWNvbg==";
-  const request = vi.fn(async (_path: string, _body?: string) => ({
-    ok: true,
-    icon,
-  }));
-  const adapter = createBrowserFiles({
-    request,
-    headers: () => ({ "x-iris-library": "test-library" }),
+  const { adapter, uploads, requests } = visitingDevice({
+    upload: () => Response.json({ token, name: file.name, size: file.size }),
+    reply: { ok: true, icon },
+    headers: { "x-iris-library": "test-library" },
   });
   expect(adapter.handles("library.identity.pickIcon")).toBe(true);
   const pending = adapter.query("library.identity.pickIcon", {});
@@ -41,9 +58,9 @@ it("chooses one visiting-device logo and sends only its upload ticket to the hos
   input.dispatchEvent(new Event("change"));
   expect(await pending).toEqual({ ok: true, icon });
   expect(input.isConnected).toBe(false);
-  expect(upload).toHaveBeenCalledOnce();
+  expect(uploads).toHaveLength(1);
   const operation = WebFileQuerySchema.parse(
-    JSON.parse(request.mock.calls[0]?.[1] ?? "{}"),
+    JSON.parse(requests[0]?.[1] ?? "{}"),
   );
   expect(operation).toEqual({
     name: "library.identity.pickIcon",
@@ -52,21 +69,22 @@ it("chooses one visiting-device logo and sends only its upload ticket to the hos
 });
 
 it("cancels the logo picker without uploading or changing identity", async () => {
-  const request = vi.fn(async () => ({ ok: true }));
-  const adapter = createBrowserFiles({ request, headers: () => ({}) });
+  const { adapter, uploads, requests } = visitingDevice({
+    reply: { ok: true },
+  });
   const pending = adapter.query("library.identity.pickIcon", {});
   const input = picker();
   input.dispatchEvent(new Event("cancel"));
   expect(await pending).toEqual({ ok: false, reason: "cancelled" });
   expect(input.isConnected).toBe(false);
-  expect(request).not.toHaveBeenCalled();
+  expect(uploads).toEqual([]);
+  expect(requests).toEqual([]);
 });
 
 it("rejects an oversized logo before uploading it", async () => {
-  const request = vi.fn(async () => ({ ok: true }));
-  const upload = vi.fn();
-  vi.stubGlobal("fetch", upload);
-  const adapter = createBrowserFiles({ request, headers: () => ({}) });
+  const { adapter, uploads, requests } = visitingDevice({
+    reply: { ok: true },
+  });
   const pending = adapter.query("library.identity.pickIcon", {});
   const file = new File([new Uint8Array(8 * 1024 * 1024 + 1)], "large.png", {
     type: "image/png",
@@ -74,6 +92,6 @@ it("rejects an oversized logo before uploading it", async () => {
   Object.defineProperty(picker(), "files", { value: [file] });
   picker().dispatchEvent(new Event("change"));
   await expect(pending).rejects.toThrow("smaller than 8 MB");
-  expect(upload).not.toHaveBeenCalled();
-  expect(request).not.toHaveBeenCalled();
+  expect(uploads).toEqual([]);
+  expect(requests).toEqual([]);
 });

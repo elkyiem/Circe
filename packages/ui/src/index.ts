@@ -22,15 +22,18 @@ export {
   type DatePopoverProps,
 } from "./date-picker";
 export { Dialog } from "./dialog";
-export { Empty } from "./empty";
+export { Empty, EmptyPreview } from "./empty";
 export { Field } from "./field";
 export { FileIcon, type FileKind } from "./file-icon";
+export { HoverHighlight } from "./hover-highlight";
+export { IconMorph } from "./icon-morph";
 export { Input } from "./input";
 export { Keyboard } from "./keyboard";
 export { Loader } from "./loader";
 export { LOGO_PATH, LOGO_VIEW_BOX, Logo, type LogoProps } from "./logo";
 export { Menu, type MenuItemSpec, menuLabelText } from "./menu";
 export { Message } from "./message";
+export { NumberField } from "./number-field";
 export { OTPField } from "./otp-field";
 export { Pane } from "./pane-header";
 export {
@@ -39,6 +42,8 @@ export {
   usePickerCursor,
 } from "./picker-panel";
 export { Popover } from "./popover";
+export { Progress } from "./progress";
+export { ProgressiveBlur } from "./progressive-blur";
 export { Prompt } from "./prompt";
 export { Rating } from "./rating";
 export { Reveal } from "./reveal";
@@ -48,12 +53,13 @@ export { Shell } from "./shell";
 export { Shimmer } from "./shimmer";
 export { Sidebar } from "./sidebar";
 export { Slider } from "./slider";
+export { SplitButton } from "./split-button";
 export { Stepper } from "./stepper";
 export { Swap } from "./swap";
 export { Switch } from "./switch";
 export { Table } from "./table";
 export { type TabProps as TabsTabProps, Tabs } from "./tabs";
-export { useTextReveal } from "./text-reveal";
+export { type TextRevealFrames, useTextReveal } from "./text-reveal";
 export { TitleBar } from "./title-bar";
 export { Toast } from "./toast";
 export { Toggle, type ToggleProps } from "./toggle";
@@ -64,5 +70,11 @@ export { Tray } from "./tray";
 export { Video } from "./video";
 export { useVideo, type VideoContextValue } from "./video/context";
 export { stepPlaybackRate, stepVolume } from "./video/lib";
-export { Window, type WindowContextValue, type WindowEdge } from "./window";
+export { VisuallyHidden } from "./visually-hidden";
+export {
+  useWindow,
+  Window,
+  type WindowContextValue,
+  type WindowSide,
+} from "./window";
 export { Wordmark, type WordmarkProps } from "./wordmark";

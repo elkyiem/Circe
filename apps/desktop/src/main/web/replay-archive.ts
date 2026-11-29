@@ -10,7 +10,7 @@ const Manifest = z.object({
   pages: z
     .array(z.object({ url: ReplayPageUrlSchema }))
     .min(1)
-    .max(100000),
+    .max(100_000),
 });
 
 function pageKey(value: string): string {

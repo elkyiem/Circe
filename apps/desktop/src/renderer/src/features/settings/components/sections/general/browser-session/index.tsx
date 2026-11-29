@@ -39,7 +39,7 @@ export function BrowserSessionRow() {
                       ? cause.message
                       : "Couldn’t disconnect. Try again.";
                   setError(message);
-                  throw new Error(message);
+                  throw new Error(message, { cause });
                 }
               },
             })

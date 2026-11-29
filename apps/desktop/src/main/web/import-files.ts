@@ -1,10 +1,14 @@
 import type { SavesImportFilesResult } from "../../shared/saves-import-contracts";
 import { WebFileImportSchema } from "../../shared/web-files-contracts";
-import { reviewImportDuplicates } from "../core/duplicate-import";
+import {
+  resolveDuplicateDecisions,
+  reviewImportDuplicates,
+} from "../core/duplicate-import";
 import { withMutationScope } from "../core/executor";
 import {
   createFolder,
   folderIdsForSave,
+  restoreSaveIntoFolders,
   setSaveFolders,
 } from "../core/folders";
 import { importFiles } from "../core/import-files";
@@ -22,7 +26,7 @@ type StagedFile = Awaited<
 /** Keep folder admission, imported files and assignments in one host-owned transfer. */
 export function importUploadedFiles(
   raw: ReturnType<typeof WebFileImportSchema.parse>,
-  staged: StagedFile[],
+  staged: Array<StagedFile>,
   expectedLibrary: string,
 ): Promise<SavesImportFilesResult> {
   const input = WebFileImportSchema.parse(raw);
@@ -44,13 +48,18 @@ export function importUploadedFiles(
     const candidates = await reviewImportDuplicates(
       staged.map((file) => file.path),
     );
-    const useExisting = Object.fromEntries(
-      candidates.flatMap((candidate) =>
-        (input.duplicateDecisions[toToken.get(candidate.path) ?? ""] ??
-          input.duplicatePolicy) === "use-existing"
-          ? [[candidate.path, candidate.existingId]]
-          : [],
-      ),
+    // Decisions arrive keyed by the visiting device's tokens; the host matches by staged path.
+    const decisions = Object.fromEntries(
+      candidates.flatMap((candidate) => {
+        const choice =
+          input.duplicateDecisions[toToken.get(candidate.path) ?? ""];
+        return choice ? [[candidate.path, choice]] : [];
+      }),
+    );
+    const { useExisting, restore } = resolveDuplicateDecisions(
+      candidates,
+      decisions,
+      input.duplicatePolicy,
     );
     const existingFolders = new Map<string, Set<string>>();
     for (const [path, id] of Object.entries(useExisting)) {
@@ -61,7 +70,7 @@ export function importUploadedFiles(
       existingFolders.set(id, assigned);
     }
     const ids = new Set<string>();
-    const failedPaths: string[] = [];
+    const failedPaths: Array<string> = [];
     for (const file of new Map(
       staged.map((file) => [file.path, file]),
     ).values()) {
@@ -74,6 +83,7 @@ export function importUploadedFiles(
           origin: input.origin,
           tags: input.tags,
           useExisting,
+          restore,
           folderIds: [
             ...new Set([
               ...input.folderIds,
@@ -86,6 +96,8 @@ export function importUploadedFiles(
           createFolder,
           folderIdsForSave,
           assignFolders: setSaveFolders,
+          restoreIntoFolders: (id, folderIds) =>
+            restoreSaveIntoFolders(id, folderIds, "user:import-restore"),
           importFile: (data) =>
             createManualSave({ ...data, sourceId: `web-upload:${file.id}` }),
         },

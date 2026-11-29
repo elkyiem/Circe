@@ -2,18 +2,15 @@ import { randomUUID } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import {
-  type AgentStreamRequest,
-  agentStreamRequest,
-} from "../../shared/assistant";
-import {
-  type WebInference,
-  WebInferenceSchema,
-} from "../../shared/enrichment-contracts";
+import { agentStreamRequest } from "../../shared/assistant";
+import type { AgentStreamRequest } from "../../shared/assistant";
+import { WebInferenceSchema } from "../../shared/enrichment-contracts";
+import type { WebInference } from "../../shared/enrichment-contracts";
 import { USER_ERROR_NAME } from "../../shared/user-error";
 import { WEB_QUERY_ACCESS } from "../../shared/web-capabilities";
 import {
@@ -29,16 +26,12 @@ import {
   WebFileQuerySchema,
   WebUploadTokenSchema,
 } from "../../shared/web-files-contracts";
-import {
-  type HostLocationsRequest,
-  HostLocationsRequestSchema,
-} from "../../shared/web-host-locations";
+import { HostLocationsRequestSchema } from "../../shared/web-host-locations";
+import type { HostLocationsRequest } from "../../shared/web-host-locations";
 import { WebLibraryRequestSchema } from "../../shared/web-library-contracts";
 import { WebLibraryCopySchema } from "../../shared/web-library-copy-contracts";
-import {
-  type WebHistorySchema,
-  WebTransactionsSchema,
-} from "../../shared/web-mutations";
+import { WebTransactionsSchema } from "../../shared/web-mutations";
+import type { WebHistorySchema } from "../../shared/web-mutations";
 import { WebReplayRequestSchema } from "../../shared/web-replay-contracts";
 import { stringifyWebValue } from "../../shared/web-serialization";
 import { WebVideoRequestSchema } from "../../shared/web-video-contracts";
@@ -53,7 +46,8 @@ import {
 import { createWebConnections } from "./connections";
 import { WebRequestError } from "./errors";
 import { createWebEventQueue } from "./event-queue";
-import { createExtensionApi, type ExtensionHost } from "./extension-api";
+import { createExtensionApi } from "./extension-api";
+import type { ExtensionHost } from "./extension-api";
 import { libraryResponse } from "./library-response";
 import { validateWebPreferences } from "./preferences";
 import type { ReplayScope } from "./replay-host";
@@ -94,7 +88,7 @@ export interface WebHost {
   ) => Promise<Response>;
   extension?: ExtensionHost;
   origin: string;
-  origins?: string[];
+  origins?: Array<string>;
   key: string;
   sessions?: ReturnType<typeof createWebSessions>;
   assets: string;
@@ -155,10 +149,16 @@ export interface WebHost {
   fixtureAsset?: (name: string) => Promise<Response>;
 }
 
+interface WebAppEnv {
+  Variables: { authenticatedScope: string; authenticatedLibrary: string };
+}
+
+function isZodError(error: Error): error is z.ZodError {
+  return "issues" in error && Array.isArray(error.issues);
+}
+
 export function createWebApp(host: WebHost) {
-  const app = new Hono<{
-    Variables: { authenticatedScope: string; authenticatedLibrary: string };
-  }>();
+  const app = new Hono<WebAppEnv>();
   const instance = randomUUID();
   app.use("*", async (c, next) => {
     await next();
@@ -213,7 +213,7 @@ export function createWebApp(host: WebHost) {
     createWebConnections({
       sessions,
       origin: host.origin,
-      libraryId: host.libraryId,
+      libraryId: () => host.libraryId(),
     });
   const failures = new Map<string, { count: number; until: number }>();
   const requestOrigin = (hostHeader: string | undefined) =>
@@ -222,7 +222,7 @@ export function createWebApp(host: WebHost) {
     );
   const sessionScope = (hostHeader: string | undefined) =>
     `${requestOrigin(hostHeader)}\0${host.libraryId()}`;
-  app.use("*", async (c, next) => {
+  const originGate: MiddlewareHandler<WebAppEnv> = async (c, next) => {
     const origin = c.req.header("origin");
     const expectedOrigin = requestOrigin(c.req.header("host"));
     if (
@@ -245,7 +245,8 @@ export function createWebApp(host: WebHost) {
       return c.json({ error: "This browser origin is not allowed." }, 403);
     }
     await next();
-  });
+  };
+  app.use("*", originGate);
   app.use("/web/session", bodyLimit({ maxSize: 1024 }));
   app.use("/web/pair", bodyLimit({ maxSize: 1024 }));
   app.post("/web/session", async (c) => {
@@ -365,7 +366,7 @@ export function createWebApp(host: WebHost) {
     deleteCookie(c, COOKIE, { path: "/" });
     return c.json({ ok: true });
   });
-  app.use("/web/*", async (c, next) => {
+  const sessionGate: MiddlewareHandler<WebAppEnv> = async (c, next) => {
     if (!libraryAccess.isOpen())
       return c.json(
         { error: "The Library is reopening. Reconnect when it is ready." },
@@ -396,7 +397,8 @@ export function createWebApp(host: WebHost) {
         409,
       );
     await next();
-  });
+  };
+  app.use("/web/*", sessionGate);
   app.use("/web/inference", bodyLimit({ maxSize: 8 * 1024 * 1024 }));
   app.use("/web/connections", bodyLimit({ maxSize: 1024 }));
   app.post("/web/connections", async (c) => {
@@ -636,7 +638,7 @@ export function createWebApp(host: WebHost) {
         queue.start();
         while (!stream.aborted && valid()) {
           await stream.writeSSE({ event: "heartbeat", data: "connected" });
-          await stream.sleep(15000);
+          await stream.sleep(15_000);
         }
       } finally {
         cleanup();
@@ -665,7 +667,7 @@ export function createWebApp(host: WebHost) {
       root: host.assets,
       path: "browser.html",
     })(c, next);
-    return response instanceof Response ? response : c.notFound();
+    return response ?? c.notFound();
   });
   app.onError((error, c) =>
     c.json(
@@ -675,7 +677,7 @@ export function createWebApp(host: WebHost) {
           error instanceof LibraryTransitionError ||
           error.name === USER_ERROR_NAME
             ? error.message
-            : error instanceof z.ZodError
+            : isZodError(error)
               ? "Invalid browser request."
               : "The host could not complete this action.",
       },
@@ -685,7 +687,7 @@ export function createWebApp(host: WebHost) {
           ? error.status
           : error.name === USER_ERROR_NAME
             ? 409
-            : error instanceof z.ZodError
+            : isZodError(error)
               ? 422
               : 500,
     ),

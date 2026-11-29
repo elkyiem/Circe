@@ -1,13 +1,15 @@
 import {
-  type PreviewNeighborRequest,
-  type PreviewWindowConfigure,
   PreviewWindowConfigureSchema,
-  type PreviewWindowNavigate,
   PreviewWindowNavigateSchema,
-  type PreviewWindowOpen,
   PreviewWindowOpenSchema,
-  type PreviewWindowState,
   previewMediaProfile,
+} from "@shared/preview-window-contracts";
+import type {
+  PreviewNeighborRequest,
+  PreviewWindowConfigure,
+  PreviewWindowNavigate,
+  PreviewWindowOpen,
+  PreviewWindowState,
 } from "@shared/preview-window-contracts";
 import type { QueryClient } from "@shared/query-contracts";
 import { buildPondUrl } from "../features/saves/lib/media/url";
@@ -164,12 +166,17 @@ export function createBrowserPreviews(dependencies: {
             if (entry.state)
               void dependencies
                 .exportFile(entry.state.saveId, entry.state.fileIndex)
-                .catch((error: Error) =>
+                .catch((cause: unknown) =>
                   channel.postMessage({
                     type: "error",
-                    message: error.message,
+                    message:
+                      cause instanceof Error ? cause.message : String(cause),
                   }),
                 );
+            break;
+          // State and errors flow from the opener to the preview window, so the opener ignores them.
+          case "state":
+          case "error":
             break;
         }
       };

@@ -6,13 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { exportFiles } from "./export-files";
 import { importPondPackage } from "./pond-package";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
 });
-async function fixture(extra: [string, string][] = []) {
+async function fixture(extra: Array<[string, string]> = []) {
   const root = await mkdtemp(join(tmpdir(), "pond-package-test-"));
   roots.push(root);
   const original = join(root, "original");
@@ -25,8 +25,9 @@ async function fixture(extra: [string, string][] = []) {
     ["two.jpg", "second"],
     ...extra,
   ]) {
-    if (!name || content === undefined)
+    if (!name || content === undefined) {
       throw new Error("Missing test original");
+    }
     await mkdir(dirname(join(original, name)), { recursive: true });
     await writeFile(join(original, name), content);
     files.push({
@@ -75,13 +76,13 @@ function destination(root: string) {
     string,
     {
       id: string;
-      paths: string[];
+      paths: Array<string>;
       title?: string | null;
       savedAt?: Date;
-      folders: string[];
+      folders: Array<string>;
     }
   >();
-  const names: string[] = [];
+  const names: Array<string> = [];
   const dependencies: NonNullable<Parameters<typeof importPondPackage>[1]> = {
     async folders(rows) {
       names.push(...rows.map((row) => row.name));
@@ -107,6 +108,12 @@ function destination(root: string) {
   return { dependencies, imported, names };
 }
 
+type PackageFile = {
+  path: string;
+  kind?: string;
+  frameRate?: number | null;
+};
+
 describe("Pond package transfer", () => {
   it.each([24, null, undefined])(
     "preserves video frame rate %s through package import",
@@ -115,11 +122,12 @@ describe("Pond package transfer", () => {
         ["clip.mp4", "video original"],
       ]);
       const manifestPath = join(directory, "pond-export.json");
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-      const video = manifest.saves[0].files.find(
-        (file: { path: string }) => file.path === "clip.mp4",
+      const manifest: { saves: Array<{ files: Array<PackageFile> }> } =
+        JSON.parse(await readFile(manifestPath, "utf8"));
+      const video = manifest.saves[0]?.files.find(
+        (file) => file.path === "clip.mp4",
       );
-      expect(video).toBeDefined();
+      if (!video) throw new Error("Missing video manifest entry.");
       video.kind = "video";
       video.frameRate = frameRate;
       await writeFile(manifestPath, JSON.stringify(manifest));
@@ -127,17 +135,15 @@ describe("Pond package transfer", () => {
       await importPondPackage(directory, target.dependencies);
       const row = target.imported.get("local-source");
       expect(row).toBeDefined();
-      const metadata = JSON.parse(
+      const metadata: { files: Array<PackageFile> } = JSON.parse(
         await readFile(
           join(root, row?.id ?? "missing", "metadata.json"),
           "utf8",
         ),
       );
-      expect(
-        metadata.files.find(
-          (file: { path: string }) => file.path === "clip.mp4",
-        ).frameRate,
-      ).toBe(frameRate);
+      const file = metadata.files.find((entry) => entry.path === "clip.mp4");
+      if (!file) throw new Error("Missing imported video metadata.");
+      expect(file.frameRate).toBe(frameRate);
       expect(
         await readFile(join(root, row?.id ?? "missing", "clip.mp4"), "utf8"),
       ).toBe("video original");

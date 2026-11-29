@@ -9,12 +9,13 @@ import {
   writeEnrichmentSidecar,
 } from "./enrichment-sidecar";
 import { withMutationScope } from "./executor";
-import { applySavePatch, type WriteFileArgs } from "./pipeline/workers/apply";
+import { applySavePatch, stageSaveFiles } from "./pipeline/workers/apply";
+import type { StagedSaveFiles, WriteFileArgs } from "./pipeline/workers/apply";
 
 interface PersistSaveOptions {
   actorReason: string;
-  newFiles?: WriteFileArgs[];
-  replaceFilesWithKind?: WriteFileArgs["kind"] | WriteFileArgs["kind"][];
+  newFiles?: Array<WriteFileArgs>;
+  replaceFilesWithKind?: WriteFileArgs["kind"] | Array<WriteFileArgs["kind"]>;
   writeInfo?: boolean;
 }
 
@@ -23,18 +24,36 @@ export async function persistSave(
   patch: Partial<NewSave>,
   opts: PersistSaveOptions,
 ): Promise<Save | null> {
+  const staged =
+    opts.newFiles && opts.newFiles.length > 0
+      ? await stageSaveFiles(id, opts.newFiles)
+      : undefined;
+  try {
+    return await persistStaged(id, patch, opts, staged);
+  } finally {
+    await staged?.discard();
+  }
+}
+
+function persistStaged(
+  id: string,
+  patch: Partial<NewSave>,
+  opts: PersistSaveOptions,
+  staged: StagedSaveFiles | undefined,
+): Promise<Save | null> {
   return withMutationScope(async () => {
     const blocked = libraryWriteBlock(libraryRoot());
     if (blocked) throw userError(blocked);
     const updated = await applySavePatch(id, patch, {
       actorReason: opts.actorReason,
-      newFiles: opts.newFiles,
+      staged,
       replaceFilesWithKind: opts.replaceFilesWithKind,
     });
     if (!updated) return null;
 
     const filesChanged =
-      (opts.newFiles?.length ?? 0) > 0 || opts.replaceFilesWithKind != null;
+      (opts.newFiles?.length ?? 0) > 0 ||
+      opts.replaceFilesWithKind !== undefined;
     if (opts.writeInfo || filesChanged || patchTouchesInfo(patch)) {
       await writeSaveInfo(updated);
     }

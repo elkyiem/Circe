@@ -14,6 +14,9 @@ const PairInput = ExtensionPairRequestSchema.extend({
   origin: CirceHostOriginSchema,
 });
 const SourceInput = z.strictObject({ source: z.enum(SOURCES) });
+function isZodError(error: Error): error is z.ZodError {
+  return "issues" in error && Array.isArray(error.issues);
+}
 const internalPage = (url?: string) =>
   Boolean(url?.startsWith(browser.runtime.getURL("")));
 const unavailable = {
@@ -55,7 +58,7 @@ export function registerConnectionMessages() {
       return {
         ok: false,
         message:
-          error instanceof Error && !(error instanceof z.ZodError)
+          error instanceof Error && !isZodError(error)
             ? error.message
             : "Check the Circé address and access key.",
       };

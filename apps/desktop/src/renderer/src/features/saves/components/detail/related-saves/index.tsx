@@ -1,17 +1,19 @@
 import { Button } from "@pond/ui";
-import type { QueryResult } from "@shared/query-contracts";
-import { type CSSProperties, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import { CardThumb } from "@/features/saves/components/card/media";
 import { Card } from "@/features/saves/components/card/parts";
-import { useRetainedSaves, useSaves } from "@/features/saves/hooks/use-saves";
-import { ensureSaves } from "@/features/saves/lib/ensure-saves";
+import {
+  useRetainedSaves,
+  useSavesById,
+} from "@/features/saves/hooks/use-saves";
+import { loadRelated, peekRelated } from "@/features/saves/lib/related";
+import type { RelatedItem } from "@/features/saves/lib/related";
 import { openSave } from "@/features/saves/lib/save-nav";
 import { displayTitleForSave } from "@/features/saves/lib/text";
 import { layoutAspectFor } from "@/features/saves/state/aspect";
 import type { Save } from "@/features/saves/types";
 import styles from "./styles.module.css";
-
-type RelatedItem = QueryResult<"saves.related">["items"][number];
 
 function reasonLabel(reason: RelatedItem["reason"]): string {
   return reason === "already-organized" ? "Same folder" : "Related content";
@@ -46,36 +48,62 @@ function RelatedCard({ item, save }: { item: RelatedItem; save: Save }) {
   );
 }
 
+/** Under this, the results replace an empty panel instead of a loading line flashing first. */
+const LOADING_DELAY_MS = 400;
+
 export function RelatedSaves({ saveId }: { saveId: string }) {
-  const saves = useSaves();
-  const [items, setItems] = useState<RelatedItem[] | null>(null);
-  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  useRetainedSaves(items?.map((item) => item.id) ?? []);
+  const request = `${attempt}:${saveId}`;
+  const [result, setResult] = useState<{
+    request: string;
+    items: Array<RelatedItem>;
+  } | null>(null);
+  const [failedRequest, setFailedRequest] = useState<string | null>(null);
+  const [slowRequest, setSlowRequest] = useState<string | null>(null);
+  const failed = failedRequest === request;
+  const slow = slowRequest === request;
+  const items =
+    result?.request === request
+      ? result.items
+      : attempt === 0
+        ? peekRelated(saveId)
+        : null;
+  const itemIds = items?.map((item) => item.id) ?? [];
+  useRetainedSaves(itemIds);
+  const saves = useSavesById(itemIds);
 
   useEffect(() => {
-    void attempt;
     let active = true;
-    setItems(null);
-    setFailed(false);
-    void window.pond
-      .query("saves.related", { id: saveId, limit: 12 })
-      .then(async (result) => {
-        await ensureSaves(result.items.map((item) => item.id));
-        if (active) setItems(result.items);
+    const current = `${attempt}:${saveId}`;
+    if (attempt === 0 && peekRelated(saveId)) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (active) {
+        setSlowRequest(current);
+      }
+    }, LOADING_DELAY_MS);
+    void loadRelated(saveId, attempt > 0)
+      .then((loaded) => {
+        if (active) {
+          setResult({ request: current, items: loaded });
+        }
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (active) {
+          setFailedRequest(current);
+        }
       });
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [attempt, saveId]);
 
   if (failed) {
     return (
       <div className={styles.message} role="alert">
-        <span>Couldn't load related Saves.</span>
+        <span>Couldn&apos;t load related Saves.</span>
         <Button
           size="xs"
           variant="ghost"
@@ -86,14 +114,16 @@ export function RelatedSaves({ saveId }: { saveId: string }) {
       </div>
     );
   }
-  if (items === null)
-    return (
+  if (items === null) {
+    return slow ? (
       <p className={styles.message} role="status">
         Finding related Saves
       </p>
-    );
-  if (items.length === 0)
+    ) : null;
+  }
+  if (items.length === 0) {
     return <p className={styles.message}>No related Saves found.</p>;
+  }
 
   const byId = new Map(saves.map((save) => [save.id, save]));
   return (

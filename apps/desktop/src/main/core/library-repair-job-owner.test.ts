@@ -7,8 +7,8 @@ function fixture() {
   let scope = "first-library";
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  const discarded: string[] = [];
-  const signals: AbortSignal[] = [];
+  const discarded: Array<string> = [];
+  const signals: Array<AbortSignal> = [];
   const preview: LibraryRepairPreview = {
     token: "confirmed-preview",
     expiresAt: Date.now() + 60_000,

@@ -24,12 +24,22 @@ interface ChunkInfo {
 /** Rolldown otherwise parks a vendor export in an app chunk and circular-inits (drizzle-orm `count` in library-retrieval). */
 function vendorChunkName(id: string) {
   if (!id.includes("node_modules")) return null;
+  // Only the lazily loaded Fish composer uses these, and they import nothing from other UI SDK components.
+  if (
+    /@ui-sdk\/(?:core|react)\/dist\/(?:components\/)?(?:token-input|trigger-menu)[/.]/.test(
+      id,
+    )
+  ) {
+    return "vendor-ui-sdk-token-input";
+  }
   const match = id.match(
     /node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(@[^/]+\/[^/]+|[^/]+)/,
   );
   const pkg = match?.[1];
-  if (!pkg) return null;
-  return `vendor-${pkg.replace(/^@/, "").replace(/\//g, "-")}`;
+  if (!pkg) {
+    return null;
+  }
+  return `vendor-${pkg.replace(/^@/, "").replaceAll("/", "-")}`;
 }
 
 const CJS_SHIM_RE =
@@ -41,9 +51,13 @@ function cjsShimPlugin(): Plugin {
     apply: "build",
     enforce: "post",
     renderChunk(code: string, _chunk: ChunkInfo, options: { format: string }) {
-      if (options.format !== "es") return null;
-      const stripped = code.replace(CJS_SHIM_RE, "");
-      if (!/(__filename|__dirname|require\()/.test(stripped)) return null;
+      if (options.format !== "es") {
+        return null;
+      }
+      const stripped = code.replaceAll(CJS_SHIM_RE, "");
+      if (!/(__filename|__dirname|require\()/.test(stripped)) {
+        return null;
+      }
       const lastImport = [...stripped.matchAll(/^import\s.+$/gm)].pop();
       const idx = lastImport
         ? (lastImport.index ?? 0) + lastImport[0].length
@@ -62,7 +76,29 @@ function fileFontPreloadPlugin(): Plugin {
     name: "pond:file-font-preload",
     apply: "build",
     transformIndexHtml: (html) =>
-      html.replace(FONT_PRELOAD_CROSSORIGIN_RE, "$1"),
+      html.replaceAll(FONT_PRELOAD_CROSSORIGIN_RE, "$1"),
+  };
+}
+
+/** React Scan only sees renderers that register after its hook, so the installer runs before main.tsx loads react-dom. */
+function reactScanHookPlugin(): Plugin {
+  return {
+    name: "pond:react-scan-hook",
+    apply: "serve",
+    transformIndexHtml: {
+      order: "pre",
+      handler: (_html, ctx) =>
+        ctx.filename.endsWith("/renderer/index.html")
+          ? [
+              {
+                tag: "script",
+                attrs: { type: "module" },
+                children: 'import "react-scan/install-hook";',
+                injectTo: "head-prepend",
+              },
+            ]
+          : undefined,
+    },
   };
 }
 
@@ -113,6 +149,7 @@ export default defineConfig({
           "canvas-render": resolve(__dirname, "src/preload/canvas-render.ts"),
           enrichment: resolve(__dirname, "src/preload/enrichment.ts"),
           "file-ring": resolve(__dirname, "src/preload/file-ring.ts"),
+          "quick-capture": resolve(__dirname, "src/preload/quick-capture.ts"),
           "missing-library": resolve(
             __dirname,
             "src/preload/missing-library.ts",
@@ -160,6 +197,7 @@ export default defineConfig({
       }),
       react(),
       fileFontPreloadPlugin(),
+      reactScanHookPlugin(),
     ],
     resolve: {
       /** Workspace packages and nested @base-ui peers otherwise pull a second React and crash Tooltip.Provider with an invalid hook call. */
@@ -183,6 +221,8 @@ export default defineConfig({
         "react-dom",
         "react/jsx-runtime",
         "react/jsx-dev-runtime",
+        "react-scan",
+        "react-scan/install-hook",
         "@pond/ui > @base-ui/react",
         "@huggingface/transformers",
         "@ai-sdk/react",
@@ -223,6 +263,10 @@ export default defineConfig({
             "src/renderer/combine-images.html",
           ),
           "file-ring": resolve(__dirname, "src/renderer/file-ring.html"),
+          "quick-capture": resolve(
+            __dirname,
+            "src/renderer/quick-capture.html",
+          ),
           "missing-library": resolve(
             __dirname,
             "src/renderer/missing-library.html",

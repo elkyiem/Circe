@@ -1,7 +1,8 @@
 import { Checkbox } from "@pond/ui";
-import type { DuplicateGroupResult } from "@shared/saves-mutation-contracts";
+import type { DuplicateGroup } from "@shared/duplicate-contracts";
 import { useSelector } from "@tanstack/react-store";
-import { type ReactNode, useEffect, useId } from "react";
+import { useEffect, useId } from "react";
+import type { ReactNode } from "react";
 import { SaveTile } from "@/features/saves";
 import { pickPrimaryFile } from "@/features/saves/media";
 import {
@@ -10,13 +11,13 @@ import {
   useRetainedSaves,
 } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
-import { formatBytes } from "@/shared/lib/format";
+import { formatBytes, formatNumber } from "@/shared/lib/format";
 import styles from "./styles.module.css";
 
-export type DuplicateGroup = DuplicateGroupResult;
+export type { DuplicateGroup };
 
 export function groupKey(group: DuplicateGroup) {
-  return `${group.kind}:${group.ids.join(":")}`;
+  return `${group.relation}:${group.ids.join(":")}`;
 }
 
 function rank(save: Save | undefined) {
@@ -29,7 +30,7 @@ function rank(save: Save | undefined) {
 
 /** Highest resolution wins, then the larger file, then the order Pond returned. */
 export function defaultKeeper(
-  ids: readonly string[],
+  ids: ReadonlyArray<string>,
   lookup: (id: string) => Save | undefined,
 ) {
   let best = ids[0] ?? "";
@@ -46,12 +47,6 @@ export function defaultKeeper(
   }
   return best;
 }
-
-const SUMMARY = {
-  exact: "matching saves",
-  "visual-near": "similar saves",
-  "semantic-near": "related saves",
-} satisfies Record<DuplicateGroup["kind"], string>;
 
 function Tile({
   save,
@@ -103,6 +98,7 @@ function Strip({ children }: { children: ReactNode }) {
 
 export function Group({
   group,
+  evidence,
   keepId,
   included,
   mergeable,
@@ -111,6 +107,7 @@ export function Group({
   onInclude,
 }: {
   group: DuplicateGroup;
+  evidence: string;
   keepId: string | undefined;
   included: boolean;
   mergeable: boolean;
@@ -133,7 +130,7 @@ export function Group({
   }, [group.ids]);
   const keeper =
     keepId ?? defaultKeeper(group.ids, (id) => saves[group.ids.indexOf(id)]);
-  const summary = `${group.ids.length.toLocaleString()} ${SUMMARY[group.kind]}`;
+  const count = `${formatNumber(group.ids.length)} Saves`;
   return (
     <section className={styles.group} data-skipped={!included || undefined}>
       <header className={styles.header}>
@@ -147,11 +144,12 @@ export function Group({
             >
               <Checkbox.Indicator />
             </Checkbox.Root>
-            <span>{summary}</span>
+            <span>{evidence}</span>
           </label>
         ) : (
-          <span className={styles.include}>{summary}</span>
+          <span className={styles.include}>{evidence}</span>
         )}
+        <span className={styles.count}>{count}</span>
       </header>
       <Strip>
         {group.ids.map((id, index) => (

@@ -1,195 +1,290 @@
-import { type Prefs, PrefsSchema } from "@pond/schema";
+import { PrefsSchema } from "@pond/schema";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { MediaUnit } from "@/features/saves/lib/media/units";
-import { cardThumbnailFor } from "@/features/saves/state/card-thumbnails";
-import type { Save } from "@/features/saves/types";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Save, SaveFile } from "@/features/saves/types";
 import { loadPrefs } from "@/shared/state/prefs";
-import { PreparedCardThumb } from "./";
+import { bridge } from "@/shared/test/pond-bridge";
+import { CardThumb } from "./";
 
-const listeners = new Set<(prefs: Prefs) => void>();
-let viewer: Partial<Prefs["viewer"]> = {};
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-function currentPrefs(): Prefs {
-  const base = PrefsSchema.parse({});
-  return { ...base, viewer: { ...base.viewer, ...viewer } };
-}
-
-let host: HTMLDivElement;
-let root: Root;
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
 
 beforeEach(() => {
-  vi.stubGlobal("pond", {
-    onPrefsChanged(listener: (prefs: Prefs) => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    query: async (name: string) => {
-      if (name === "settings.getPrefs") return currentPrefs();
-      if (name === "settings.setPrefs")
-        return { ok: true, prefs: currentPrefs() };
-      return { ok: true };
+  bridge.use({
+    machinePace: async () => ({ thermal: "nominal", onBattery: false }),
+    query: {
+      "settings.getPrefs": () =>
+        PrefsSchema.parse({
+          viewer: { hoverVideo: true, thumbnailBehavior: "scrub" },
+          preferences: { tweetCover: "screenshot" },
+        }),
     },
   });
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
 });
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
+  await act(async () => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
-const save: Save = {
-  id: "gallery",
-  source: "web",
-  sourceId: "gallery",
-  url: "https://example.test/gallery",
-  title: "Gallery",
-  description: null,
-  author: null,
-  notes: null,
-  mediaUrl: null,
-  mediaType: "image",
-  files: [
-    {
-      kind: "image",
-      path: "first.jpg",
-      sha256: "a",
-      size: 1,
-      width: 800,
-      height: 600,
-    },
-    {
-      kind: "image",
-      path: "second.jpg",
-      sha256: "b",
-      size: 1,
-      width: 800,
-      height: 600,
-    },
-  ],
-  tags: [],
-  savedAt: 0,
-  createdAt: 0,
-  deletedAt: null,
-};
-
-const slides: MediaUnit[] = [
-  { key: "first.jpg", url: "pond://gallery/first.jpg", isVideo: false },
-  { key: "second.jpg", url: "pond://gallery/second.jpg", isVideo: false },
-];
-
-async function renderThumb(): Promise<HTMLElement> {
-  await loadPrefs();
-  for (const listener of listeners) listener(currentPrefs());
-  await act(async () => {
-    root.render(
-      <PreparedCardThumb
-        save={save}
-        mediaUnits={slides}
-        pickOptions={{}}
-        unit={slides[0] ?? null}
-        primary={save.files[0] ?? null}
-      />,
-    );
-  });
-  const thumb = host.firstElementChild;
-  if (!(thumb instanceof HTMLElement)) throw new Error("Missing card thumb");
-  vi.spyOn(thumb, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 200, 100),
-  );
-  return thumb;
+function file(
+  kind: string,
+  path: string,
+  mimeType: string,
+  sha256 = "abcdef1234567890",
+): SaveFile {
+  return { kind, path, mimeType, sha256, size: 10 };
 }
 
-function moveTo(thumb: HTMLElement, clientX: number): Promise<void> {
-  return act(async () => {
-    thumb.dispatchEvent(
-      new PointerEvent("pointermove", { bubbles: true, clientX, clientY: 40 }),
-    );
+function makeSave(partial: Partial<Save> & { id: string }): Save {
+  return {
+    source: "instagram",
+    sourceId: partial.id,
+    url: "",
+    title: null,
+    description: null,
+    author: null,
+    notes: null,
+    mediaUrl: null,
+    mediaType: "video",
+    files: [],
+    tags: [],
+    savedAt: 0,
+    createdAt: 0,
+    deletedAt: null,
+    ...partial,
+  };
+}
+
+async function renderCard(save: Save): Promise<void> {
+  await loadPrefs();
+  container = document.createElement("div");
+  container.tabIndex = -1;
+  document.body.append(container);
+  container.focus();
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(<CardThumb save={save} view="grid" />);
   });
 }
 
-it("scrubs gallery thumbnails with the pointer when scrub on hover is selected", async () => {
-  viewer = { thumbnailBehavior: "scrub" };
-  const thumb = await renderThumb();
-  expect(
-    host.querySelector("img[data-active='true']")?.getAttribute("src"),
-  ).toContain("first.jpg");
+function videos(): NodeListOf<HTMLVideoElement> {
+  if (!container) throw new Error("Missing container");
+  return container.querySelectorAll("video");
+}
 
-  await moveTo(thumb, 180);
+function images(): NodeListOf<HTMLImageElement> {
+  if (!container) throw new Error("Missing container");
+  return container.querySelectorAll("img");
+}
 
-  expect(
-    host.querySelector("img[data-active='true']")?.getAttribute("src"),
-  ).toContain("second.jpg");
-});
+describe("CardThumb hover video eligibility", () => {
+  it("mounts hover playback for a reel whose card still is the generated media thumbnail", async () => {
+    const save = makeSave({
+      id: "reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("thumbnail", "video-1.mp4_thumbnail.webp", "image/webp"),
+      ],
+    });
 
-it("keeps a post screenshot cover out of the viewer placeholder for the post's media", async () => {
-  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
-    100,
-  );
-  const post: Save = {
-    ...save,
-    id: "post",
-    source: "twitter",
-    files: [
-      {
-        kind: "image",
-        path: "media-1.jpg",
-        sha256: "a",
-        size: 1,
-        width: 800,
-        height: 600,
-      },
-      {
-        kind: "tweet_screenshot_light",
-        path: "tweet-light.png",
-        sha256: "b",
-        size: 1,
-      },
-    ],
-  };
-  const media: MediaUnit = {
-    key: "media-1.jpg",
-    url: "pond://post/media-1.jpg",
-    isVideo: false,
-  };
-  const cover: MediaUnit = {
-    key: "tweet-light.png",
-    url: "pond://post/tweet-light.png",
-    isVideo: false,
-  };
+    await renderCard(save);
 
-  await loadPrefs();
-  await act(async () => {
-    root.render(
-      <PreparedCardThumb
-        save={post}
-        mediaUnits={[media]}
-        pickOptions={{ tweetCover: "screenshot" }}
-        unit={cover}
-        primary={post.files[0] ?? null}
-      />,
+    expect(videos()).toHaveLength(1);
+    expect(images()).toHaveLength(1);
+    expect(images()[0]?.getAttribute("src")).toContain(
+      "video-1.mp4_thumbnail.webp",
     );
   });
-  const image = host.querySelector("img");
-  await act(async () => image?.dispatchEvent(new Event("load")));
 
-  expect(cardThumbnailFor(cover.url)).toBe(image?.src);
-  expect(cardThumbnailFor(media.url)).toBeNull();
-});
+  it("keeps the video lazy while the thumbnail paints the resting card", async () => {
+    const save = makeSave({
+      id: "lazy-reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("thumbnail", "video-1.mp4_thumbnail.webp", "image/webp"),
+      ],
+    });
 
-it("keeps gallery thumbnails on the first image when thumbnail behavior is still", async () => {
-  viewer = { thumbnailBehavior: "still" };
-  const thumb = await renderThumb();
+    await renderCard(save);
 
-  await moveTo(thumb, 180);
+    const video = videos()[0];
+    expect(video?.hasAttribute("src")).toBe(false);
+    expect(video?.preload).toBe("none");
+  });
 
-  expect(
-    host.querySelector("img[data-active='true']")?.getAttribute("src"),
-  ).toContain("first.jpg");
+  it("loads and plays the video when the pointer rests on the card", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    const save = makeSave({
+      id: "hovered-reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("thumbnail", "video-1.mp4_thumbnail.webp", "image/webp"),
+      ],
+    });
+
+    await renderCard(save);
+    const video = videos()[0];
+    if (!video) throw new Error("Missing hover video");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await act(async () => {
+      video.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.runOnlyPendingTimers();
+    });
+
+    expect(video.getAttribute("src")).toContain("video-1.mp4");
+    expect(play).toHaveBeenCalled();
+  });
+
+  it("mounts hover playback for an Instagram cover and video shape", async () => {
+    const save = makeSave({
+      id: "cover-reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("image", "media-1.jpg", "image/jpeg"),
+      ],
+    });
+
+    await renderCard(save);
+
+    expect(videos()).toHaveLength(1);
+  });
+
+  it("keeps the X post screenshot as the resting card while the video hover-plays", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    const save = makeSave({
+      id: "tweet",
+      source: "twitter",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("tweet_screenshot_light", "tweet-light.png", "image/png"),
+      ],
+    });
+
+    await renderCard(save);
+
+    expect(images()).toHaveLength(1);
+    expect(images()[0]?.getAttribute("src")).toContain("tweet-light.png");
+    const video = videos()[0];
+    if (!video) throw new Error("Missing hover video");
+    expect(video.hasAttribute("src")).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await act(async () => {
+      video.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.runOnlyPendingTimers();
+    });
+
+    expect(video.getAttribute("src")).toContain("video-1.mp4");
+    expect(play).toHaveBeenCalled();
+  });
+
+  it("keeps a poster-only save static", async () => {
+    const save = makeSave({
+      id: "poster-only",
+      source: "youtube",
+      files: [
+        file("poster", "poster.jpg", "image/jpeg"),
+        file("thumbnail", "poster.jpg_thumbnail.webp", "image/webp"),
+      ],
+    });
+
+    await renderCard(save);
+
+    expect(videos()).toHaveLength(0);
+    expect(images().length).toBeGreaterThan(0);
+  });
+
+  it("keeps a save static when the video format is not browser-renderable", async () => {
+    const save = makeSave({
+      id: "mpeg",
+      source: "local",
+      files: [
+        file("video", "movie.mpeg", "video/mpeg"),
+        file("thumbnail", "movie.mpeg_thumbnail.webp", "image/webp"),
+      ],
+    });
+
+    await renderCard(save);
+
+    expect(videos()).toHaveLength(0);
+  });
+
+  it("keeps the thumbnail card when the hover video fails to load", async () => {
+    const save = makeSave({
+      id: "broken-reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("thumbnail", "video-1.mp4_thumbnail.webp", "image/webp"),
+      ],
+    });
+
+    await renderCard(save);
+    const video = videos()[0];
+    if (!video) throw new Error("Missing hover video");
+
+    await act(async () => {
+      video.dispatchEvent(new Event("error"));
+    });
+
+    expect(videos()).toHaveLength(0);
+    expect(images()).toHaveLength(1);
+    expect(images()[0]?.getAttribute("src")).toContain(
+      "video-1.mp4_thumbnail.webp",
+    );
+  });
+
+  it("mounts the hover video again when a replaced file changes its URL", async () => {
+    const save = makeSave({
+      id: "replaced-reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("thumbnail", "video-1.mp4_thumbnail.webp", "image/webp"),
+      ],
+    });
+
+    await renderCard(save);
+    const video = videos()[0];
+    if (!video) throw new Error("Missing hover video");
+    await act(async () => {
+      video.dispatchEvent(new Event("error"));
+    });
+    expect(videos()).toHaveLength(0);
+
+    const replaced = makeSave({
+      id: "replaced-reel",
+      files: [
+        file("video", "video-1.mp4", "video/mp4", "fedcba0987654321"),
+        file("poster", "poster-1.jpg", "image/jpeg"),
+        file("thumbnail", "video-1.mp4_thumbnail.webp", "image/webp"),
+      ],
+    });
+    if (!root) throw new Error("Missing root");
+    await act(async () => {
+      root?.render(<CardThumb save={replaced} view="grid" />);
+    });
+
+    expect(videos()).toHaveLength(1);
+  });
 });

@@ -1,6 +1,8 @@
-import { SOUND_PATCH, type UiSoundName } from "@pond/ui/sounds";
+import { loadUiSounds } from "@pond/ui/sounds";
+import type { PlayUiSound, UiSoundName } from "@pond/ui/sounds";
 import type { FeedbackEvent } from "@shared/feedback";
-import { ensureReady, type PlayOptions } from "@web-kits/audio";
+import { ensureReady } from "@web-kits/audio";
+import log from "electron-log/renderer";
 import { getPrefsSnapshot } from "@/shared/state/prefs";
 
 type SoundKind = UiSoundName | "toggle";
@@ -13,6 +15,10 @@ const lastPlayed = new Map<SoundKind, number>();
 let lastSoundAt = -Infinity;
 let parkTimer: ReturnType<typeof setTimeout> | undefined;
 let parking: Promise<void> | null = null;
+
+function warnSoundFailed(cause: unknown): void {
+  log.warn("[pond sounds] playing a sound failed", cause);
+}
 
 function park(context: AudioContext, delay: number): void {
   clearTimeout(parkTimer);
@@ -29,6 +35,10 @@ function park(context: AudioContext, delay: number): void {
 
 function ready(): Promise<AudioContext> {
   return parking ? parking.then(() => ensureReady()) : ensureReady();
+}
+
+function readyToPlay(): Promise<[AudioContext, PlayUiSound]> {
+  return Promise.all([ready(), loadUiSounds()]);
 }
 
 function reduceMotion(): boolean {
@@ -53,25 +63,21 @@ function play(kind: SoundKind, name: UiSoundName, interfaceSound = true): void {
   if (now - prev < RATE_MS) return;
   lastPlayed.set(kind, now);
   lastSoundAt = now;
-  const spread = kind === "success" ? 16 : 28;
-  const opts: PlayOptions = {
-    detune: (Math.random() - 0.5) * spread,
-    volume: now - prev < RAPID_MS ? 0.7 : 1,
-  };
-  void ready()
-    .then((context) => {
-      SOUND_PATCH.play(name, opts);
+  const volume = now - prev < RAPID_MS ? 0.7 : 1;
+  void readyToPlay()
+    .then(([context, playUiSound]) => {
+      playUiSound(name, { volume });
       park(context, PARK_AFTER_MS);
     })
-    .catch(() => {});
+    .catch(warnSoundFailed);
 }
 
-/** Opening the audio device blocks for about 100 ms, so open it before the first click needs a sound. */
+/** Opening the audio device blocks for about 100 ms and the recordings load in their own chunk, so do both before the first click needs a sound. */
 export function warmUiSounds(): void {
   if (reduceMotion() || !soundsEnabled(true)) return;
-  void ready()
-    .then((context) => park(context, 0))
-    .catch(() => {});
+  void readyToPlay()
+    .then(([context]) => park(context, 0))
+    .catch(warnSoundFailed);
 }
 
 export function playUiTap(): void {
@@ -98,6 +104,10 @@ export function emitFeedback(
   event: Extract<FeedbackEvent, "saveDeletion" | "folderDeletion">,
 ): void {
   const prefs = getPrefsSnapshot();
-  if (prefs?.feedback.sounds[event] !== false) playTrashThunk();
-  void window.pond.query("feedback.emit", { event }).catch(() => {});
+  if (prefs?.feedback.sounds[event] !== false) {
+    playTrashThunk();
+  }
+  void window.pond.query("feedback.emit", { event }).catch((cause: unknown) => {
+    log.warn("[pond feedback] emitting feedback failed", cause);
+  });
 }

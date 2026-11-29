@@ -16,6 +16,7 @@ export function resolvePreload(
     | "enrichment.cjs"
     | "canvas-render.cjs"
     | "file-ring.cjs"
+    | "quick-capture.cjs"
     | "missing-library.cjs"
     | "preview.cjs"
     | "settings.cjs"
@@ -29,6 +30,6 @@ export function resolvePreload(
   return path;
 }
 
-export function resolveMainOut(...parts: string[]): string {
+export function resolveMainOut(...parts: Array<string>): string {
   return join(mainOutDir(), ...parts);
 }

@@ -1,12 +1,17 @@
 import { Button, Dialog } from "@pond/ui";
-import {
-  ReplayParentMessageSchema,
-  type WebReplayTicket,
-} from "@shared/web-replay-contracts";
-import { useEffect, useRef, useState } from "react";
+import { ReplayParentMessageSchema } from "@shared/web-replay-contracts";
+import type { WebReplayTicket } from "@shared/web-replay-contracts";
+import log from "electron-log/renderer";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { browserReplay } from "@/features/saves/browser-replay";
 import { archiveUrlKey } from "@/features/saves/lib/media/archive";
 import styles from "./styles.module.css";
+
+function closeReplay(id: string): void {
+  void browserReplay.close(id).catch((cause: unknown) => {
+    log.warn("Could not close an archived page", cause);
+  });
+}
 
 export default function BrowserArchiveFrame({
   saveId,
@@ -17,38 +22,45 @@ export default function BrowserArchiveFrame({
   saveId: string;
   pageUrl: string;
   reload: number;
-  onNavigate(url: string): void;
+  onNavigate: (url: string) => void;
 }) {
   const [ticket, setTicket] = useState<WebReplayTicket | null>(null);
   const [error, setError] = useState("");
   const [external, setExternal] = useState<string | null>(null);
+  const [openedSave, setOpenedSave] = useState(saveId);
+  if (openedSave !== saveId) {
+    setOpenedSave(saveId);
+    setTicket(null);
+    setError("");
+    setExternal(null);
+  }
   const frame = useRef<HTMLIFrameElement>(null);
   const currentPage = useRef(pageUrl);
   const navigate = useRef(onNavigate);
-  currentPage.current = pageUrl;
-  navigate.current = onNavigate;
-  const proposals = useRef<number[]>([]);
+  useLayoutEffect(() => {
+    currentPage.current = pageUrl;
+    navigate.current = onNavigate;
+  });
+  const proposals = useRef<Array<number>>([]);
   const previousReload = useRef(reload);
 
   useEffect(() => {
     let disposed = false;
     let opened: WebReplayTicket | null = null;
-    setTicket(null);
-    setError("");
-    setExternal(null);
     void browserReplay.open({ saveId, pageUrl: currentPage.current }).then(
       (value) => {
         opened = value;
-        if (disposed) void browserReplay.close(value.id).catch(() => {});
+        if (disposed) closeReplay(value.id);
         else setTicket(value);
       },
-      (failure: Error) => {
-        if (!disposed) setError(failure.message);
+      (cause: unknown) => {
+        if (!disposed)
+          setError(cause instanceof Error ? cause.message : String(cause));
       },
     );
     return () => {
       disposed = true;
-      if (opened) void browserReplay.close(opened.id).catch(() => {});
+      if (opened) closeReplay(opened.id);
     };
   }, [saveId]);
 

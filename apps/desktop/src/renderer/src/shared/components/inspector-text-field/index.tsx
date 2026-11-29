@@ -34,6 +34,7 @@ export function InspectorTextField({
   mixedPlaceholder,
   maxLength,
   clamp,
+  inputRef,
   commit,
 }: {
   className?: string;
@@ -53,7 +54,8 @@ export function InspectorTextField({
   mixedPlaceholder?: string;
   maxLength?: number;
   clamp?: number;
-  commit(value: string): Promise<void>;
+  inputRef?: React.Ref<HTMLInputElement>;
+  commit: (value: string) => Promise<void>;
 }) {
   const [, update] = useState(0);
   const cancelled = useRef(false);
@@ -135,8 +137,9 @@ export function InspectorTextField({
         event.key === "Enter" &&
         !multiline &&
         !event.nativeEvent.isComposing
-      )
+      ) {
         event.currentTarget.blur();
+      }
     },
   };
   const clampStyle: ClampStyle | undefined = clamp
@@ -164,6 +167,7 @@ export function InspectorTextField({
         ) : (
           <Input.Field
             {...props}
+            ref={inputRef}
             appearance={appearance}
             maxLength={maxLength ?? 255}
           />

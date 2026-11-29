@@ -1,17 +1,37 @@
 import { RawImage } from "@huggingface/transformers";
 import {
-  type EnrichmentOwnerCommand,
   EnrichmentOwnerCommandSchema,
-  type EnrichmentOwnerReply,
-  type EnrichmentStatus,
   EnrichmentTaskSchema,
-  type HostInference,
   HostInferenceSchema,
 } from "@shared/enrichment-contracts";
+import type {
+  EnrichmentOwnerCommand,
+  EnrichmentOwnerReply,
+  EnrichmentStatus,
+  HostInference,
+} from "@shared/enrichment-contracts";
 import { z } from "zod";
-import * as inference from "@/features/enrichment/lib/inference-client";
+import {
+  inferClipAesthetic,
+  inferClipImage,
+  inferEmbedAudio,
+  inferEmbedText,
+  inferEmbedTexts,
+  inferEmbedVideoFrames,
+  inferFlorence,
+  inferSensitiveContent,
+  inferTranscribe,
+} from "@/features/enrichment/lib/inference-client";
 import { startEnrichmentSweep } from "@/features/enrichment/lib/sweep";
-import * as tasks from "@/features/enrichment/lib/tasks";
+import {
+  rebuildVisualIndex,
+  recaption,
+  reclassifySensitiveContent,
+  reembed,
+  reocr,
+  retranscribe,
+  runEnrichment,
+} from "@/features/enrichment/lib/tasks";
 import { enrichmentMonitor } from "@/features/enrichment/state/enrichment-monitor";
 import { SavePatchesSchema } from "@/features/saves/lib/reconcile";
 import { applyActionCoalesced } from "@/features/saves/lib/sync-coalesce";
@@ -38,7 +58,7 @@ const bootstrap = createSaveBootstrap({
   scheduleSnapshotWrite: () => {},
   applyActionCoalesced,
   rendererReady: () => {},
-  onSyncAction: window.pond.onSyncAction,
+  onSyncAction: (callback) => window.pond.onSyncAction(callback),
   loadAll: async () =>
     SavePatchesSchema.parse(await window.pond.query("saves.list", {})),
   loadPage: async (params) =>
@@ -55,28 +75,24 @@ function image(input: {
 async function infer(input: HostInference) {
   switch (input.op) {
     case "florence":
-      return inference.inferFlorence(image(input.image), input.task);
+      return inferFlorence(image(input.image), input.task);
     case "clipImage":
-      return Array.from(await inference.inferClipImage(image(input.image)));
+      return Array.from(await inferClipImage(image(input.image)));
     case "clipAesthetic":
-      return inference.inferClipAesthetic(image(input.image), input.labels);
+      return inferClipAesthetic(image(input.image), input.labels);
     case "sensitiveContent":
-      return inference.inferSensitiveContent(input.images.map(image));
+      return inferSensitiveContent(input.images.map(image));
     case "embedText":
-      return Array.from(await inference.inferEmbedText(input.text));
+      return Array.from(await inferEmbedText(input.text));
     case "embedTexts":
-      return (await inference.inferEmbedTexts(input.texts)).map((v) =>
-        Array.from(v),
-      );
+      return (await inferEmbedTexts(input.texts)).map((v) => Array.from(v));
     case "embedAudio":
-      return Array.from(
-        await inference.inferEmbedAudio(Float32Array.from(input.audio)),
-      );
+      return Array.from(await inferEmbedAudio(Float32Array.from(input.audio)));
     case "transcribe":
-      return inference.inferTranscribe(Float32Array.from(input.audio));
+      return inferTranscribe(Float32Array.from(input.audio));
     case "embedVideoFrames":
       return Array.from(
-        await inference.inferEmbedVideoFrames(
+        await inferEmbedVideoFrames(
           input.frames.map((f) => ({
             image: image(f.image),
             timestamp: f.timestamp,
@@ -87,13 +103,13 @@ async function infer(input: HostInference) {
   }
 }
 const TASKS = {
-  scan: tasks.runEnrichment,
-  caption: tasks.recaption,
-  ocr: tasks.reocr,
-  transcribe: tasks.retranscribe,
-  reembed: tasks.reembed,
-  clip: tasks.rebuildVisualIndex,
-  sensitiveContent: tasks.reclassifySensitiveContent,
+  scan: runEnrichment,
+  caption: recaption,
+  ocr: reocr,
+  transcribe: retranscribe,
+  reembed,
+  clip: rebuildVisualIndex,
+  sensitiveContent: reclassifySensitiveContent,
 };
 window.enrichmentOwner.onCommand((raw) => {
   const command = EnrichmentOwnerCommandSchema.parse(raw);
@@ -101,7 +117,7 @@ window.enrichmentOwner.onCommand((raw) => {
     try {
       let value:
         | Awaited<ReturnType<typeof infer>>
-        | Awaited<ReturnType<typeof tasks.runEnrichment>>;
+        | Awaited<ReturnType<typeof runEnrichment>>;
       if (command.kind === "infer")
         value = await infer(HostInferenceSchema.parse(command.input));
       else {
@@ -126,7 +142,7 @@ window.addEventListener("enrichment-worker-failed", (event) => {
   const error = z
     .string()
     .catch("The inference worker stopped.")
-    .parse(event instanceof CustomEvent ? event.detail : undefined);
+    .parse("detail" in event ? event.detail : undefined);
   workerFailure = error;
   void window.enrichmentOwner.status({
     state: "failed",

@@ -1,0 +1,22 @@
+/*
+ * A strip of Library cards that scrolls sideways with the wheel. A sideways scroller also
+ * crops what spills out of it, and a card draws its edge, lift and focus ring just outside its box,
+ * so the strip pads itself and gives the space back with a negative margin. `section.` outranks the
+ * message body's 100% cap on its children, which would take the extra width away again.
+ */
+section.cards {
+  display: flex;
+  gap: var(--ds-space-md);
+  align-items: flex-start;
+  width: calc(100% + var(--ds-space-md) * 2);
+  max-width: none;
+  padding: var(--ds-space-md);
+  margin: 0 calc(var(--ds-space-md) * -1);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+
+  & > * {
+    flex: 0 0 156px;
+  }
+}

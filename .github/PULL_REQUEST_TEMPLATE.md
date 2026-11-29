@@ -1,7 +1,7 @@
 <!--
 Thanks for contributing to pond! Please fill in the sections below.
 Keep PRs focused: one feature or fix per PR.
-Layout and proof rules: docs/contributing/pull-requests.md
+Layout and proof rules: .github/PULL_REQUESTS.md
 If this PR is stacked, start with: > Stacked on #123. Merge that first.
 -->
 
@@ -55,7 +55,7 @@ Add manual repro steps for the desktop app or extension where relevant.
 -->
 
 - [ ] `pnpm typecheck` passes
-- [ ] `pnpm lint` and `pnpm oxlint` pass
+- [ ] `pnpm lint` passes
 - [ ] Offline tests pass
 - [ ] Manual testing notes:
 

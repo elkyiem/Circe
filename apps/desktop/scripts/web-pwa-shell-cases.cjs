@@ -7,13 +7,41 @@ const {
   readFileSync,
   writeFileSync,
 } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { app } = require("electron");
 const sharp = require("sharp");
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+const fit = (box) =>
+  box.left >= -1 &&
+  box.top >= -1 &&
+  box.right <= box.viewport.width + 1 &&
+  box.bottom <= box.viewport.height + 1;
+
+const stableSave = (save) =>
+  Object.fromEntries(
+    [
+      "id",
+      "source",
+      "sourceId",
+      "title",
+      "description",
+      "author",
+      "url",
+      "notes",
+      "tags",
+      "rating",
+      "files",
+      "rotate",
+      "flipX",
+      "flipY",
+      "crop",
+      "deletedAt",
+    ].map((key) => [key, save[key]]),
+  );
 
 /** Production browser QA only: no host restart, device simulator, or personal OS state. */
 exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
@@ -37,11 +65,12 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
   const recoveryOnly = process.argv.includes("--pwa-shell-restore");
   const rtlProbeOnly = process.argv.includes("--pwa-shell-rtl-probe");
   const connectionOnly = process.argv.includes("--pwa-shell-connection-only");
-  const recordPath = join(evidence, "pwa-shell-restore.json");
+  const recordPath = nodePath.join(evidence, "pwa-shell-restore.json");
   const previous = recoveryOnly ? json(recordPath) : null;
   const initial = previous?.initial ?? (await query("library.info"));
   const libraryId =
-    previous?.libraryId ?? json(join(initial.path, "metadata.json")).id;
+    previous?.libraryId ??
+    json(nodePath.join(initial.path, "metadata.json")).id;
   const originalPrefs =
     previous?.originalPrefs ?? (await query("settings.getPrefs"));
   const storage = () =>
@@ -55,11 +84,11 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
   const pointers =
     previous?.pointers ??
     [
-      join(sandbox, "app-data/library-location.json"),
-      join(sandbox, "library-location.json"),
-    ]
-      .filter(existsSync)
-      .map((path) => ({ path, content: readFileSync(path, "utf8") }));
+      nodePath.join(sandbox, "app-data/library-location.json"),
+      nodePath.join(sandbox, "library-location.json"),
+    ].flatMap((path) =>
+      existsSync(path) ? [{ path, content: readFileSync(path, "utf8") }] : [],
+    );
   const record = previous ?? {
     initial,
     libraryId,
@@ -82,23 +111,23 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       "An earlier run measured 28px zoom controls; this suite now checks resting Zoom Ratio/Out/In against the 44px critical-target requirement.",
     ],
   };
-  const directory = join(evidence, record.runId);
+  const directory = nodePath.join(evidence, record.runId);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   chmodSync(directory, 0o700);
   const saveRecord = () => {
     writeFileSync(recordPath, JSON.stringify(record, null, 2), { mode: 0o600 });
     chmodSync(recordPath, 0o600);
     writeFileSync(
-      join(directory, "results.json"),
+      nodePath.join(directory, "results.json"),
       JSON.stringify(record, null, 2),
       { mode: 0o600 },
     );
-    chmodSync(join(directory, "results.json"), 0o600);
+    chmodSync(nodePath.join(directory, "results.json"), 0o600);
   };
   saveRecord();
-  const deadline = Date.now() + 225000;
+  const deadline = Date.now() + 225_000;
   let restoring = false;
-  const until = async (read, label, timeout = 20000) => {
+  const until = async (read, label, timeout = 20_000) => {
     const end = Math.min(restoring ? Infinity : deadline, Date.now() + timeout);
     let cause;
     while (Date.now() < end) {
@@ -118,7 +147,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
     const label = `${record.runId}-${name}`;
     await snapshot(label);
     for (const extension of ["png", "txt"])
-      chmodSync(join(evidence, `${label}.${extension}`), 0o600);
+      chmodSync(nodePath.join(evidence, `${label}.${extension}`), 0o600);
   };
   const cookies = async () => {
     const values = await win.webContents.session.cookies.get({
@@ -140,7 +169,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
     const response = await fetch(`${origin}${path}`, {
       ...options,
       headers: { ...(await cookies()), ...options.headers },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(15_000),
     });
     assert.equal(response.status, 200, `${path} must succeed.`);
     return response;
@@ -216,13 +245,11 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       win.webContents.on("did-fail-load", fail);
       timer = setTimeout(
         () => reject(new Error(`${label} did not finish a new Document.`)),
-        20000,
+        20_000,
       );
     });
-    void loaded.catch(() => {});
     try {
-      await action();
-      await loaded;
+      await Promise.all([action(), loaded]);
       record.documentTransitions ??= [];
       record.documentTransitions.push({
         label,
@@ -251,11 +278,6 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       const dialog=hit?.closest('[role=dialog],[role=alertdialog]');
       return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,hit:Boolean(hit&&node.contains(hit)),motion,pointerHit:{tag:hit?.tagName,role:hit?.getAttribute('role'),slot:hit?.getAttribute('data-slot'),label:hit?.getAttribute('aria-label'),dialog:dialog?.querySelector('h1,h2,[role=heading]')?.textContent?.trim()},viewport:{width:innerWidth,height:innerHeight}};
     })()`);
-  const fit = (box) =>
-    box.left >= -1 &&
-    box.top >= -1 &&
-    box.right <= box.viewport.width + 1 &&
-    box.bottom <= box.viewport.height + 1;
   const startupPrompt =
     "Array.from(document.querySelectorAll('[role=dialog]')).some(dialog=>/^(Meet Your Fish|What's New)/.test(dialog.querySelector('h2,[role=heading]')?.textContent?.trim()??'')||Array.from(dialog.querySelectorAll('button')).some(button=>button.textContent.trim()==='Not Now'))";
   const dismissStartup = async () => {
@@ -359,7 +381,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
           );
         },
         "actual due Fish introduction shown and dismissed",
-        12000,
+        12_000,
       );
       record.delayedIntroSettledThroughUi = true;
       saveRecord();
@@ -455,7 +477,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
   const keyFileLogin = async () => {
     await waitFor("document.querySelector('#host-key-file')");
     assert.ok(
-      existsSync(join(sandbox, "web-access-key")),
+      existsSync(nodePath.join(sandbox, "web-access-key")),
       "The private access key file must already exist.",
     );
     let timer;
@@ -470,14 +492,15 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       };
       debug.on("message", listener);
     });
-    void chooser.catch(() => {});
     // Only the file path is passed to CDP; no key bytes enter tool arguments, logs, or the clipboard.
     try {
-      await click('button[aria-label="Choose key file"]');
-      const opened = await chooser;
+      const [, opened] = await Promise.all([
+        click('button[aria-label="Choose key file"]'),
+        chooser,
+      ]);
       await debug.sendCommand("DOM.setFileInputFiles", {
         backendNodeId: opened.backendNodeId,
-        files: [join(sandbox, "web-access-key")],
+        files: [nodePath.join(sandbox, "web-access-key")],
       });
     } finally {
       clearTimeout(timer);
@@ -489,27 +512,6 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
     await refreshSession();
     assert.equal((await session()).libraryId, libraryId);
   };
-  const stableSave = (save) =>
-    Object.fromEntries(
-      [
-        "id",
-        "source",
-        "sourceId",
-        "title",
-        "description",
-        "author",
-        "url",
-        "notes",
-        "tags",
-        "rating",
-        "files",
-        "rotate",
-        "flipX",
-        "flipY",
-        "crop",
-        "deletedAt",
-      ].map((key) => [key, save[key]]),
-    );
   const sampleImage = async () => {
     const activeScopes = Object.entries(originalPrefs.search.scopes)
       .filter(([, enabled]) => enabled)
@@ -628,7 +630,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       const label = `${record.runId}-rtl-sidebar-bounds`;
       await snapshot(label);
       for (const extension of ["png", "txt"])
-        chmodSync(join(evidence, `${label}.${extension}`), 0o600);
+        chmodSync(nodePath.join(evidence, `${label}.${extension}`), 0o600);
       const all = await mark(
         '[role=navigation][aria-label="Library"] button',
         "Array.from(node.querySelectorAll('span')).some(label=>label.textContent.trim()==='All')",
@@ -1197,7 +1199,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       .then(() => {
         for (const extension of ["png", "txt"])
           chmodSync(
-            join(evidence, `${record.runId}-failed.${extension}`),
+            nodePath.join(evidence, `${record.runId}-failed.${extension}`),
             0o600,
           );
       })
@@ -1274,7 +1276,10 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
     });
     await cleanup("Original Library and host preferences", async () => {
       assert.deepEqual(await query("library.info"), initial);
-      assert.equal(json(join(initial.path, "metadata.json")).id, libraryId);
+      assert.equal(
+        json(nodePath.join(initial.path, "metadata.json")).id,
+        libraryId,
+      );
       assert.deepEqual(await query("settings.getPrefs"), originalPrefs);
       for (const pointer of pointers)
         assert.equal(readFileSync(pointer.path, "utf8"), pointer.content);
@@ -1284,12 +1289,12 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       const revoked = await fetch(`${origin}/web/session`, {
         method: "DELETE",
         headers,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(15_000),
       });
       assert.equal(revoked.status, 200);
       const stale = await fetch(`${origin}/web/session`, {
         headers,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(15_000),
       });
       assert.equal(
         stale.status,

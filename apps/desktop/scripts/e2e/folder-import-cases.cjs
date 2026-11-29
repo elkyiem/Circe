@@ -1,78 +1,13 @@
 const assert = require("node:assert/strict");
-const { mkdtempSync, writeFileSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+const {
+  borrowClipboard,
+  byCodeUnit,
+  deviceImage,
+  folderIdsOf,
+  pngBytes,
+  purge,
+} = require("./fixtures.cjs");
 const { createNavigation } = require("./navigation.cjs");
-
-/** A distinct solid color per call keeps content-hash duplicate review from pairing unrelated fixtures. */
-function colorFor(seed) {
-  let hash = 0;
-  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return `#${(hash & 0xffffff).toString(16).padStart(6, "0")}`;
-}
-
-/** Renders a PNG in the page, then hands it to the transport the way a picked file arrives. */
-async function pngBytes(run, seed) {
-  return run(
-    `(() => { const canvas = document.createElement('canvas'); canvas.width = 96; canvas.height = 64; const context = canvas.getContext('2d'); context.fillStyle = ${JSON.stringify(colorFor(seed))}; context.fillRect(0, 0, 96, 64); context.fillStyle = '#ffffff'; context.fillRect(8, 8, 24, 24); return canvas.toDataURL('image/png').split(',')[1]; })()`,
-  );
-}
-
-/** Desktop imports a host path; the browser registers a device File and uploads it on import. */
-async function deviceImage({ run, mode }, name, base64) {
-  if (mode === "web")
-    return run(
-      `(() => { const binary = atob(${JSON.stringify(base64)}); const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0)); return window.pond.pathForFile(new File([bytes], ${JSON.stringify(name)}, { type: 'image/png' })); })()`,
-    );
-  const path = join(mkdtempSync(join(tmpdir(), "circe-e2e-image-")), name);
-  writeFileSync(path, Buffer.from(base64, "base64"));
-  return path;
-}
-
-async function folderIdsOf(query, saveId) {
-  const memberships = await query("folders.memberships");
-  return memberships
-    .filter((row) => row.saveId === saveId)
-    .map((row) => row.folderId)
-    .sort();
-}
-
-async function purge(query, ids) {
-  const owned = ids.filter(Boolean);
-  if (owned.length)
-    await query("saves.bulkEdit", {
-      ids: owned,
-      operation: { kind: "purge" },
-    });
-}
-
-/** Snapshots and restores the system clipboard around a scenario that has to write it. */
-async function borrowClipboard() {
-  const { ClipboardItem, clipboard } = require("electron");
-  /** Electron refuses to re-write items read from the clipboard, so keep their data instead. */
-  const saved = [];
-  for (const item of await clipboard.read().catch(() => [])) {
-    const data = {};
-    for (const type of item.types) data[type] = await item.getType(type);
-    saved.push(data);
-  }
-  return {
-    async writePng(base64) {
-      await clipboard.write([
-        new ClipboardItem({
-          "image/png": new Blob([Buffer.from(base64, "base64")], {
-            type: "image/png",
-          }),
-        }),
-      ]);
-    },
-    async restore() {
-      if (saved.length)
-        await clipboard.write(saved.map((data) => new ClipboardItem(data)));
-      else clipboard.clear();
-    },
-  };
-}
 
 /** Pond 2.7.0.2 additions: imports filed into the folder on screen, pinned sections, thumbnails and Recently Added dates. */
 exports.folderImportCases = [
@@ -124,7 +59,7 @@ exports.folderImportCases = [
         assert.deepEqual(reused.ids, [id]);
         assert.deepEqual(
           await folderIdsOf(query, id),
-          [first.id, second.id].sort(),
+          [first.id, second.id].sort(byCodeUnit),
         );
         return {
           filedIntoViewedFolder: true,
@@ -199,7 +134,7 @@ exports.folderImportCases = [
       const openFolder = async (id) => {
         await click(`[data-folder-sortable="${id}"]`);
         await waitFor(
-          `Boolean(document.querySelector('[data-folder-sortable="${id}"] [aria-current="page"], [data-folder-sortable="${id}"][aria-current="page"], [data-folder-sortable="${id}"] [data-status="active"]')) && (${!isWeb} || location.search.includes(${JSON.stringify(`folder=${encodeURIComponent(id)}`)}))`,
+          `Boolean(document.querySelector('[data-folder-sortable="${id}"] [aria-current="page"], [data-folder-sortable="${id}"][aria-current="page"], [data-folder-sortable="${id}"] [data-status="active"]')) && (${!isWeb} || location.pathname === ${JSON.stringify(`/folders/${encodeURIComponent(id)}`)})`,
         );
       };
       try {
@@ -265,7 +200,7 @@ exports.folderImportCases = [
         await click('[data-sidebar-sortable="all"] button');
         await clickText("button", "Show in Library");
         await waitFor(
-          `(() => { const card = document.querySelector('[data-save-id="${pasted.saveId}"]'); return Boolean(card) && (card.matches('[data-cursor]') || Boolean(card.closest('[aria-selected="true"]'))) && (${!isWeb} || location.search.includes(${JSON.stringify(`folder=${encodeURIComponent(empty.id)}`)})); })()`,
+          `(() => { const card = document.querySelector('[data-save-id="${pasted.saveId}"]'); return Boolean(card) && (card.matches('[data-cursor]') || Boolean(card.closest('[aria-selected="true"]'))) && (${!isWeb} || location.pathname === ${JSON.stringify(`/folders/${encodeURIComponent(empty.id)}`)}); })()`,
         );
         await snapshot(`${mode}-show-in-library`);
 
@@ -314,14 +249,16 @@ exports.folderImportCases = [
           "right",
         );
         await clickText('[role="menuitem"]', "Added Today");
-        const dayFilter = `(${!isWeb} || location.pathname === '/recently-added') && document.body.innerText.includes('Saved Today') && Boolean(document.querySelector('[data-save-id="${contentsId}"]'))`;
+        const dayFilter = `(${!isWeb} || location.pathname === '/recently-added') && document.body.innerText.includes('1 Filter') && Boolean(document.querySelector('[data-save-id="${contentsId}"]'))`;
         await waitFor(dayFilter);
-        await new Promise((resolve) => setTimeout(resolve, 750));
+        await new Promise((resolve) => {
+          setTimeout(resolve, 750);
+        });
         assert.equal(await run(dayFilter), true, "the day filter was reset");
         await snapshot(`${mode}-recently-added-today`);
         // A plain click on Recently Added clears the day filter so later scenarios start unfiltered.
         await click('[data-sidebar-sortable="recentlyAdded"] button');
-        await waitFor("!document.body.innerText.includes('Saved Today')");
+        await waitFor("!document.body.innerText.includes('1 Filter')");
         await navigate("/", "document.querySelector('[data-library-search]')");
         return {
           emptyFolderAddFiles: true,

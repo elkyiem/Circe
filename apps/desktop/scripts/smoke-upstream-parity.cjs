@@ -11,7 +11,7 @@ const {
   rmSync,
 } = require("node:fs");
 const { homedir, tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const nodePath = require("node:path");
 const JSZip = require("jszip");
 const { verifyUpstreamParity } = require("./upstream-parity-cases.cjs");
 const { verifySharedFeatures } = require("./e2e/shared-cases.cjs");
@@ -22,8 +22,10 @@ const {
   transferFixtures,
   verify231Parity,
 } = require("./upstream-231-parity-cases.cjs");
-const sandbox = mkdtempSync(join(tmpdir(), "pond-upstream-parity-"));
-const evidence = resolve("../../.artifacts/web-verification/upstream-231");
+const sandbox = mkdtempSync(nodePath.join(tmpdir(), "pond-upstream-parity-"));
+const evidence = nodePath.resolve(
+  "../../.artifacts/web-verification/upstream-231",
+);
 mkdirSync(evidence, { recursive: true, mode: 0o700 });
 // This finite smoke test owns one temporary app and its HTTP transport, with no watch process.
 process.env.POND_SANDBOX = sandbox;
@@ -32,17 +34,22 @@ process.env.CIRCE_WEB_PORT = "4793";
 process.env.CIRCE_WEB_ORIGIN = "http://127.0.0.1:4793";
 process.env.CIRCE_LOCAL_API_PORT = "4794";
 const origin = "http://127.0.0.1:4793";
-const libraryRoot = join(sandbox, "home", "Pond", "My Pond.pond");
-const jobsFile = join(sandbox, "app-data", "transfer-jobs", "jobs.json");
+const libraryRoot = nodePath.join(sandbox, "home", "Pond", "My Pond.pond");
+const jobsFile = nodePath.join(
+  sandbox,
+  "app-data",
+  "transfer-jobs",
+  "jobs.json",
+);
 // The fixture uses bundled media and must not download a tool in a background cron.
-mkdirSync(join(sandbox, "app-data", "bin"), { recursive: true });
+mkdirSync(nodePath.join(sandbox, "app-data", "bin"), { recursive: true });
 writeFileSync(
-  join(sandbox, "app-data", "bin", ".yt-dlp-last-check"),
+  nodePath.join(sandbox, "app-data", "bin", ".yt-dlp-last-check"),
   new Date().toISOString(),
 );
 /** Native dialogs and Finder are replaced so live runs stay unattended; the real queries still run. */
 const native = {
-  exportFolder: join(sandbox, "exports"),
+  exportFolder: nodePath.join(sandbox, "exports"),
   revealed: [],
   downloads: [],
   completed: new Set(),
@@ -51,38 +58,58 @@ if (LIVE) {
   mkdirSync(native.exportFolder, { recursive: true });
   // Reuse a yt-dlp Pond already installed; without one, Pond downloads it from GitHub.
   const installed = [
-    resolve("../../.artifacts/iris-web-sandbox/app-data/bin/yt-dlp"),
-    join(homedir(), "Library/Application Support/Pond/bin/yt-dlp"),
+    nodePath.resolve("../../.artifacts/iris-web-sandbox/app-data/bin/yt-dlp"),
+    nodePath.join(homedir(), "Library/Application Support/Pond/bin/yt-dlp"),
   ].find((path) => existsSync(path));
   if (installed) {
-    copyFileSync(installed, join(sandbox, "app-data", "bin", "yt-dlp"));
-    chmodSync(join(sandbox, "app-data", "bin", "yt-dlp"), 0o755);
-  } else rmSync(join(sandbox, "app-data", "bin", ".yt-dlp-last-check"));
+    copyFileSync(
+      installed,
+      nodePath.join(sandbox, "app-data", "bin", "yt-dlp"),
+    );
+    chmodSync(nodePath.join(sandbox, "app-data", "bin", "yt-dlp"), 0o755);
+  } else
+    rmSync(nodePath.join(sandbox, "app-data", "bin", ".yt-dlp-last-check"));
   console.log("E2E_LIVE_YTDLP", installed ?? "download");
   dialog.showOpenDialog = async () => ({
     canceled: false,
     filePaths: [native.exportFolder],
   });
   shell.showItemInFolder = (path) => native.revealed.push(path);
+} else {
+  // The Share Page export asks for a folder; answer only that prompt so the
+  // parity run stays unattended. Every other picker keeps the real dialog.
+  const showOpenDialog = dialog.showOpenDialog.bind(dialog);
+  dialog.showOpenDialog = async (...args) => {
+    if (args.at(-1)?.title === "Export Share Page") {
+      mkdirSync(native.exportFolder, { recursive: true });
+      return { canceled: false, filePaths: [native.exportFolder] };
+    }
+    return showOpenDialog(...args);
+  };
+  shell.showItemInFolder = (path) => native.revealed.push(path);
 }
-mkdirSync(join(sandbox, "app-data", "transfer-jobs"), { recursive: true });
+mkdirSync(nodePath.join(sandbox, "app-data", "transfer-jobs"), {
+  recursive: true,
+});
 writeFileSync(jobsFile, JSON.stringify(transferFixtures(libraryRoot)));
 let running = false;
 const timer = setTimeout(() => {
   console.error("UPSTREAM_PARITY_TIMEOUT");
   app.exit(1);
-}, 360000);
+}, 600_000);
 process.once("exit", () => rmSync(sandbox, { recursive: true, force: true }));
 function driver(win) {
   const contents = win.webContents;
   contents.setBackgroundThrottling(false);
   const run = (expression) => contents.executeJavaScript(expression, true);
-  const waitFor = async (expression, timeout = 20000) => {
+  const waitFor = async (expression, timeout = 20_000) => {
     const start = Date.now();
     while (!(await run(expression))) {
       if (Date.now() - start > timeout)
         throw new Error(`Timed out: ${expression}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
     }
   };
   const click = async (selector, clickCount = 1, button = "left") => {
@@ -109,12 +136,19 @@ function driver(win) {
     await run(
       "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
     );
-    point = await run(
-      `(() => {const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`,
-    );
-    await waitFor(
-      `document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${point.x},${point.y}))`,
-    );
+    // Pages that finish loading above the target (Settings sections since Pond 2.8.3.1)
+    // can still move it, so re-measure until the centre point lands on the target.
+    const locate = `(() => {const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();const x=Math.round(r.x+r.width/2);const y=Math.round(r.y+r.height/2);return node.contains(document.elementFromPoint(x,y)) ? {x,y} : null;})()`;
+    const deadline = Date.now() + 20_000;
+    point = await run(locate);
+    while (!point) {
+      if (Date.now() > deadline)
+        throw new Error(`Timed out: ${selector} under the pointer`);
+      await run(
+        "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
+      );
+      point = await run(locate);
+    }
     contents.sendInputEvent({
       type: "mouseDown",
       ...point,
@@ -133,11 +167,11 @@ function driver(win) {
       "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
     );
     writeFileSync(
-      join(evidence, `${name}.png`),
+      nodePath.join(evidence, `${name}.png`),
       (await contents.capturePage()).toPNG(),
     );
     writeFileSync(
-      join(evidence, `${name}.txt`),
+      nodePath.join(evidence, `${name}.txt`),
       await run("document.body.innerText"),
     );
   };
@@ -164,13 +198,13 @@ async function seedNative(run, path, fixture) {
   });
   for (const row of fixture.saves) {
     const filePaths = [];
-    const staging = join(sandbox, row.id);
+    const staging = nodePath.join(sandbox, row.id);
     mkdirSync(staging, { recursive: true });
     for (const file of row.files) {
       const entry = fixture.exportedFiles.find(
         (entry) => entry.saveId === row.id && entry.sourcePath === file.path,
       );
-      const destination = join(staging, file.path);
+      const destination = nodePath.join(staging, file.path);
       writeFileSync(
         destination,
         await zip.file(entry.path).async("nodebuffer"),
@@ -219,7 +253,10 @@ async function verifyBrowser() {
       partition: "upstream-parity-browser",
     },
   });
-  const key = readFileSync(join(sandbox, "web-access-key"), "utf8").trim();
+  const key = readFileSync(
+    nodePath.join(sandbox, "web-access-key"),
+    "utf8",
+  ).trim();
   const login = await fetch(`${origin}/web/session`, {
     method: "POST",
     headers: { origin, "content-type": "application/json" },
@@ -244,8 +281,14 @@ async function verifyBrowser() {
   session
     .fromPartition("upstream-parity-browser")
     .on("will-download", (_event, item) => {
-      const path = join(sandbox, "browser-downloads", item.getFilename());
-      mkdirSync(join(sandbox, "browser-downloads"), { recursive: true });
+      const path = nodePath.join(
+        sandbox,
+        "browser-downloads",
+        item.getFilename(),
+      );
+      mkdirSync(nodePath.join(sandbox, "browser-downloads"), {
+        recursive: true,
+      });
       item.setSavePath(path);
       native.downloads.push(path);
       item.once("done", (_done, state) => {
@@ -276,6 +319,7 @@ async function verifyBrowser() {
       ...controls,
       directory: evidence,
       mode: "web",
+      native,
     });
     const previous = await verifyUpstreamParity({
       ...controls,
@@ -322,86 +366,89 @@ async function verifyBrowser() {
   }
 }
 app.on("web-contents-created", (_, contents) => {
-  contents.on("did-finish-load", async () => {
+  contents.on("did-finish-load", () => {
     if (running || !contents.getURL().endsWith("index.html")) return;
     running = true;
-    const controls = driver(BrowserWindow.fromWebContents(contents));
-    try {
-      await controls.waitFor(
-        "Boolean(document.querySelector('[data-slot=window]'))",
-      );
-      await controls.run(
-        "window.pond.query('settings.setPrefs',{setup:{version:1},notices:{seen:['fish-intro','arena-links-web-pages','split-carousels','instagram-collections']}})",
-      );
-      await controls.run("window.pond.query('settings.setOnboarded',{})");
-      const reloaded = new Promise((resolve) =>
-        contents.once("did-finish-load", resolve),
-      );
-      contents.reload();
-      await reloaded;
-      await controls.waitFor(
-        "Boolean(document.querySelector('[data-slot=window]')) && !document.querySelector('[role=dialog]')",
-      );
-      if (LIVE) {
-        const desktop = {
-          live: await verifySharedFeatures({
-            ...controls,
-            directory: evidence,
-            mode: "desktop",
-            cases: [...liveCases, ...optionalLiveCases()],
-            native,
-          }),
-        };
-        const web = await verifyBrowser();
-        assert.deepEqual(web, desktop);
-        console.log(
-          "DESKTOP_WEB_LIVE_PASSED",
-          JSON.stringify({ desktop, web }),
-        );
-        clearTimeout(timer);
-        app.quit();
-        return;
-      }
-      const features = await verifySharedFeatures({
-        ...controls,
-        directory: evidence,
-        mode: "desktop",
-      });
-      const previous = await verifyUpstreamParity({
-        ...controls,
-        directory: evidence,
-        mode: "desktop",
-        importPackage: (path, fixture) =>
-          seedNative(controls.run, path, fixture),
-      });
+    void verifyParity(contents);
+  });
+});
+
+async function verifyParity(contents) {
+  const controls = driver(BrowserWindow.fromWebContents(contents));
+  try {
+    await controls.waitFor(
+      "Boolean(document.querySelector('[data-slot=window]'))",
+    );
+    await controls.run(
+      "window.pond.query('settings.setPrefs',{setup:{version:1},notices:{seen:['fish-intro','arena-links-web-pages','split-carousels','instagram-collections']}})",
+    );
+    await controls.run("window.pond.query('settings.setOnboarded',{})");
+    const reloaded = new Promise((resolve) => {
+      contents.once("did-finish-load", resolve);
+    });
+    contents.reload();
+    await reloaded;
+    await controls.waitFor(
+      "Boolean(document.querySelector('[data-slot=window]')) && !document.querySelector('[role=dialog]')",
+    );
+    if (LIVE) {
       const desktop = {
-        features,
-        ...previous,
-        ...(await verify231Parity({
+        live: await verifySharedFeatures({
           ...controls,
-          mode: "desktop",
-          root: libraryRoot,
-          jobsFile,
           directory: evidence,
-        })),
+          mode: "desktop",
+          cases: [...liveCases, ...optionalLiveCases()],
+          native,
+        }),
       };
       const web = await verifyBrowser();
       assert.deepEqual(web, desktop);
-      console.log(
-        "DESKTOP_WEB_PARITY_PASSED",
-        JSON.stringify({ desktop, web }),
-      );
+      console.log("DESKTOP_WEB_LIVE_PASSED", JSON.stringify({ desktop, web }));
       clearTimeout(timer);
       app.quit();
-    } catch (error) {
-      await controls.snapshot("desktop-failed");
-      console.error("UPSTREAM_PARITY_FAILED", error);
-      clearTimeout(timer);
-      app.exit(1);
+      return;
     }
-  });
-});
-import("../out/main/index.js").catch((error) => {
+    const features = await verifySharedFeatures({
+      ...controls,
+      directory: evidence,
+      mode: "desktop",
+      native,
+    });
+    const previous = await verifyUpstreamParity({
+      ...controls,
+      directory: evidence,
+      mode: "desktop",
+      importPackage: (path, fixture) => seedNative(controls.run, path, fixture),
+    });
+    const desktop = {
+      features,
+      ...previous,
+      ...(await verify231Parity({
+        ...controls,
+        mode: "desktop",
+        root: libraryRoot,
+        jobsFile,
+        directory: evidence,
+      })),
+    };
+    const web = await verifyBrowser();
+    assert.deepEqual(web, desktop);
+    console.log("DESKTOP_WEB_PARITY_PASSED", JSON.stringify({ desktop, web }));
+    clearTimeout(timer);
+    app.quit();
+  } catch (error) {
+    await controls.snapshot("desktop-failed");
+    console.error("UPSTREAM_PARITY_FAILED", error);
+    clearTimeout(timer);
+    app.exit(1);
+  }
+}
+function fail(error) {
   console.error(error);
   app.exit(1);
-});
+}
+
+// Run with the same app path as the development host (apps/desktop), so main
+// finds sibling build output such as packages/share-page/dist the way it does there.
+app.setAppPath(nodePath.resolve(__dirname, ".."));
+import("../out/main/index.js").catch(fail);

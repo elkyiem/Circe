@@ -49,9 +49,8 @@ export function createWebVideo() {
         const media = await indexedSource(src);
         if (media.saveId !== id)
           throw new WebRequestError("This frame belongs to another Save.", 422);
-        const { savesImportPersistenceQueries } = await import(
-          "../ipc/queries/saves-import-persistence"
-        );
+        const { savesImportPersistenceQueries } =
+          await import("../ipc/queries/saves-import-persistence");
         const result = await withMutationScope(async () => {
           if (expected !== libraryId())
             throw new WebRequestError(

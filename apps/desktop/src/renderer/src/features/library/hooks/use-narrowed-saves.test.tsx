@@ -1,18 +1,13 @@
 import { PrefsSchema } from "@pond/schema";
-import {
-  type LibraryQueryRequest,
-  LibraryQueryRequestSchema,
-} from "@shared/library-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-} from "@tanstack/react-router";
+import { LibraryQueryRequestSchema } from "@shared/library-query";
+import { RouterContextProvider } from "@tanstack/react-router";
 import { act, useEffect, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentLocation, openLibraryAt } from "@/app/test/library-router";
+import type { LibraryTestRouter } from "@/app/test/library-router";
 import { normalise } from "@/features/saves";
-import { rememberListPath } from "@/features/saves/lib/list-path";
 import { followDeparture } from "@/features/saves/lib/save-nav";
 import {
   primarySelection,
@@ -21,7 +16,8 @@ import {
 } from "@/features/saves/navigation";
 import { pool } from "@/features/saves/pool";
 import { clearRecents, useTrackVisit } from "@/features/saves/state/recents";
-import { setAppRouter } from "@/shared/lib/app-router";
+import { pathForLibraryNav } from "@/shared/lib/library-nav";
+import { bridge } from "@/shared/test/pond-bridge";
 import { useNarrowedSaves } from "./use-narrowed-saves";
 
 const SAVE_ID = "recent-save";
@@ -50,9 +46,16 @@ function Collection({ preview }: { preview: boolean }) {
     });
   }, [paging]);
   useEffect(() => {
-    if (!preview || opened) return;
-    if (paging.loading || !paging.filtered.some((save) => save.id === SAVE_ID))
+    if (!preview || opened) {
       return;
+    }
+    if (
+      paging.loading ||
+      !paging.filtered.some((save) => save.id === SAVE_ID)
+    ) {
+      return;
+    }
+    // oxlint-disable-next-line react/set-state-in-effect -- The preview opens a commit after setSource publishes the list, as a real open after the grid renders would.
     setOpened(true);
   }, [opened, paging, preview]);
   return (
@@ -74,10 +77,11 @@ function OpenedSave({ id }: { id: string }) {
 describe("recently added preview", () => {
   let host: HTMLDivElement;
   let root: Root;
+  let router: LibraryTestRouter;
   const cutoffs: Array<number | undefined> = [];
   const prefs = PrefsSchema.parse({});
 
-  beforeEach(() => {
+  beforeEach(async () => {
     cutoffs.length = 0;
     const save = normalise({
       id: SAVE_ID,
@@ -89,23 +93,27 @@ describe("recently added preview", () => {
     });
     if (!save) throw new Error("Invalid fixture");
     pool.upsert(save);
-    rememberListPath("/recently-added");
+    router = await openLibraryAt(
+      `${pathForLibraryNav({ kind: "recentlyAdded" })}?save=${SAVE_ID}`,
+    );
     selection.setCursor(SAVE_ID);
     primarySelection.set(SAVE_ID);
-    vi.stubGlobal("pond", {
-      query: vi.fn(async (name: string, input?: LibraryQueryRequest) => {
-        if (name === "settings.getPrefs") return prefs;
-        if (name === "settings.setPrefs") return { prefs };
-        if (name === "saves.queryPage") {
+    bridge.use({
+      query: {
+        "settings.getPrefs": () => prefs,
+        "settings.setPrefs": () => ({ ok: true, prefs }),
+        "saves.queryPage": (input) => {
           const request = LibraryQueryRequestSchema.parse(input);
           cutoffs.push(request.scope?.savedSince);
           return page();
-        }
-        if (name === "saves.queryIds") return { ids: [SAVE_ID] };
-        if (name === "saves.getMany") return [];
-        return [];
-      }),
-      onSyncAction: () => () => {},
+        },
+        "saves.queryIds": () => ({
+          ids: [SAVE_ID],
+          revision: 1,
+          libraryId: "library",
+        }),
+        "saves.getMany": () => [],
+      },
     });
     host = document.createElement("div");
     document.body.append(host);
@@ -113,6 +121,7 @@ describe("recently added preview", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     host.remove();
     clearRecents();
@@ -120,30 +129,31 @@ describe("recently added preview", () => {
     selection.clear();
     primarySelection.set(null);
     resultNavigation.setSource({ ids: [] });
-    vi.unstubAllGlobals();
   });
 
   it("keeps the open save when a visit is recorded from Recently Added", async () => {
     await act(async () => {
-      root.render(<Collection preview={false} />);
+      root.render(
+        <RouterContextProvider router={router}>
+          <Collection preview={false} />
+        </RouterContextProvider>,
+      );
     });
     await settle(host);
-    const router = createRouter({
-      routeTree: createRootRoute(),
-      history: createMemoryHistory({
-        initialEntries: [`/save/${SAVE_ID}`],
-      }),
-    });
-    setAppRouter(router);
     const cutoff = cutoffs.at(-1);
     expect(cutoff).toEqual(expect.any(Number));
     const queriesBeforeOpen = cutoffs.length;
 
+    vi.useFakeTimers();
     await act(async () => {
-      root.render(<Collection preview />);
+      root.render(
+        <RouterContextProvider router={router}>
+          <Collection preview />
+        </RouterContextProvider>,
+      );
     });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
     });
 
     expect(host.querySelector("[data-ids]")?.getAttribute("data-ids")).toBe(
@@ -152,7 +162,10 @@ describe("recently added preview", () => {
     expect(
       host.querySelector("[data-loading]")?.getAttribute("data-loading"),
     ).toBe("false");
-    expect(router.history.location.pathname).toBe(`/save/${SAVE_ID}`);
+    expect(currentLocation(router)).toMatchObject({
+      pathname: "/recently-added",
+      search: { save: SAVE_ID },
+    });
     expect(cutoffs.slice(queriesBeforeOpen)).toEqual([]);
     expect(new Set(cutoffs)).toEqual(new Set([cutoff]));
   });
@@ -161,7 +174,9 @@ describe("recently added preview", () => {
 async function settle(host: HTMLElement): Promise<void> {
   for (let attempt = 0; attempt < 30; attempt++) {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
     });
     const ids = host.querySelector("[data-ids]")?.getAttribute("data-ids");
     const loading = host

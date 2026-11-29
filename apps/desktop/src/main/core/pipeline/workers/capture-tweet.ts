@@ -1,5 +1,11 @@
 import type { NewSave, Source } from "@pond/schema/db";
-import type { Capture, CaptureMedia, RawJson } from "@pond/schema/raw";
+import type {
+  Capture,
+  CaptureMedia,
+  PostCardArtifactRenderer,
+  PostCardProvenance,
+  RawJson,
+} from "@pond/schema/raw";
 import { QUOTE_DEPTH_CAP } from "@pond/schema/raw";
 import { rendersPostCard } from "@shared/save-file-names";
 import log from "electron-log/main.js";
@@ -7,20 +13,35 @@ import { persistSave } from "../../persist-save";
 import {
   screenshotThreadsDual,
   screenshotTweetDual,
-  type TweetScreenshotResult,
 } from "../../refresh/harvest-window";
+import type { TweetScreenshotResult } from "../../refresh/harvest-window";
 import {
-  type RenderedCard,
   renderBlueskyCardPng,
   renderThreadsCardPng,
   renderTweetCardPng,
 } from "../../render-card";
+import type {
+  PostCardRenderer,
+  RenderedCard,
+  RenderedPostCard,
+} from "../../render-card";
 import { CaptureIncompleteError, TransientError } from "../extractors/errors";
-import { readSave, type WriteFileArgs } from "./apply";
-import {
-  type InlinedAvatars,
-  inlineCaptureAvatars,
-} from "./inline-card-avatars";
+import { readSave } from "./apply";
+import type { WriteFileArgs } from "./apply";
+import { inlineCaptureAvatars } from "./inline-card-avatars";
+import type { InlinedAvatars } from "./inline-card-avatars";
+
+type RenderPostCardPng = (
+  capture: Capture | undefined | null,
+  fallbackAuthor: string | null | undefined,
+  scheme: "light" | "dark",
+) => Promise<RenderedPostCard | null>;
+
+type PostCardScheme = keyof PostCardProvenance;
+type PostCardRenderers = Partial<
+  Record<PostCardScheme, PostCardArtifactRenderer>
+>;
+type StructuredPostCardRenderers = Record<PostCardScheme, PostCardRenderer>;
 
 const TWEET_SCREENSHOT_LIGHT_KIND = "tweet_screenshot_light";
 const TWEET_SCREENSHOT_DARK_KIND = "tweet_screenshot_dark";
@@ -33,6 +54,8 @@ function quoteScreenshotKind(depth: number, scheme: "light" | "dark"): string {
 const CAPTURE_TWEET_VERSION = 13;
 /** A reply image is the reply itself, so a crop that leads with the parent post is stale. */
 const REPLY_CAPTURE_TWEET_VERSION = 14;
+/** 16: Threads cards follow threads.com's post page and shrink to their content. */
+const THREADS_CAPTURE_TWEET_VERSION = 16;
 
 export interface CaptureTweetResult {
   captured: number;
@@ -60,8 +83,9 @@ export interface CaptureTweetSave {
 
 interface PersistSaveOptions {
   actorReason: string;
-  newFiles?: WriteFileArgs[];
-  replaceFilesWithKind?: WriteFileArgs["kind"] | WriteFileArgs["kind"][];
+  newFiles?: Array<WriteFileArgs>;
+  replaceFilesWithKind?: WriteFileArgs["kind"] | Array<WriteFileArgs["kind"]>;
+  writeInfo?: boolean;
 }
 
 export interface CaptureTweetPorts<SaveRow extends CaptureTweetSave> {
@@ -73,9 +97,9 @@ export interface CaptureTweetPorts<SaveRow extends CaptureTweetSave> {
   ): Promise<void>;
   screenshotTweetDual: typeof screenshotTweetDual;
   screenshotThreadsDual: typeof screenshotThreadsDual;
-  renderTweetCardPng: typeof renderTweetCardPng;
-  renderThreadsCardPng: typeof renderThreadsCardPng;
-  renderBlueskyCardPng: typeof renderBlueskyCardPng;
+  renderTweetCardPng: RenderPostCardPng;
+  renderThreadsCardPng: RenderPostCardPng;
+  renderBlueskyCardPng: RenderPostCardPng;
   inlineCaptureAvatars(
     capture: Capture,
     save: SaveRow,
@@ -88,6 +112,9 @@ function readCaptureTweetVersion(rawJson: RawJson | null): number {
 }
 
 function targetCaptureTweetVersion(rawJson: RawJson | null): number {
+  if (rawJson?.capture?.source === "threads") {
+    return THREADS_CAPTURE_TWEET_VERSION;
+  }
   return rawJson?.capture?.replyTo
     ? REPLY_CAPTURE_TWEET_VERSION
     : CAPTURE_TWEET_VERSION;
@@ -184,11 +211,25 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
   }
 
   if (opts?.signal?.aborted) return idle;
-  const rendered = await tryNativeRender(saveId, { ...save, rawJson }, ports);
+  const rendered = await tryStructuredRender(
+    saveId,
+    { ...save, rawJson },
+    ports,
+  );
   if (opts?.signal?.aborted) return idle;
   if (rendered) {
-    await finalizeRawJson(saveId, rawJson, [], { stampVersion: true }, ports);
-    log.info("[pond pipeline:capture-tweet] native card done", { saveId });
+    await finalizeRawJson(
+      saveId,
+      rawJson,
+      [],
+      { stampVersion: true, postCardRenderers: rendered },
+      ports,
+    );
+    log.info("[pond pipeline:capture-tweet] structured card done", {
+      saveId,
+      lightRenderer: rendered.light,
+      darkRenderer: rendered.dark,
+    });
     return {
       captured: 2,
       authWall: false,
@@ -197,10 +238,10 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
     };
   }
 
-  /** Bluesky posts have no live screenshot path; the native card is the only card. */
+  /** Bluesky posts have no live screenshot path; the structured card is the only card. */
   if (opts?.nativeOnly || save.source === "bluesky") {
     log.debug(
-      "[pond pipeline:capture-tweet] native miss, skipping live screenshot",
+      "[pond pipeline:capture-tweet] structured miss, skipping live screenshot",
       saveId,
     );
     return idle;
@@ -208,7 +249,7 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
 
   let captured = 0;
   let authWall = false;
-  const harvested: CaptureMedia[] = [];
+  const harvested: Array<CaptureMedia> = [];
 
   const mainArgs: CaptureVariantsArgs = {
     url: save.url,
@@ -219,6 +260,7 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
     lightFilename: "tweet-light.png",
     darkFilename: "tweet-dark.png",
     harvestMedia: false,
+    primaryPostCard: true,
   };
   if (opts?.signal) mainArgs.signal = opts.signal;
   if (opts?.signal?.aborted) return idle;
@@ -236,7 +278,8 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
     };
   }
 
-  let completed = main.complete;
+  const mainComplete = main.complete;
+  let quoteChainComplete = true;
   let nextUrl = main.quotedUrl ?? quotedUrlFromCapture(rawJson);
   for (let depth = 1; nextUrl && depth <= QUOTE_DEPTH_CAP; depth += 1) {
     if (opts?.signal?.aborted) return idle;
@@ -265,10 +308,10 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
     if (quote.media) harvested.push(...quote.media);
     if (quote.authWall) {
       authWall = true;
-      completed = false;
+      quoteChainComplete = false;
       break;
     }
-    if (!quote.complete) completed = false;
+    if (!quote.complete) quoteChainComplete = false;
     nextUrl = quote.quotedUrl;
   }
 
@@ -276,7 +319,10 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
     saveId,
     rawJson,
     harvested,
-    { stampVersion: completed },
+    {
+      stampVersion: quoteChainComplete,
+      postCardRenderers: main.postCardRenderers,
+    },
     ports,
   );
 
@@ -284,7 +330,8 @@ async function runCaptureTweetWithPorts<SaveRow extends CaptureTweetSave>(
     saveId,
     captured,
     mediaAdded,
-    completed,
+    mainComplete,
+    quoteChainComplete,
   });
   return {
     captured,
@@ -309,13 +356,13 @@ export const runCaptureTweet = createCaptureTweetRunner({
 
 export const runCaptureTweetTask = createCaptureTweetTask(runCaptureTweet);
 
-async function tryNativeRender<SaveRow extends CaptureTweetSave>(
+async function tryStructuredRender<SaveRow extends CaptureTweetSave>(
   saveId: string,
   save: SaveRow,
   ports: CaptureTweetPorts<SaveRow>,
-): Promise<boolean> {
+): Promise<StructuredPostCardRenderers | null> {
   const capture = save.rawJson?.capture ?? null;
-  if (!capture) return false;
+  if (!capture) return null;
   const inlined = await ports.inlineCaptureAvatars(capture, save);
   const render =
     save.source === "threads"
@@ -324,9 +371,9 @@ async function tryNativeRender<SaveRow extends CaptureTweetSave>(
         ? ports.renderBlueskyCardPng
         : ports.renderTweetCardPng;
   const light = await render(inlined.capture, save.author, "light");
-  if (!light) return false;
+  if (!light) return null;
   const dark = await render(inlined.capture, save.author, "dark");
-  if (!dark) return false;
+  if (!dark) return null;
   await writeCardPng(
     saveId,
     TWEET_SCREENSHOT_LIGHT_KIND,
@@ -347,9 +394,12 @@ async function tryNativeRender<SaveRow extends CaptureTweetSave>(
       filename: inlined.avatarFile.filename,
       bytes: Buffer.from(inlined.avatarFile.bytes),
     };
-    if (inlined.avatarFile.mimeType)
+    if (inlined.avatarFile.mimeType) {
       avatar.mimeType = inlined.avatarFile.mimeType;
-    if (inlined.avatarSourceUrl) avatar.sourceUrl = inlined.avatarSourceUrl;
+    }
+    if (inlined.avatarSourceUrl) {
+      avatar.sourceUrl = inlined.avatarSourceUrl;
+    }
     try {
       await ports.persistSave(
         saveId,
@@ -359,15 +409,15 @@ async function tryNativeRender<SaveRow extends CaptureTweetSave>(
           newFiles: [avatar],
         },
       );
-    } catch (err) {
+    } catch (error) {
       log.warn(
         "[pond pipeline:capture-tweet] avatar persist failed",
         saveId,
-        err,
+        error,
       );
     }
   }
-  return true;
+  return { light: light.renderer, dark: dark.renderer };
 }
 
 async function writeCardPng(
@@ -408,6 +458,7 @@ interface CaptureVariantsArgs {
   darkFilename: string;
   harvestMedia: boolean;
   persistScreenshots?: boolean;
+  primaryPostCard?: boolean;
   signal?: AbortSignal;
 }
 
@@ -416,9 +467,10 @@ interface CaptureVariantsResult {
   complete: boolean;
   authWall: boolean;
   quotedUrl?: string;
-  media?: CaptureMedia[];
+  media?: Array<CaptureMedia>;
   page?: Capture;
   failureReason?: TweetScreenshotResult["reason"];
+  postCardRenderers?: PostCardRenderers;
 }
 
 async function captureVariants<SaveRow extends CaptureTweetSave>(
@@ -430,6 +482,7 @@ async function captureVariants<SaveRow extends CaptureTweetSave>(
   let authWall = false;
   let lightOk = false;
   let darkOk = false;
+  const postCardRenderers: PostCardRenderers = {};
 
   if (args.signal?.aborted) {
     return { captured: 0, complete: false, authWall: false };
@@ -457,6 +510,7 @@ async function captureVariants<SaveRow extends CaptureTweetSave>(
         ports,
       );
       captured += 1;
+      if (args.primaryPostCard) postCardRenderers.light = "screenshot";
     }
     lightOk = true;
   } else if (light.reason === "auth_required") {
@@ -474,6 +528,7 @@ async function captureVariants<SaveRow extends CaptureTweetSave>(
         ports,
       );
       captured += 1;
+      if (args.primaryPostCard) postCardRenderers.dark = "screenshot";
     }
     darkOk = true;
   } else if (dark.reason === "auth_required") {
@@ -490,6 +545,9 @@ async function captureVariants<SaveRow extends CaptureTweetSave>(
   };
   if (quotedUrl) result.quotedUrl = quotedUrl;
   if (media) result.media = media;
+  if (postCardRenderers.light || postCardRenderers.dark) {
+    result.postCardRenderers = postCardRenderers;
+  }
   if (dual.page) result.page = dual.page;
   const variantFailureReason =
     args.harvestMedia && !dual.page && (light.ok || dark.ok)
@@ -540,11 +598,54 @@ async function writeScreenshot(
   );
 }
 
+function mergePostCardProvenance(
+  rawJson: RawJson,
+  renderers: PostCardRenderers | undefined,
+): boolean {
+  if (!renderers) return false;
+  const version = targetCaptureTweetVersion(rawJson);
+  const provenance = { ...rawJson.postCardProvenance };
+  let changed = false;
+  for (const scheme of ["light", "dark"] as const) {
+    const renderer = renderers[scheme];
+    if (!renderer) continue;
+    const existing = provenance[scheme];
+    if (
+      existing?.renderer === renderer &&
+      existing.captureTweetVersion === version
+    ) {
+      continue;
+    }
+    provenance[scheme] = { renderer, captureTweetVersion: version };
+    changed = true;
+  }
+  if (changed) rawJson.postCardProvenance = provenance;
+  if (
+    Object.values(renderers).some(
+      (renderer) => renderer === "xeet" || renderer === "react",
+    ) &&
+    rawJson.postCardRepair
+  ) {
+    delete rawJson.postCardRepair;
+    changed = true;
+  }
+  return changed;
+}
+
+function hasCurrentPostCardProvenance(rawJson: RawJson): boolean {
+  const version = targetCaptureTweetVersion(rawJson);
+  return (["light", "dark"] as const).every(
+    (scheme) =>
+      (rawJson.postCardProvenance?.[scheme]?.captureTweetVersion ?? 0) >=
+      version,
+  );
+}
+
 async function finalizeRawJson<SaveRow extends CaptureTweetSave>(
   saveId: string,
   stored: RawJson | null,
-  harvested: CaptureMedia[],
-  opts: { stampVersion: boolean },
+  harvested: Array<CaptureMedia>,
+  opts: { stampVersion: boolean; postCardRenderers?: PostCardRenderers },
   ports: CaptureTweetPorts<SaveRow>,
 ): Promise<boolean> {
   if (!stored) return false;
@@ -562,18 +663,26 @@ async function finalizeRawJson<SaveRow extends CaptureTweetSave>(
   }
   if (mediaAdded) rawJson.capture.media = existing;
 
-  const willStamp = opts.stampVersion && isCaptureTweetStale(rawJson);
+  const provenanceChanged = mergePostCardProvenance(
+    rawJson,
+    opts.postCardRenderers,
+  );
+  const willStamp =
+    opts.stampVersion &&
+    hasCurrentPostCardProvenance(rawJson) &&
+    isCaptureTweetStale(rawJson);
   if (willStamp) {
     rawJson.captureTweetVersion = targetCaptureTweetVersion(rawJson);
   }
 
-  if (!mediaAdded && !willStamp) return mediaAdded;
+  if (!mediaAdded && !willStamp && !provenanceChanged) return mediaAdded;
 
   await ports.persistSave(
     saveId,
     { rawJson },
     {
       actorReason: "pipeline:capture-tweet:quote-merge",
+      writeInfo: true,
     },
   );
   return mediaAdded;

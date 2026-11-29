@@ -8,6 +8,7 @@ import { CosmosTileExtractor } from "./sources/cosmos";
 import { DribbbleShotExtractor } from "./sources/dribbble";
 import { GitHubRepoExtractor } from "./sources/github";
 import { InstagramPostExtractor } from "./sources/instagram";
+import { LinkedInPostExtractor } from "./sources/linkedin";
 import { MarkedRefExtractor } from "./sources/marked";
 import { PinterestPinExtractor } from "./sources/pinterest";
 import { RedditPostExtractor } from "./sources/reddit";
@@ -42,6 +43,7 @@ const EXTRACTORS = {
   unsplash: new UnsplashAssetExtractor(),
   bluesky: new BlueskyPostExtractor(),
   marked: new MarkedRefExtractor(),
+  linkedin: new LinkedInPostExtractor(),
   mymind: null,
 } as const satisfies Record<ExternalSource, Extractor | null>;
 
@@ -58,7 +60,7 @@ const WEB_EXTRACTOR: Extractor = {
   },
 };
 
-export const EXTRACTOR_LIST: readonly Extractor[] = Object.values(
+export const EXTRACTOR_LIST: ReadonlyArray<Extractor> = Object.values(
   EXTRACTORS,
 ).filter((extractor) => extractor !== null);
 

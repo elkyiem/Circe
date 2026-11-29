@@ -1,4 +1,5 @@
-import { type SaveFile, type Source, saves } from "@pond/schema/db";
+import { saves } from "@pond/schema/db";
+import type { SaveFile, Source } from "@pond/schema/db";
 import { EXTERNAL_SOURCE_IDS } from "@pond/schema/sources";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import log from "electron-log/main.js";
@@ -7,20 +8,22 @@ import { canSplitFiles } from "../../shared/save-slides";
 import type { SplitAllProgress } from "../../shared/saves-mutation-contracts";
 import { getDb } from "../db";
 import { libraryId } from "../paths";
+import { resolveImage } from "./download-prefs";
 import { getDownloadConfig } from "./prefs";
-import { type SplitSaveResult, splitSave } from "./split-save";
+import { splitSave } from "./split-save";
+import type { SplitSaveResult } from "./split-save";
 
 export interface SplitCandidate {
   id: string;
   source: Source;
-  files: SaveFile[];
+  files: Array<SaveFile>;
 }
 
 export interface SplitAllRuntime {
   /** Complete saves outside Trash with more than one original file, by ID after `after`. */
-  page(after: string | null, limit: number): Promise<SplitCandidate[]>;
-  /** Sources whose own Split Into Saves setting is off. */
-  optedOut(): Promise<ReadonlySet<Source>>;
+  page(after: string | null, limit: number): Promise<Array<SplitCandidate>>;
+  /** Fewest images or videos a save from each source needs; null where the source's own Split Into Saves setting is off. */
+  minMedia(): Promise<(source: Source) => number | null>;
   split(id: string): Promise<SplitSaveResult>;
   library(): string;
   pause(): Promise<void>;
@@ -62,17 +65,24 @@ const runtime: SplitAllRuntime = {
       .limit(limit)
       .all();
   },
-  async optedOut() {
-    const { imageSources } = await getDownloadConfig();
-    return new Set(
+  async minMedia() {
+    const { imageDownload, imageSources } = await getDownloadConfig();
+    const optedOut: ReadonlySet<Source> = new Set(
       EXTERNAL_SOURCE_IDS.filter(
         (source) => imageSources[source]?.splitPosts === false,
       ),
     );
+    return (source) =>
+      optedOut.has(source)
+        ? null
+        : resolveImage(imageDownload, imageSources, source).splitMinMedia;
   },
   split: (id) => splitSave(id, "user"),
   library: libraryId,
-  pause: () => new Promise((resolve) => setTimeout(resolve, BATCH_PAUSE_MS)),
+  pause: () =>
+    new Promise((resolve) => {
+      setTimeout(resolve, BATCH_PAUSE_MS);
+    }),
 };
 
 let status: SplitAllProgress = IDLE;
@@ -80,14 +90,16 @@ let status: SplitAllProgress = IDLE;
 /** Splitting leaves one slide per save, so a rerun after a quit only finds the saves still left. */
 export async function splittableIds(
   dependencies: SplitAllRuntime,
-): Promise<string[]> {
-  const skip = await dependencies.optedOut();
-  const ids: string[] = [];
+): Promise<Array<string>> {
+  const minMedia = await dependencies.minMedia();
+  const ids: Array<string> = [];
   let after: string | null = null;
   for (;;) {
     const rows = await dependencies.page(after, PAGE_SIZE);
-    for (const row of rows)
-      if (!skip.has(row.source) && canSplitFiles(row.files)) ids.push(row.id);
+    for (const row of rows) {
+      const min = minMedia(row.source);
+      if (min !== null && canSplitFiles(row.files, min)) ids.push(row.id);
+    }
     const last = rows.at(-1);
     if (!last || rows.length < PAGE_SIZE) return ids;
     after = last.id;
@@ -105,13 +117,14 @@ export async function runSplitAll(
   for (let start = 0; start < ids.length; start += BATCH_SIZE) {
     if (dependencies.library() !== library) break;
     for (const id of ids.slice(start, start + BATCH_SIZE)) {
-      const result = await dependencies.split(id).catch((err) => {
-        log.warn("[pond split] split all skipped a save", id, err);
+      const result = await dependencies.split(id).catch((cause: unknown) => {
+        log.warn("[pond split] split all skipped a save", id, cause);
         return null;
       });
       progress.processed += 1;
-      if (!result) progress.failed += 1;
-      else if (result.ok) {
+      if (!result) {
+        progress.failed += 1;
+      } else if (result.ok) {
         progress.split += 1;
         progress.created += result.created.length;
       }
@@ -143,8 +156,8 @@ export function startSplitAll(
     .then((final) => {
       status = final;
     })
-    .catch((err) => {
-      log.warn("[pond split] split all stopped", err);
+    .catch((cause: unknown) => {
+      log.warn("[pond split] split all stopped", cause);
       status = { ...status, running: false };
     });
   return splitAllStatus();

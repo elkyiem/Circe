@@ -1,9 +1,6 @@
 import { z } from "zod";
-import {
-  isUnreachable,
-  type NativeUnreachable,
-  nativeCall,
-} from "@/utils/native";
+import { isUnreachable, nativeCall } from "@/utils/native";
+import type { NativeUnreachable } from "@/utils/native";
 import { themeVarsSchema } from "@/utils/theme";
 
 const libraryInfoSchema = z.object({
@@ -28,7 +25,7 @@ export const OFFLINE: ProbeResult = { state: "offline", reason: "offline" };
 export async function probe(): Promise<ProbeResult> {
   const result = await nativeCall({ type: "library.info" });
   if (!result.ok) {
-    if (result.error.startsWith("iris_"))
+    if (result.error.startsWith("iris_")) {
       return {
         state: "offline",
         reason: "offline",
@@ -42,11 +39,14 @@ export async function probe(): Promise<ProbeResult> {
                 ? "The Circé host opened another Library. Open Connection to pair with it."
                 : "Your Circé connection expired or was revoked. Open Connection to pair again.",
       };
-    if (isUnreachable(result.error))
+    }
+    if (isUnreachable(result.error)) {
       return { state: "offline", reason: result.error };
+    }
     /** Pond answered but rejected the request, so it's older than this extension. */
-    if (result.error === "invalid")
+    if (result.error === "invalid") {
       return { state: "offline", reason: "incompatible" };
+    }
     return OFFLINE;
   }
   const library = libraryInfoSchema.safeParse(result.data);

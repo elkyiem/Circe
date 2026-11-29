@@ -1,7 +1,9 @@
+import type { Dirent } from "node:fs";
 import { readdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import log from "electron-log/main.js";
 import pLimit from "p-limit";
+import { isLibrarySidecar } from "../lib/library-sidecars";
 import { createMemoCache } from "../lib/memo-cache";
 import { resolvePaths } from "../paths";
 import { libraryAccess } from "./library-access";
@@ -47,6 +49,15 @@ let snapshotCache: {
   key: string;
   value: ReturnType<typeof createMemoCache<StorageSnapshot>>;
 } | null = null;
+
+/** Clearing a cache changes the totals at once, so the next snapshot must not reuse the last one. */
+export function invalidateStorageSnapshot(): void {
+  snapshotCache?.value.invalidate();
+}
+
+export function measureDirectory(dir: string): Promise<number> {
+  return sumDirSizes(dir);
+}
 
 export async function getStorageSnapshot(): Promise<StorageSnapshot> {
   return libraryAccess.run(async () => {
@@ -114,16 +125,16 @@ async function computeLibraryBreakdown(
     other: 0,
   };
 
-  let entries: { name: string; isDir: boolean; abs: string }[];
+  let entries: Array<{ name: string; isDir: boolean; abs: string }>;
   try {
     const dirents = await readdir(root, { withFileTypes: true });
-    entries = dirents.map((d) => ({
-      name: d.name,
-      isDir: d.isDirectory(),
-      abs: join(root, d.name),
-    }));
-  } catch (err) {
-    log.warn("[pond storage-stats] failed to read library root", err);
+    entries = dirents.flatMap((d) =>
+      isLibrarySidecar(d.name)
+        ? []
+        : [{ name: d.name, isDir: d.isDirectory(), abs: join(root, d.name) }],
+    );
+  } catch (error) {
+    log.warn("[pond storage-stats] failed to read library root", error);
     return { ...buckets, total: 0 };
   }
 
@@ -167,8 +178,8 @@ async function getDeviceDiskInfo(path: string): Promise<DeviceDiskInfo> {
       freeBytes: Number.isFinite(freeBytes) ? freeBytes : 0,
       usedByOthers: 0,
     };
-  } catch (err) {
-    log.warn("[pond storage-stats] statfs failed", err);
+  } catch (error) {
+    log.warn("[pond storage-stats] statfs failed", error);
     return { totalBytes: 0, freeBytes: 0, usedByOthers: 0 };
   }
 }
@@ -179,8 +190,8 @@ async function indexDbSize(dbPath: string): Promise<number> {
       [dbPath, `${dbPath}-wal`, `${dbPath}-shm`].map(safeFileSize),
     );
     return sizes.reduce((sum, size) => sum + size, 0);
-  } catch (err) {
-    log.warn("[pond storage-stats] failed to stat indexDb", err);
+  } catch (error) {
+    log.warn("[pond storage-stats] failed to stat indexDb", error);
     return 0;
   }
 }
@@ -189,16 +200,16 @@ async function indexDbSize(dbPath: string): Promise<number> {
 const fsLimit = pLimit(8);
 
 async function sumDirSizes(dir: string): Promise<number> {
-  let dirents: import("node:fs").Dirent[];
+  let dirents: Array<Dirent>;
   try {
     dirents = await fsLimit(() => readdir(dir, { withFileTypes: true }));
-  } catch (err) {
-    log.debug("[pond storage-stats] readdir failed", dir, err);
+  } catch (error) {
+    log.debug("[pond storage-stats] readdir failed", dir, error);
     return 0;
   }
   const sizes = await Promise.all(
     dirents.map((entry) => {
-      if (entry.isSymbolicLink()) return 0;
+      if (isLibrarySidecar(entry.name) || entry.isSymbolicLink()) return 0;
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) return sumDirSizes(abs);
       if (entry.isFile()) return safeFileSize(abs);

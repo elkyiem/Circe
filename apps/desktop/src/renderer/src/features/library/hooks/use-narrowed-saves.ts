@@ -1,17 +1,29 @@
 import { splitPostPredicate } from "@pond/schema/filters/fields";
 import type { LibraryQueryRequest } from "@shared/library-query";
 import { recentlyAddedSince } from "@shared/recently-added";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { searchViewFor } from "@/features/library/lib/search-view";
 import { combineQueries } from "@/features/library/lib/smart-folders";
+import { createRowJoiner } from "@/features/library/lib/stable-rows";
 import {
   useFolderMemberships,
   useFolders,
 } from "@/features/library/state/folders";
 import { useLibraryNav } from "@/features/library/state/library-chrome";
 import {
+  cachedQueryPage,
   createQuerySession,
-  type QuerySessionState,
+} from "@/features/library/state/query-session";
+import type {
+  QuerySessionRuntime,
+  QuerySessionState,
 } from "@/features/library/state/query-session";
 import {
   activateFolderPresentation,
@@ -25,7 +37,7 @@ import {
 } from "@/features/library/state/view-store";
 import type { SaveListMode } from "@/features/saves";
 import { descendantFolderIds, useRecents } from "@/features/saves";
-import { reloadSaves, useSaves } from "@/features/saves/pool";
+import { ensureSaves, reloadSaves, useSaves } from "@/features/saves/pool";
 import {
   syncDepartingSaveIds,
   useTagPickerIds,
@@ -34,20 +46,33 @@ import type { Save } from "@/features/saves/types";
 import { keywordScopesFromPrefs, useRetrievalOverlay } from "@/features/search";
 import { useStableStrings } from "@/shared/hooks/use-stable-array";
 import { inboxScope } from "@/shared/lib/library-nav";
+import type { LibraryNav } from "@/shared/lib/library-nav";
+import { onSyncRefetch } from "@/shared/lib/sync-refetch";
 import { usePrefs } from "@/shared/state/prefs";
 import { useRetainedTagPickerSaves } from "./retain-tag-picker-saves";
 
 /** Long enough to span a pause between keystrokes, so results swap once typing stops. */
 const KEYWORD_DEBOUNCE_MS = 250;
 const NO_PINS: ReadonlyArray<string> = [];
+/** Results depend on Save rows, folder membership, the folder tree, and tag names. */
+const LIBRARY_PAGE_MODELS = ["save", "save_folder", "folder", "tag"] as const;
+
+const ALL: LibraryNav = { kind: "all" };
+
+const runtime: QuerySessionRuntime = {
+  page: (request) => window.pond.query("saves.queryPage", request),
+  ids: (request) => window.pond.query("saves.queryIds", request),
+  refresh: reloadSaves,
+  ensure: ensureSaves,
+};
 
 export function useNarrowedSaves(mode: SaveListMode, sourceFilter: string) {
   const saves = useSaves();
   const recents = useRecents();
   const query = useEffectiveFilterQuery();
   const keywords = useSearchText();
-  const nav = useLibraryNav();
-  const searchScope = useSearchScope(searchViewFor(mode, nav));
+  const nav = useLibraryNav() ?? ALL;
+  const searchScope = useSearchScope(searchViewFor(nav));
   const sortKey = useSortKey();
   const sortDir = useSortDir();
   const randomSeed = useRandomSeed();
@@ -73,11 +98,12 @@ export function useNarrowedSaves(mode: SaveListMode, sourceFilter: string) {
   if (recentlyAdded && addedSince === null) setAddedSince(recentlyAddedSince());
   else if (!recentlyAdded && addedSince !== null) setAddedSince(null);
   useEffect(() => {
-    if (viewsReady)
+    if (viewsReady) {
       activateFolderPresentation(
         folderId,
         folderId ? folderViews[folderId] : undefined,
       );
+    }
   }, [folderId, folderViews, viewsReady]);
   const request = useMemo<LibraryQueryRequest>(
     () => ({
@@ -139,21 +165,12 @@ export function useNarrowedSaves(mode: SaveListMode, sourceFilter: string) {
       addedSince,
     ],
   );
-  const [state, setState] = useState<QuerySessionState>({
-    page: null,
+  const [state, setState] = useState<QuerySessionState>(() => ({
+    page: cachedQueryPage(runtime, request),
     loading: true,
     error: null,
-  });
-  const [session] = useState(() =>
-    createQuerySession(
-      {
-        page: (request) => window.pond.query("saves.queryPage", request),
-        ids: (request) => window.pond.query("saves.queryIds", request),
-        refresh: reloadSaves,
-      },
-      setState,
-    ),
-  );
+  }));
+  const [session] = useState(() => createQuerySession(runtime, setState));
   useEffect(() => {
     const retyped = session.setRequest(request);
     const timer = setTimeout(
@@ -167,25 +184,21 @@ export function useNarrowedSaves(mode: SaveListMode, sourceFilter: string) {
       session.cancel();
     };
   }, [request, session]);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = window.pond.onSyncAction(() => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void session.load();
-      }, 100);
-    });
-    return () => {
-      unsubscribe();
-      clearTimeout(timer);
-    };
-  }, [session]);
+  useEffect(
+    () =>
+      onSyncRefetch({
+        models: LIBRARY_PAGE_MODELS,
+        delayMs: 100,
+        run: () => session.reload(),
+      }),
+    [session],
+  );
   const manualOrder = folderId ? folderViews[folderId]?.manualOrder : undefined;
   const previousOrder = useRef(manualOrder);
   useEffect(() => {
-    if (previousOrder.current !== manualOrder && sortKey === "manual")
+    if (previousOrder.current !== manualOrder && sortKey === "manual") {
       void session.load();
+    }
     previousOrder.current = manualOrder;
   }, [manualOrder, sortKey, session]);
   const pinScope = request.orderFolderId;
@@ -195,32 +208,36 @@ export function useNarrowedSaves(mode: SaveListMode, sourceFilter: string) {
   const previousPins = useRef({ scope: pinScope, ids: pinnedIds });
   useEffect(() => {
     const previous = previousPins.current;
-    if (previous.scope === pinScope && previous.ids !== pinnedIds)
+    if (previous.scope === pinScope && previous.ids !== pinnedIds) {
       void session.load();
+    }
     previousPins.current = { scope: pinScope, ids: pinnedIds };
   }, [pinScope, pinnedIds, session]);
   const { page, loading, error } = state;
+  const [joinRows] = useState(createRowJoiner);
   const filtered = useMemo(() => {
-    const rows: Save[] = [];
+    const listed: Array<Save> = [];
     const byId = new Map(saves.map((save) => [save.id, save]));
     for (const id of page?.ids ?? []) {
       const save = byId.get(id);
-      if (save) rows.push({ ...save, folderIds: memberships[id] ?? [] });
+      if (save) listed.push(save);
     }
     if (mode === "recents") {
       const order = new Map(
         recents.map((entry, index) => [entry.saveId, index]),
       );
-      rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      listed.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     }
-    return rows;
-  }, [page, saves, memberships, mode, recents]);
+    return joinRows(listed, memberships);
+  }, [page, saves, memberships, mode, recents, joinRows]);
   const ranked = useRetrievalOverlay(filtered, request);
   const heldIds = useTagPickerIds();
   const retained = useRetainedTagPickerSaves(ranked, heldIds);
   const departedKey = retained.departedIds.join("\0");
   const departedRef = useRef(retained.departedIds);
-  departedRef.current = retained.departedIds;
+  useLayoutEffect(() => {
+    departedRef.current = retained.departedIds;
+  });
   useEffect(() => {
     const ids = departedKey.length === 0 ? [] : departedKey.split("\0");
     syncDepartingSaveIds(ids);

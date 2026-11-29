@@ -1,6 +1,6 @@
 import {
   IconArchive,
-  IconArrowRotateClockwise,
+  IconArrowRotateAnticlockwise,
   IconArrowsExpandDiagonal,
   IconClipboardArrowIn,
   IconContrast,
@@ -21,6 +21,7 @@ import {
 import { splitPostKey } from "@pond/schema/filters/fields";
 import type { MenuItemSpec } from "@pond/ui";
 import { createElement } from "react";
+import { groupSaves } from "@/features/saves/lib/group-saves";
 import { saveLibraryBridge } from "@/features/saves/lib/library-bridge";
 import { deriveTypeKind } from "@/features/saves/lib/media/units";
 import { buildPondUrl } from "@/features/saves/lib/media/url";
@@ -38,7 +39,7 @@ import { getPrefsSnapshot, savePrefsSection } from "@/shared/state/prefs";
 import { glyph } from "./shared";
 import type { SaveMenuContext } from "./types";
 
-function buildThumbnailBackgroundItems(): MenuItemSpec[] {
+function buildThumbnailBackgroundItems(): Array<MenuItemSpec> {
   const thumbnailBackground =
     getPrefsSnapshot()?.viewer?.thumbnailBackground ?? "none";
   return (
@@ -58,7 +59,7 @@ function buildThumbnailBackgroundItems(): MenuItemSpec[] {
         width: 14,
         height: 14,
         border: "1px solid currentColor",
-        borderRadius: 3,
+        borderRadius: 4,
         background:
           value === "grid"
             ? "conic-gradient(#b6b6b6 25%, #fff 0 50%, #b6b6b6 0 75%, #fff 0) 0 0 / 6px 6px"
@@ -76,7 +77,7 @@ function buildThumbnailBackgroundItems(): MenuItemSpec[] {
 
 export function buildViewerDisplayItems(
   context: SaveMenuContext,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   const visible =
     context.opened &&
     !context.batch &&
@@ -118,11 +119,11 @@ function removeVideoTitle(removed: number): string {
 }
 
 export interface DetailMenuItems {
-  file: MenuItemSpec[];
-  media: MenuItemSpec[];
-  organization: MenuItemSpec[];
-  source: MenuItemSpec[];
-  thumbnail: MenuItemSpec[];
+  file: Array<MenuItemSpec>;
+  media: Array<MenuItemSpec>;
+  organization: Array<MenuItemSpec>;
+  source: Array<MenuItemSpec>;
+  thumbnail: Array<MenuItemSpec>;
 }
 
 export function buildDetailItems({
@@ -140,6 +141,7 @@ export function buildDetailItems({
   canViewThumbnail,
   hasUrl,
   archivable,
+  canGroup,
   canSplit,
 }: SaveMenuContext): DetailMenuItems {
   const post = batch ? null : splitPostKey(save);
@@ -149,13 +151,21 @@ export function buildDetailItems({
         label: "Find Duplicates",
         icon: glyph(IconCopy),
         hidden: batch,
-        onClick: () => saveLibraryBridge.openDuplicateReview(save.id),
+        onClick: () =>
+          saveLibraryBridge.openDuplicateReview({ saveId: save.id }),
       },
       {
         label: "Merge Duplicates",
         icon: glyph(IconMerge),
         hidden: batch,
-        onClick: () => saveLibraryBridge.openDuplicateReview(save.id),
+        onClick: () =>
+          saveLibraryBridge.openDuplicateReview({ saveId: save.id }),
+      },
+      {
+        label: "Group Saves",
+        icon: glyph(IconGroup),
+        hidden: !canGroup,
+        onClick: () => void groupSaves(ids),
       },
       {
         label: "Split Into Saves",
@@ -169,8 +179,7 @@ export function buildDetailItems({
         icon: glyph(IconGroup),
         hidden: !post,
         onClick: () => {
-          if (post)
-            saveLibraryBridge.showPost({ key: post, title: save.title ?? "" });
+          if (post) saveLibraryBridge.showPost(post);
         },
       },
     ],
@@ -192,7 +201,7 @@ export function buildDetailItems({
       },
       {
         label: "Reset Loop Range",
-        icon: glyph(IconArrowRotateClockwise),
+        icon: glyph(IconArrowRotateAnticlockwise),
         hidden: !opened || !isGif,
         onClick: () => {
           const file = save.files[fileIndex ?? 0] ?? save.files[0];
@@ -220,11 +229,12 @@ export function buildDetailItems({
               frameIndex: Number.isFinite(frameIndex) ? frameIndex : 0,
             })
             .then((result) => {
-              if (!result.ok)
+              if (!result.ok) {
                 notify({
                   id: "gif-thumb",
                   title: "Couldn't set the current frame as thumbnail",
                 });
+              }
             });
         },
       },
@@ -236,11 +246,12 @@ export function buildDetailItems({
           void window.pond
             .query("saves.loadSubtitles", { id: save.id })
             .then((result) => {
-              if (!result.ok && result.reason !== "cancelled")
+              if (!result.ok && result.reason !== "cancelled") {
                 notify({
                   id: "subtitles",
                   title: "Couldn't load subtitles",
                 });
+              }
             });
         },
       },
@@ -318,7 +329,7 @@ export function buildDetailItems({
     source: [
       {
         label: "Refresh from Source",
-        icon: glyph(IconArrowRotateClockwise),
+        icon: glyph(IconRefresh),
         hidden: !hasUrl,
         shortcut: shortcutGlyphs("save.refresh"),
         onClick: () => {
@@ -375,7 +386,7 @@ export function buildDetailItems({
           void window.pond
             .query("saves.setThumbnailFromClipboard", { id: save.id })
             .then((result) => {
-              if (!result.ok)
+              if (!result.ok) {
                 notify({
                   id: "thumbnail-clipboard",
                   title: "Couldn't set the thumbnail",
@@ -384,6 +395,7 @@ export function buildDetailItems({
                       ? "No image found on the clipboard."
                       : result.error,
                 });
+              }
             });
         },
       },

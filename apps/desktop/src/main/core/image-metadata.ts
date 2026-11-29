@@ -73,8 +73,10 @@ function entryValue(reader: TiffReader, entry: number): ExifValue {
   const type = uint16(reader, entry + 2);
   const count = uint32(reader, entry + 4);
   const offset = valueOffset(reader, entry, type, count);
-  if (offset === null) return null;
-  if (type === 2)
+  if (offset === null) {
+    return null;
+  }
+  if (type === 2) {
     return {
       kind: "text",
       value: reader.bytes
@@ -82,9 +84,16 @@ function entryValue(reader: TiffReader, entry: number): ExifValue {
         .replace(/\0+$/, "")
         .trim(),
     };
-  if (type === 3) return { kind: "number", value: uint16(reader, offset) };
-  if (type === 4) return { kind: "number", value: uint32(reader, offset) };
-  if (type === 9) return { kind: "number", value: int32(reader, offset) };
+  }
+  if (type === 3) {
+    return { kind: "number", value: uint16(reader, offset) };
+  }
+  if (type === 4) {
+    return { kind: "number", value: uint32(reader, offset) };
+  }
+  if (type === 9) {
+    return { kind: "number", value: int32(reader, offset) };
+  }
   if (type === 5) {
     const denominator = uint32(reader, offset + 4);
     return denominator
@@ -167,31 +176,109 @@ export function parseExif(exif: Buffer | undefined): ImageMetadata {
   };
   if (uint16(reader, base + 2) !== 42) return {};
   const primary = readIfd(reader, uint32(reader, base + 4));
-  const exifPointer = number(primary, 0x8769);
-  const details = exifPointer ? readIfd(reader, exifPointer) : new Map();
-  const exposure = number(details, 0x829a);
-  const colorCode = number(details, 0xa001);
+  const exifPointer = number(primary, 0x87_69);
+  const details = exifPointer
+    ? readIfd(reader, exifPointer)
+    : new Map<number, { entry: number; value: ExifValue }>();
+  const exposure = number(details, 0x82_9a);
+  const colorCode = number(details, 0xa0_01);
   return {
-    cameraMake: text(primary, 0x010f),
-    cameraModel: text(primary, 0x0110),
-    lensModel: text(details, 0xa434),
-    focalLength: number(details, 0x920a),
-    aperture: number(details, 0x829d),
+    cameraMake: text(primary, 0x01_0f),
+    cameraModel: text(primary, 0x01_10),
+    lensModel: text(details, 0xa4_34),
+    focalLength: number(details, 0x92_0a),
+    aperture: number(details, 0x82_9d),
     exposureTime:
       exposure && exposure > 0
         ? exposure < 1
           ? `1/${Math.round(1 / exposure)}`
           : `${exposure}`
         : undefined,
-    iso: number(details, 0x8827),
-    takenAt: exifDate(text(details, 0x9003)) ?? exifDate(text(primary, 0x0132)),
+    iso: number(details, 0x88_27),
+    takenAt:
+      exifDate(text(details, 0x90_03)) ?? exifDate(text(primary, 0x01_32)),
     colorSpace:
       colorCode === 1
         ? "sRGB"
-        : colorCode === 0xffff
+        : colorCode === 0xff_ff
           ? "Uncalibrated"
           : undefined,
   };
+}
+
+const PHOTOSHOP_HEADER = "Photoshop 3.0\u0000";
+const IPTC_RESOURCE_ID = 0x04_04;
+/** IPTC IIM caps a keyword at 64 octets. */
+const MAX_KEYWORD_BYTES = 64;
+
+/** TIFF stores raw IIM datasets; JPEG APP13 wraps them in a Photoshop 8BIM resource. */
+function iimBlock(iptc: Buffer): Buffer | null {
+  if (iptc[0] === 0x1c) return iptc;
+  let offset =
+    iptc.toString("latin1", 0, PHOTOSHOP_HEADER.length) === PHOTOSHOP_HEADER
+      ? PHOTOSHOP_HEADER.length
+      : 0;
+  while (offset + 12 <= iptc.length) {
+    if (iptc.toString("latin1", offset, offset + 4) !== "8BIM") return null;
+    const id = iptc.readUInt16BE(offset + 4);
+    const nameLength = iptc[offset + 6] ?? 0;
+    offset += 6 + ((nameLength + 2) & ~1);
+    if (offset + 4 > iptc.length) return null;
+    const size = iptc.readUInt32BE(offset);
+    offset += 4;
+    if (offset + size > iptc.length) return null;
+    if (id === IPTC_RESOURCE_ID) return iptc.subarray(offset, offset + size);
+    offset += size + (size & 1);
+  }
+  return null;
+}
+
+function decodeKeyword(value: Buffer): string | null {
+  if (value.length > MAX_KEYWORD_BYTES) return null;
+  let keyword: string;
+  try {
+    keyword = new TextDecoder("utf-8", { fatal: true }).decode(value);
+  } catch {
+    keyword = value.toString("latin1");
+  }
+  keyword = keyword.trim();
+  return keyword && !/\p{Cc}/u.test(keyword) ? keyword : null;
+}
+
+export function parseIptcKeywords(iptc: Buffer | undefined): Array<string> {
+  const iim = iptc ? iimBlock(iptc) : null;
+  if (!iim) return [];
+  const keywords = new Set<string>();
+  let offset = 0;
+  while (offset + 5 <= iim.length && iim[offset] === 0x1c) {
+    const length = iim.readUInt16BE(offset + 3);
+    if ((length & 0x80_00) !== 0) {
+      break;
+    }
+    const start = offset + 5;
+    const end = start + length;
+    if (end > iim.length) break;
+    if (iim[offset + 1] === 0x02 && iim[offset + 2] === 0x19) {
+      const keyword = decodeKeyword(iim.subarray(start, end));
+      if (keyword) keywords.add(keyword);
+    }
+    offset = end;
+  }
+  return [...keywords];
+}
+
+export async function extractImageKeywords(
+  source: string | Buffer,
+): Promise<Array<string>> {
+  try {
+    const { iptc } = await sharp(source, {
+      failOn: "none",
+      pages: 1,
+    }).metadata();
+    return parseIptcKeywords(iptc);
+  } catch {
+    return [];
+  }
 }
 
 export async function extractImageMetadata(

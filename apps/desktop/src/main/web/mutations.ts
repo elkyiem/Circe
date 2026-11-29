@@ -18,7 +18,7 @@ export async function applyWebTransactions(
         "The active Library changed. Reload before editing.",
       );
     const input = WebTransactionsSchema.parse(raw);
-    const transactions: Transaction[] = [];
+    const transactions: Array<Transaction> = [];
     const seen = new Set<string>();
     for (const transaction of input.transactions) {
       if (seen.has(transaction.id))

@@ -4,11 +4,15 @@ export {
   useMultiSelectActive,
 } from "./components/card/context";
 export { CardThumb } from "./components/card/media";
+export { BlurHash } from "./components/card/media/blur-hash";
 export { useSaveCardModel } from "./components/card/model";
 export { Card } from "./components/card/parts";
 export { SaveTile } from "./components/card/tile";
 export type { LibraryCardView } from "./components/card/types";
-export { SaveCollectionContextMenu } from "./components/context-menu";
+export {
+  SaveCollectionContextMenu,
+  SaveContextMenu,
+} from "./components/context-menu";
 export {
   FolderMenu,
   type FolderMenuItem,
@@ -39,17 +43,18 @@ export {
   saveOwnsKeyboard,
 } from "./lib/keyboard-owner";
 export type { FolderPickerMode } from "./lib/library-bridge";
-export { parseMode, type SaveListMode } from "./lib/list";
 export {
-  getLastListPath,
-  getLastListSearch,
-  isSaveCollectionPath,
-  listPathForLocation,
-  rememberListPath,
-} from "./lib/list-path";
+  reviewDuplicates,
+  showFolderInLibrary,
+  showInLibrary,
+  showMatchingInLibrary,
+} from "./lib/library-links";
+export { modeForNav, type SaveListMode } from "./lib/list";
 export { storedFileViewerKind } from "./lib/media/file-viewer";
 export {
+  buildSaveLinkItems,
   buildSaveMenu,
+  copyPondLinks,
   loadOpenWithApps,
   type OpenWithApp,
   openWith,
@@ -65,6 +70,7 @@ export {
 } from "./lib/paste-import";
 export { type PreviewStepBinding, previewStepRuns } from "./lib/preview-step";
 export { normalise } from "./lib/reconcile";
+export { openSave } from "./lib/save-nav";
 export {
   clearSaveSelection,
   createSelectionReconciler,
@@ -73,7 +79,11 @@ export {
   selectSaves,
 } from "./lib/select";
 export { selectResults } from "./lib/select-results";
-export { exportSelectionCsv, exportSelectionFiles } from "./lib/selection";
+export {
+  exportSelectionCsv,
+  exportSelectionFiles,
+  exportSelectionSharePage,
+} from "./lib/selection";
 export { getSourceLabel } from "./lib/source-labels";
 export type { ResultDirection } from "./lib/spatial-navigation";
 export {
@@ -103,7 +113,10 @@ export {
   type SaveDragSession,
   useSaveDragSession,
 } from "./state/drag-session";
-export { importFilesWithDuplicateReview } from "./state/duplicate-import-review";
+export {
+  importClipboardWithDuplicateReview,
+  importFilesWithDuplicateReview,
+} from "./state/duplicate-import-review";
 export { inspect, useInspect } from "./state/inspect";
 export {
   LIST_COLUMN_OPTIONS,

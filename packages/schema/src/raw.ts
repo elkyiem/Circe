@@ -56,8 +56,8 @@ export interface RawYtdlp {
   release_year?: number;
 
   language?: string;
-  tags?: string[];
-  categories?: string[];
+  tags?: Array<string>;
+  categories?: Array<string>;
   chapters?: Array<{
     start_time?: number;
     end_time?: number;
@@ -126,6 +126,8 @@ export interface CaptureArticle {
   canonicalUrl?: string;
   /** The source served a paywall preview, not the whole post. */
   preview?: boolean;
+  /** The verbatim bytes of a converted text document, written beside the article so the original survives. */
+  source?: { text: string; filename: string; mimeType: string };
 }
 
 export const QUOTE_DEPTH_CAP = 3;
@@ -143,13 +145,19 @@ export interface CaptureExtras {
   clusters?: unknown;
   dominantColor?: string;
   externalLink?: string;
-  facets?: CaptureFacet[];
+  facets?: Array<CaptureFacet>;
   faviconUrl?: string;
+  /** The blob fetch exhausted its retries on these urls, so missing files are a download failure rather than a medialess post. */
+  mediaFetchExhausted?: { at: string; urls: Array<string> };
   /** The web page sells a product, book, album or magazine issue. */
   product?: boolean;
   publisher?: string;
   replyParentUnavailable?: boolean;
   replyRecaptureQueued?: boolean;
+  /** The page is a search engine's results for this query. */
+  search?: { engine: string; query: string };
+  /** The URL served a markdown or plain-text document, converted to the save's article. */
+  textDocument?: boolean;
   subreddit?: string;
   tileType?: string;
 }
@@ -163,7 +171,7 @@ export interface Capture {
   author?: CaptureAuthor;
   publishedAt?: string;
   lang?: string;
-  media: CaptureMedia[];
+  media: Array<CaptureMedia>;
   metrics?: CaptureMetrics;
   duration?: number;
   upstream?: CaptureUpstream;
@@ -183,7 +191,24 @@ export interface RawSplit {
   /** The post's own Source ID, which sync and harvest use in place of the save's. */
   sourceId: string;
   /** Positions in `walkCaptureMedia` order that this save keeps when the post is harvested again. */
-  media: number[];
+  media: Array<number>;
+}
+
+export type PostCardArtifactRenderer = "xeet" | "react" | "screenshot";
+
+export interface PostCardProvenanceEntry {
+  renderer: PostCardArtifactRenderer;
+  captureTweetVersion: number;
+}
+
+export interface PostCardProvenance {
+  light?: PostCardProvenanceEntry;
+  dark?: PostCardProvenanceEntry;
+}
+
+export interface PostCardRepair {
+  version: number;
+  attemptedAt: string;
 }
 
 export interface RawJson {
@@ -193,6 +218,8 @@ export interface RawJson {
   ytdlp?: RawYtdlp;
   captureTweetVersion?: number;
   renderTextCoverVersion?: number;
+  postCardProvenance?: PostCardProvenance;
+  postCardRepair?: PostCardRepair;
   /** Set when the Account's import filters skipped this save, so a scope change can release it. */
   importFilter?: "list" | "media" | "since";
   split?: RawSplit;
@@ -200,11 +227,13 @@ export interface RawJson {
 
 export function walkCaptureMedia(
   capture: Capture | undefined | null,
-): CaptureMedia[] {
-  if (!capture) return [];
-  const out: CaptureMedia[] = [];
+): Array<CaptureMedia> {
+  if (!capture) {
+    return [];
+  }
+  const out: Array<CaptureMedia> = [];
   const seen = new Set<string>();
-  const pending: Capture[] = [capture];
+  const pending: Array<Capture> = [capture];
   let depth = 0;
   while (pending.length > 0 && depth <= QUOTE_DEPTH_CAP) {
     const level = pending.splice(0, pending.length);

@@ -11,7 +11,7 @@ import type {
   TweetCardMedia,
   TweetCardMetrics,
 } from "@shared/tweet-card";
-import prettyMs from "pretty-ms";
+import { systemLocale } from "../../lib/system-locale";
 
 const isDataUrl = (url: string | undefined): url is string =>
   url?.startsWith("data:image/") === true;
@@ -24,8 +24,8 @@ function prettifyUrl(url: string): string {
   return bare.length > 30 ? `${bare.slice(0, 30)}\u2026` : bare;
 }
 
-function textRuns(text: string): TextRun[] {
-  const out: TextRun[] = [];
+function textRuns(text: string): Array<TextRun> {
+  const out: Array<TextRun> = [];
   let last = 0;
   for (const match of text.matchAll(ENTITY)) {
     const idx = match.index ?? 0;
@@ -50,26 +50,41 @@ function initials(name: string): string {
   return name.trim().slice(0, 2).toUpperCase();
 }
 
-const compact = new Intl.NumberFormat(undefined, {
-  notation: "compact",
-  compactDisplay: "short",
-  maximumFractionDigits: 1,
-});
-const tsTime = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-});
-const tsDate = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
+function compact(value: number): string {
+  return new Intl.NumberFormat(systemLocale(), {
+    notation: "compact",
+    compactDisplay: "short",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
 
-function timestampLine(value: string | undefined): string {
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** The post header's age at render time: `42m`, `18h`, `3d`, then `11/18/26` from a week on. */
+function relativeTime(value: string | undefined, now = Date.now()): string {
   if (!value) return "";
-  const d = new Date(value);
-  if (!Number.isFinite(d.getTime())) return "";
-  return `${tsTime.format(d)} · ${tsDate.format(d)}`;
+  const then = new Date(value);
+  const ms = now - then.getTime();
+  if (!Number.isFinite(ms)) {
+    return "";
+  }
+  if (ms < MINUTE) {
+    return `${Math.max(0, Math.floor(ms / 1000))}s`;
+  }
+  if (ms < HOUR) {
+    return `${Math.floor(ms / MINUTE)}m`;
+  }
+  if (ms < DAY) {
+    return `${Math.floor(ms / HOUR)}h`;
+  }
+  if (ms < 7 * DAY) {
+    return `${Math.floor(ms / DAY)}d`;
+  }
+  return `${two(then.getMonth() + 1)}/${two(then.getDate())}/${two(then.getFullYear() % 100)}`;
 }
 
 function author(a: TweetCardAuthor): ThreadsAuthor {
@@ -82,7 +97,7 @@ function author(a: TweetCardAuthor): ThreadsAuthor {
   return out;
 }
 
-function media(list: TweetCardMedia[] | undefined): ThreadsMedia[] {
+function media(list: Array<TweetCardMedia> | undefined): Array<ThreadsMedia> {
   return (list ?? []).map((m) => {
     const out: ThreadsMedia = {};
     const src = m.type === "video" ? m.posterUrl : m.url;
@@ -91,15 +106,7 @@ function media(list: TweetCardMedia[] | undefined): ThreadsMedia[] {
       out.width = m.width;
       out.height = m.height;
     }
-    if (m.type === "video") {
-      out.video = true;
-      if (m.durationSec !== undefined) {
-        out.duration = prettyMs(Math.max(0, Math.floor(m.durationSec)) * 1000, {
-          colonNotation: true,
-          secondsDecimalDigits: 0,
-        });
-      }
-    }
+    if (m.type === "video") out.video = true;
     return out;
   });
 }
@@ -113,7 +120,7 @@ function nested(data: TweetCardData, plain: boolean): ThreadsNested {
   };
 }
 
-const METRICS: { key: keyof TweetCardMetrics; icon: string }[] = [
+const METRICS: Array<{ key: keyof TweetCardMetrics; icon: string }> = [
   { key: "likes", icon: "threads-like" },
   { key: "replies", icon: "threads-reply" },
   { key: "retweets", icon: "threads-repost" },
@@ -130,12 +137,17 @@ export function cardDataToThreadsPost(data: TweetCardData): ThreadsPost | null {
 
   const post: ThreadsPost = {
     ...nested(data, false),
-    timestamp: timestampLine(data.publishedAt),
-    metrics: [],
+    time: relativeTime(data.publishedAt),
+    metrics: [
+      ...METRICS.map(({ key, icon }) => {
+        const value = data.metrics?.[key];
+        return { icon, value: value ? compact(value) : "" };
+      }),
+      /** threads.com shows Save without a count. */
+      { icon: "threads-save", value: "" },
+    ],
   };
   if (data.replyTo) post.parent = nested(data.replyTo, false);
-  if (data.isReply && data.replyingTo && !data.replyTo)
-    post.replyingTo = data.replyingTo;
   if (data.quoted) post.quoted = nested(data.quoted, true);
   if (data.card) {
     const c = data.card;
@@ -146,14 +158,6 @@ export function cardDataToThreadsPost(data: TweetCardData): ThreadsPost | null {
       large: c.large === true,
     };
     if (isDataUrl(c.imageUrl)) post.card.image = c.imageUrl;
-  }
-  const m = data.metrics;
-  if (m) {
-    for (const { key, icon } of METRICS) {
-      const value = m[key];
-      if (value !== undefined)
-        post.metrics.push({ icon, value: compact.format(value) });
-    }
   }
   return post;
 }

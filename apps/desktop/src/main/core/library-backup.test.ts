@@ -15,11 +15,12 @@ import { isWindowsSymlinkPrivilegeError } from "../test/symlink";
 import {
   createLibraryBackup,
   hasLibraryBackupManifest,
+  isLibraryBackup,
   restoreLibraryBackup,
   verifyLibraryBackup,
 } from "./library-backup";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 
 it("detects snapshots without reading or validating the live Library's originals", async () => {
   const root = await mkdtemp(join(tmpdir(), "pond-backup-marker-test-"));
@@ -83,6 +84,36 @@ describe("verified library backup", () => {
     ).toBe("original image bytes");
   });
 
+  it("leaves AppleDouble sidecars and Finder metadata out of the verified copy", async () => {
+    const { source, item, destination } = await fixture();
+    await writeFile(join(source, "._metadata.json"), "root sidecar");
+    await writeFile(join(source, ".DS_Store"), "finder");
+    await writeFile(join(source, "items", "._save.info"), "folder sidecar");
+    await writeFile(join(item, "._info.json"), "info sidecar");
+    await writeFile(join(item, "._original.jpg"), "image sidecar");
+    await writeFile(join(item, ".DS_Store"), "item finder");
+
+    expect(await verifyLibraryBackup(source)).toEqual({
+      files: 3,
+      verifiedManifest: false,
+    });
+    const result = await createLibraryBackup({ source, destination });
+    expect(result.copied).toBe(3);
+    expect(await verifyLibraryBackup(destination)).toEqual({
+      files: 3,
+      verifiedManifest: true,
+    });
+    expect((await readdir(destination)).sort()).toEqual([
+      "items",
+      "metadata.json",
+      "pond-backup-manifest.json",
+    ]);
+    expect(await readdir(join(destination, "items"))).toEqual(["save.info"]);
+    expect(
+      (await readdir(join(destination, "items", "save.info"))).sort(),
+    ).toEqual(["info.json", "original.jpg"]);
+  });
+
   it("restores a separate editable library while leaving the verified snapshot untouched", async () => {
     const { root, source, destination } = await fixture();
     await createLibraryBackup({ source, destination });
@@ -139,11 +170,12 @@ describe("verified library backup", () => {
         source,
         destination,
         async onProgress(copied) {
-          if (copied === 1)
+          if (copied === 1) {
             await writeFile(
               join(source, "metadata.json"),
               JSON.stringify({ id: "library", name: "Changed" }),
             );
+          }
         },
       }),
     ).rejects.toThrow("changed during backup");
@@ -166,6 +198,21 @@ describe("verified library backup", () => {
         destination: `${destination}-again`,
       }),
     ).rejects.toThrow("missing or damaged");
+  });
+
+  it("tells a backup from a library without reading their originals", async () => {
+    const { root, source, item, destination } = await fixture();
+    await createLibraryBackup({ source, destination });
+    const restored = join(root, "Restored.pond");
+    await restoreLibraryBackup({
+      source: destination,
+      destination: restored,
+      identity: "new",
+    });
+    await writeFile(join(item, "original.jpg"), "damaged");
+    expect(await isLibraryBackup(destination)).toBe(true);
+    expect(await isLibraryBackup(restored)).toBe(false);
+    expect(await isLibraryBackup(source)).toBe(false);
   });
 
   it("refuses destinations inside or around the source library", async () => {

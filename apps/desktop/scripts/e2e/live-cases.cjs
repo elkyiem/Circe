@@ -7,7 +7,7 @@ const {
   statSync,
 } = require("node:fs");
 const { createServer } = require("node:http");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 
 /**
  * Live scenarios use the real yt-dlp and ffmpeg binaries and real provider
@@ -28,7 +28,10 @@ exports.liveCases = [
       "saves.bulkEdit",
     ],
     async verify({ query, waitFor, native, mode, nonce }) {
-      const video = join(__dirname, "../../test/fixtures/web/video.mp4");
+      const video = nodePath.join(
+        __dirname,
+        "../../test/fixtures/web/video.mp4",
+      );
       const size = statSync(video).size;
       const server = createServer((request, response) => {
         if (!request.url.startsWith("/clip-")) {
@@ -51,11 +54,13 @@ exports.liveCases = [
           createReadStream(video).pipe(response);
         }
       });
-      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      await new Promise((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
       const url = `http://127.0.0.1:${server.address().port}/clip-${nonce}.mp4`;
       const site = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
       const owned = async () =>
-        (await query("saves.list", { limit: 10000 })).filter(
+        (await query("saves.list", { limit: 10_000 })).filter(
           (save) => save.url === url || save.sourceId === "jNQXAC9IVRw",
         );
       try {
@@ -89,7 +94,7 @@ exports.liveCases = [
         assert.deepEqual(started.failed, []);
         await waitFor(
           `window.pond.query('saves.list',{limit:10000}).then(rows=>rows.some(row=>row.sourceId==='jNQXAC9IVRw' && row.status==='complete' && row.files.some(file=>file.kind==='video')))`,
-          180000,
+          180_000,
         );
 
         const picked = await query("downloader.pickExportFolder");
@@ -113,16 +118,20 @@ exports.liveCases = [
         if (mode === "web") {
           // The browser receives the host's export as an ordinary download.
           assert.equal(exported.path, null);
-          const deadline = Date.now() + 60000;
+          const deadline = Date.now() + 60_000;
           while (native.downloads.length === before && Date.now() < deadline)
-            await new Promise((resolve) => setTimeout(resolve, 200));
+            await new Promise((resolve) => {
+              setTimeout(resolve, 200);
+            });
           exportedFile = native.downloads.at(-1);
-          const deadlineDone = Date.now() + 60000;
+          const deadlineDone = Date.now() + 60_000;
           while (
             !native.completed.has(exportedFile) &&
             Date.now() < deadlineDone
           )
-            await new Promise((resolve) => setTimeout(resolve, 200));
+            await new Promise((resolve) => {
+              setTimeout(resolve, 200);
+            });
           assert.ok(
             native.completed.has(exportedFile),
             "browser download finished",
@@ -168,7 +177,9 @@ exports.liveCases = [
             operation: { kind: "purge" },
           });
         server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await new Promise((resolve) => {
+          server.close(resolve);
+        });
       }
     },
   },
@@ -191,7 +202,9 @@ exports.liveCases = [
         response.setHeader("content-length", png.length);
         response.end(png);
       });
-      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      await new Promise((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
       const base = `http://127.0.0.1:${server.address().port}`;
       const page = `${base}/page-${nonce}`;
       const files = [`${base}/one-${nonce}.png`, `${base}/two-${nonce}.png`];
@@ -203,7 +216,7 @@ exports.liveCases = [
           destination: "library",
         });
         assert.deepEqual(saved, { ok: true, paths: [] });
-        const save = (await query("saves.list", { limit: 10000 })).find(
+        const save = (await query("saves.list", { limit: 10_000 })).find(
           (row) => row.url === page,
         );
         assert.ok(save, "the page's files became one Save");
@@ -223,12 +236,16 @@ exports.liveCases = [
         if (mode === "web") {
           // Browsers receive several files as one zip download.
           assert.deepEqual(exported.paths, []);
-          const deadline = Date.now() + 60000;
+          const deadline = Date.now() + 60_000;
           while (native.downloads.length === before && Date.now() < deadline)
-            await new Promise((resolve) => setTimeout(resolve, 200));
+            await new Promise((resolve) => {
+              setTimeout(resolve, 200);
+            });
           const file = native.downloads.at(-1);
           while (!native.completed.has(file) && Date.now() < deadline)
-            await new Promise((resolve) => setTimeout(resolve, 200));
+            await new Promise((resolve) => {
+              setTimeout(resolve, 200);
+            });
           assert.match(file, /\.zip$/);
           assert.equal(readFileSync(file).subarray(0, 2).toString(), "PK");
         } else {
@@ -243,7 +260,7 @@ exports.liveCases = [
         }
         return { savedToLibrary: true, exportedFiles: true };
       } finally {
-        const rows = (await query("saves.list", { limit: 10000 })).filter(
+        const rows = (await query("saves.list", { limit: 10_000 })).filter(
           (row) => row.url === page,
         );
         if (rows.length)
@@ -252,7 +269,9 @@ exports.liveCases = [
             operation: { kind: "purge" },
           });
         server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await new Promise((resolve) => {
+          server.close(resolve);
+        });
       }
     },
   },
@@ -310,7 +329,7 @@ exports.optionalLiveCases = () => {
         try {
           await waitFor(
             `window.pond.query('accounts.list',{}).then(value=>value.accounts.some(account=>account.id===${JSON.stringify(id)} && !account.syncing && account.sync.lastSyncedAt))`,
-            180000,
+            180_000,
           );
           const account = (await query("accounts.list")).accounts.find(
             (row) => row.id === id,

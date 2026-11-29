@@ -54,8 +54,9 @@ async function readLogFile(root: string): Promise<AutoImportLog> {
   try {
     raw = await readFile(logPath(root), "utf8");
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return { entries: [] };
+    }
     throw error;
   }
   return AutoImportLogSchema.parse(JSON.parse(raw));
@@ -95,8 +96,9 @@ async function createWorker() {
     checkpointPath: join(root, "auto-import-checkpoints.json"),
     mode: cfg.mode,
     async ingest(input) {
-      if (libraryRoot() !== root)
+      if (libraryRoot() !== root) {
         throw new Error("The import library changed.");
+      }
       return createManualSave({
         filePaths: [input.path],
         sourceId: input.sourceId,
@@ -118,20 +120,21 @@ async function createWorker() {
         log.warn("[pond auto-import] import log not updated", error);
       }
       if (entry.ok) {
-        await emitFeedback("autoImport").catch((error) =>
-          log.warn("[pond auto-import] feedback failed", error),
+        await emitFeedback("autoImport").catch((cause: unknown) =>
+          log.warn("[pond auto-import] feedback failed", cause),
         );
       }
     },
   });
   return {
-    stop: next.stop,
+    stop: () => next.stop(),
     async scan() {
       const location = await autoImportLocation(selected.path, root);
-      if (location.dev !== selected.dev || location.ino !== selected.ino)
+      if (location.dev !== selected.dev || location.ino !== selected.ino) {
         throw new Error(
           "The watched folder was replaced. Choose it again before importing.",
         );
+      }
       await next.scan();
     },
   };

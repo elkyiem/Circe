@@ -3,6 +3,7 @@ import type {
   LibraryRepairJob,
   LibraryRepairKind,
 } from "@shared/library-repair-contracts";
+import log from "electron-log/renderer";
 import { useEffect, useRef, useState } from "react";
 import { errorCopy } from "@/shared/lib/error-copy";
 import { formatPlural } from "@/shared/lib/format";
@@ -13,6 +14,7 @@ const LABELS = {
   "physical-file-names": "Repair Physical File Names",
   "invalid-content": "Repair Invalid Content",
   "save-metadata": "Repair Save Metadata",
+  "eagle-previews": "Remove Duplicate Eagle Previews",
 } satisfies Record<LibraryRepairKind, string>;
 
 const DESCRIPTIONS = {
@@ -24,13 +26,15 @@ const DESCRIPTIONS = {
     "Saves whose files are all missing or damaged move to Trash.",
   "save-metadata":
     "Pond rewrites the record stored with each save when it no longer matches your library.",
+  "eagle-previews":
+    "Previews that Eagle exported as their own items move to Trash. The Saves they came from stay.",
 } satisfies Record<LibraryRepairKind, string>;
 
 async function cancelRetiredJob(id: string): Promise<void> {
   try {
     await window.pond.query("libraryRepairs.cancel", { id });
   } catch (cause) {
-    console.warn("Could not cancel a closed Library repair", cause);
+    log.warn("Could not cancel a closed Library repair", cause);
   }
 }
 
@@ -41,28 +45,40 @@ export function LibraryRepairDialog({
   onClose,
 }: {
   kind: LibraryRepairKind;
-  saveIds?: readonly string[];
+  saveIds?: ReadonlyArray<string>;
   open: boolean;
   onClose: () => void;
 }) {
   const [job, setJob] = useState<LibraryRepairJob | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
-  const generation = useRef(0);
+  const [starting, setStarting] = useState(open);
+  const [request, setRequest] = useState({ kind, open, saveIds });
+  if (
+    request.kind !== kind ||
+    request.open !== open ||
+    request.saveIds !== saveIds
+  ) {
+    setRequest({ kind, open, saveIds });
+    if (open) {
+      setJob(null);
+      setError(null);
+      setStarting(true);
+    }
+  }
+  /** A stable counter, so effect cleanup reads the generation that later work advanced. */
+  const generation = useRef({ value: 0 });
   const running =
     starting || job?.status === "queued" || job?.status === "running";
   const preview = job?.preview;
   const completed = job?.phase === "apply" && job.status === "completed";
 
   useEffect(() => {
-    const current = ++generation.current;
+    const latest = generation.current;
+    const current = ++latest.value;
     if (!open) return;
-    setJob(null);
-    setError(null);
-    setStarting(true);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const failed = (cause: Error) => {
-      if (current !== generation.current) return;
+      if (current !== generation.current.value) return;
       setStarting(false);
       setError(
         errorCopy(cause, "Pond couldn't check your library. Try again."),
@@ -71,7 +87,7 @@ export function LibraryRepairDialog({
     async function track(id: string): Promise<void> {
       try {
         const next = await window.pond.query("libraryRepairs.get", { id });
-        if (current !== generation.current) return;
+        if (current !== generation.current.value) return;
         if (!next)
           throw new Error(
             "This Library check is no longer available. Close it and preview again.",
@@ -91,7 +107,7 @@ export function LibraryRepairDialog({
         saveIds: saveIds ? [...saveIds] : undefined,
       })
       .then(async (next) => {
-        if (current !== generation.current) {
+        if (current !== generation.current.value) {
           await cancelRetiredJob(next.id);
           return;
         }
@@ -101,21 +117,21 @@ export function LibraryRepairDialog({
       })
       .catch(failed);
     return () => {
-      if (current === generation.current) generation.current++;
+      if (current === latest.value) latest.value++;
       if (timer) clearTimeout(timer);
     };
   }, [kind, open, saveIds]);
 
   async function apply(): Promise<void> {
     if (!preview || running) return;
-    const current = generation.current;
+    const current = generation.current.value;
     setError(null);
     setStarting(true);
     try {
       const next = await window.pond.query("libraryRepairs.apply", {
         token: preview.token,
       });
-      if (current !== generation.current) {
+      if (current !== generation.current.value) {
         await cancelRetiredJob(next.id);
         return;
       }
@@ -123,7 +139,7 @@ export function LibraryRepairDialog({
       setJob(next);
       await poll(next.id, current);
     } catch (cause) {
-      if (current !== generation.current) return;
+      if (current !== generation.current.value) return;
       setStarting(false);
       setError(
         errorCopy(cause, "Pond couldn't repair your library. Try again."),
@@ -132,9 +148,9 @@ export function LibraryRepairDialog({
   }
 
   async function poll(id: string, current: number): Promise<void> {
-    while (current === generation.current) {
+    while (current === generation.current.value) {
       const next = await window.pond.query("libraryRepairs.get", { id });
-      if (current !== generation.current) return;
+      if (current !== generation.current.value) return;
       if (!next)
         throw new Error(
           "This Library repair is no longer available. Close it and preview again.",
@@ -148,15 +164,15 @@ export function LibraryRepairDialog({
   }
 
   async function close(): Promise<void> {
-    const current = generation.current;
+    const current = generation.current.value;
     try {
       if (running && job)
         await window.pond.query("libraryRepairs.cancel", { id: job.id });
-      if (current !== generation.current) return;
-      generation.current++;
+      if (current !== generation.current.value) return;
+      generation.current.value++;
       onClose();
     } catch (cause) {
-      if (current === generation.current)
+      if (current === generation.current.value)
         setError(
           errorCopy(cause, "Pond couldn't stop this repair. Try again."),
         );

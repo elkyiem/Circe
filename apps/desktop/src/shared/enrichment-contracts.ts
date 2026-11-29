@@ -19,7 +19,7 @@ export const EnrichmentTaskSchema = z
       "clip",
       "sensitiveContent",
     ]),
-    ids: z.array(z.string().min(1).max(200)).max(10000).optional(),
+    ids: z.array(z.string().min(1).max(200)).max(10_000).optional(),
   })
   .strict();
 export type EnrichmentTask = z.infer<typeof EnrichmentTaskSchema>;
@@ -41,17 +41,17 @@ export const EnrichmentStatusSchema = z
   .object({
     state: z.enum(["starting", "ready", "paused", "failed"]),
     inflight: z.number().int().nonnegative(),
-    activeKeys: z.array(z.string().max(500)).max(100000),
-    failedKeys: z.array(z.string().max(500)).max(100000),
-    failures: z.array(EnrichmentFailureSchema).max(100000).optional(),
-    missingOriginals: z.array(MissingOriginalSchema).max(100000).optional(),
+    activeKeys: z.array(z.string().max(500)).max(100_000),
+    failedKeys: z.array(z.string().max(500)).max(100_000),
+    failures: z.array(EnrichmentFailureSchema).max(100_000).optional(),
+    missingOriginals: z.array(MissingOriginalSchema).max(100_000).optional(),
     error: z.string().max(1000).optional(),
   })
   .strict();
 export type EnrichmentStatus = z.infer<typeof EnrichmentStatusSchema>;
 const ImageDimensions = z.object({
-  width: z.number().int().min(1).max(16384),
-  height: z.number().int().min(1).max(16384),
+  width: z.number().int().min(1).max(16_384),
+  height: z.number().int().min(1).max(16_384),
   channels: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
 });
 const Image = ImageDimensions.extend({ data: z.instanceof(Uint8ClampedArray) })
@@ -66,7 +66,7 @@ const Audio = z
   .instanceof(Float32Array)
   .refine(
     (v) =>
-      v.length > 0 && v.length <= 16000 * 60 * 30 && v.every(Number.isFinite),
+      v.length > 0 && v.length <= 16_000 * 60 * 30 && v.every(Number.isFinite),
     "Choose finite mono audio of at most30minutes.",
   );
 const Ticket = z.string().regex(/^iris-upload:[0-9a-f-]{36}$/);
@@ -99,12 +99,12 @@ function inferenceSchema<
       })
       .strict(),
     z
-      .object({ op: z.literal("embedText"), text: z.string().max(100000) })
+      .object({ op: z.literal("embedText"), text: z.string().max(100_000) })
       .strict(),
     z
       .object({
         op: z.literal("embedTexts"),
-        texts: z.array(z.string().max(100000)).max(64),
+        texts: z.array(z.string().max(100_000)).max(64),
       })
       .strict(),
     z.object({ op: z.literal("embedAudio"), audio }).strict(),
@@ -141,7 +141,7 @@ export const HostInferenceSchema = inferenceSchema(Image, Audio).superRefine(
       );
     if ("audio" in input) {
       bytes += input.audio.byteLength;
-      if (input.op === "embedAudio" && input.audio.length > 480000)
+      if (input.op === "embedAudio" && input.audio.length > 480_000)
         context.addIssue({
           code: "custom",
           message: "Embedding audio must be at most30seconds.",

@@ -15,14 +15,7 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
-const {
-  basename,
-  dirname,
-  join,
-  relative,
-  resolve,
-  sep,
-} = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
 
@@ -46,7 +39,7 @@ exports.verifyBrowserLibraryCopyStorage =
     refreshSession,
   }) {
     const restoreOnly = process.argv.includes("--library-copy-storage-restore");
-    const recordPath = join(evidence, "copy-storage-restore.json");
+    const recordPath = nodePath.join(evidence, "copy-storage-restore.json");
     const saved = restoreOnly ? readJson(recordPath) : null;
     const original = saved?.original ?? (await query("library.info"));
     const originalPrefs =
@@ -58,21 +51,21 @@ exports.verifyBrowserLibraryCopyStorage =
     );
     const originalId =
       saved?.original.libraryId ??
-      readJson(join(original.path, "metadata.json")).id;
+      readJson(nodePath.join(original.path, "metadata.json")).id;
     assert.equal(
-      readJson(join(original.path, "metadata.json")).id,
+      readJson(nodePath.join(original.path, "metadata.json")).id,
       originalId,
       "Recovery must retain the original Library identity.",
     );
-    const parent = dirname(resolve(original.path));
+    const parent = nodePath.dirname(nodePath.resolve(original.path));
     const owned =
       saved?.owned ??
-      join(parent, `Circe copy storage ${process.pid}-${Date.now()}`);
-    const sourcePath = join(owned, "Source.pond");
-    const targetPath = join(owned, "Target.pond");
+      nodePath.join(parent, `Circe copy storage ${process.pid}-${Date.now()}`);
+    const sourcePath = nodePath.join(owned, "Source.pond");
+    const targetPath = nodePath.join(owned, "Target.pond");
     const pointer = [
-      join(sandbox, "app-data", "library-location.json"),
-      join(sandbox, "library-location.json"),
+      nodePath.join(sandbox, "app-data", "library-location.json"),
+      nodePath.join(sandbox, "library-location.json"),
     ].find(existsSync);
     const record = saved ?? {
       original: { ...original, libraryId: originalId },
@@ -95,9 +88,9 @@ exports.verifyBrowserLibraryCopyStorage =
       chmodSync(recordPath, 0o600);
     };
     saveRecord();
-    const deadline = Date.now() + 220000;
+    const deadline = Date.now() + 220_000;
     let restoring = false;
-    const waitUntil = async (read, label, timeout = 30000) => {
+    const waitUntil = async (read, label, timeout = 30_000) => {
       const end = restoring
         ? Date.now() + timeout
         : Math.min(deadline, Date.now() + timeout);
@@ -116,10 +109,10 @@ exports.verifyBrowserLibraryCopyStorage =
     const prove = async (name) => {
       record.checks[name] = true;
       saveRecord();
-      const label = `copy-storage-${basename(owned).split(" ").at(-1)}-${name}`;
+      const label = `copy-storage-${nodePath.basename(owned).split(" ").at(-1)}-${name}`;
       await snapshot(label);
       for (const extension of ["png", "txt"])
-        chmodSync(join(evidence, `${label}.${extension}`), 0o600);
+        chmodSync(nodePath.join(evidence, `${label}.${extension}`), 0o600);
     };
     const instance = async () => {
       const response = await fetch(`${origin}/web/ready`, {
@@ -142,7 +135,7 @@ exports.verifyBrowserLibraryCopyStorage =
       const cookie = `iris_session=${cookies[0].value}`;
       const session = await fetch(`${origin}/web/session`, {
         headers: { cookie },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(15_000),
       });
       assert.equal(session.status, 200);
       return {
@@ -167,7 +160,7 @@ exports.verifyBrowserLibraryCopyStorage =
       const request = {
         method,
         headers: requestHeaders,
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(30_000),
       };
       if (body !== undefined)
         request.body = filename ? body : JSON.stringify(body);
@@ -185,16 +178,19 @@ exports.verifyBrowserLibraryCopyStorage =
       let entry = roots
         .filter(
           (candidate) =>
-            resolve(path) === candidate.path ||
-            resolve(path).startsWith(`${candidate.path}${sep}`),
+            nodePath.resolve(path) === candidate.path ||
+            nodePath
+              .resolve(path)
+              .startsWith(`${candidate.path}${nodePath.sep}`),
         )
         .sort((a, b) => b.path.length - a.path.length)[0];
       assert.ok(
         entry,
         "The fixture path must belong to an advertised location.",
       );
-      for (const name of relative(entry.path, resolve(path))
-        .split(sep)
+      for (const name of nodePath
+        .relative(entry.path, nodePath.resolve(path))
+        .split(nodePath.sep)
         .filter(Boolean)) {
         const listing = await api("locations", {
           action: "list",
@@ -261,7 +257,7 @@ exports.verifyBrowserLibraryCopyStorage =
         await waitUntil(
           async () => (await instance()) !== previous,
           "replacement host",
-          60000,
+          60_000,
         );
       await win.loadURL(origin);
       await waitUntil(
@@ -270,7 +266,7 @@ exports.verifyBrowserLibraryCopyStorage =
             "Boolean(document.querySelector('#host-key-file, [data-slot=window], [data-library-search]'))",
           ),
         "login or app",
-        60000,
+        60_000,
       );
       if (await run("Boolean(document.querySelector('#host-key-file'))")) {
         let listener;
@@ -279,7 +275,7 @@ exports.verifyBrowserLibraryCopyStorage =
           timer = setTimeout(
             () =>
               reject(new Error("The actual access-key chooser did not open.")),
-            15000,
+            15_000,
           );
           listener = (_event, method, params) => {
             if (method === "Page.fileChooserOpened") resolveChooser(params);
@@ -293,7 +289,7 @@ exports.verifyBrowserLibraryCopyStorage =
           ]);
           await debuggerApi.sendCommand("DOM.setFileInputFiles", {
             backendNodeId: chosen.backendNodeId,
-            files: [join(sandbox, "web-access-key")],
+            files: [nodePath.join(sandbox, "web-access-key")],
           });
         } finally {
           clearTimeout(timer);
@@ -306,7 +302,7 @@ exports.verifyBrowserLibraryCopyStorage =
             "Boolean(document.querySelector('[data-slot=window], [data-library-search]'))",
           ),
         "authenticated application",
-        60000,
+        60_000,
       );
       await refreshSession({ allowLibraryChange: true });
       return query("library.info");
@@ -318,10 +314,12 @@ exports.verifyBrowserLibraryCopyStorage =
       assert.equal(result.ok, true, "Disposable Library setup must succeed.");
       if (name === "library.createAt") {
         const intended = record.libraries.find(
-          (entry) => entry.path === join(owned, `${params.name}.pond`),
+          (entry) => entry.path === nodePath.join(owned, `${params.name}.pond`),
         );
         assert.ok(intended);
-        intended.id = readJson(join(intended.path, "metadata.json")).id;
+        intended.id = readJson(
+          nodePath.join(intended.path, "metadata.json"),
+        ).id;
         assert.notEqual(intended.id, originalId);
         saveRecord();
       }
@@ -342,7 +340,7 @@ exports.verifyBrowserLibraryCopyStorage =
       assert.equal((await query("library.info")).path, path);
       const known = record.libraries.find((entry) => entry.path === path);
       assert.ok(known);
-      assert.equal(readJson(join(path, "metadata.json")).id, known.id);
+      assert.equal(readJson(nodePath.join(path, "metadata.json")).id, known.id);
       assert.notEqual(known.id, originalId);
     };
     const configureOwned = async (path) => {
@@ -497,12 +495,12 @@ exports.verifyBrowserLibraryCopyStorage =
       );
       await replace(
         `${picker} [aria-label="Filter host folders"]`,
-        basename(path),
+        nodePath.basename(path),
       );
       await click(
         await mark(
           `${picker} [role=option]`,
-          `node.querySelector('span')?.textContent===${JSON.stringify(basename(path))}`,
+          `node.querySelector('span')?.textContent===${JSON.stringify(nodePath.basename(path))}`,
         ),
       );
       await clickText(`${picker} button`, "Open");
@@ -515,23 +513,25 @@ exports.verifyBrowserLibraryCopyStorage =
       const visit = (path) => {
         for (const entry of readdirSync(path, { withFileTypes: true })) {
           assert.equal(entry.isSymbolicLink(), false);
-          const child = join(path, entry.name);
+          const child = nodePath.join(path, entry.name);
           if (entry.isDirectory()) visit(child);
           else
-            entries[relative(directory, child)] = digest(readFileSync(child));
+            entries[nodePath.relative(directory, child)] = digest(
+              readFileSync(child),
+            );
         }
       };
       visit(directory);
       return entries;
     };
     const targetSave = () => {
-      const entries = readdirSync(join(targetPath, "items")).filter((name) =>
-        name.endsWith(".info"),
+      const entries = readdirSync(nodePath.join(targetPath, "items")).filter(
+        (name) => name.endsWith(".info"),
       );
       const matches = entries
         .map((name) => ({
-          directory: join(targetPath, "items", name),
-          info: readJson(join(targetPath, "items", name, "info.json")),
+          directory: nodePath.join(targetPath, "items", name),
+          info: readJson(nodePath.join(targetPath, "items", name, "info.json")),
         }))
         .filter(
           ({ info }) =>
@@ -558,7 +558,12 @@ exports.verifyBrowserLibraryCopyStorage =
       assert.equal(
         digest(
           readFileSync(
-            join(sourcePath, "items", `${row.id}.info`, originalFile.path),
+            nodePath.join(
+              sourcePath,
+              "items",
+              `${row.id}.info`,
+              originalFile.path,
+            ),
           ),
         ),
         record.fixture.sha256,
@@ -628,7 +633,7 @@ exports.verifyBrowserLibraryCopyStorage =
     const resizeSparse = (size) => {
       assert.ok(record.sparse?.created);
       assert.equal(
-        realpathSync(dirname(record.sparse.path)),
+        realpathSync(nodePath.dirname(record.sparse.path)),
         realpathSync(sourcePath),
       );
       const before = lstatSync(record.sparse.path);
@@ -647,7 +652,7 @@ exports.verifyBrowserLibraryCopyStorage =
       const after = statSync(record.sparse.path);
       assert.equal(after.size, size);
       assert.ok(
-        after.blocks * 512 <= 65536,
+        after.blocks * 512 <= 65_536,
         "A logical guard fixture must occupy at most 64 KiB of disk blocks.",
       );
       record.sparse.size = after.size;
@@ -674,7 +679,7 @@ exports.verifyBrowserLibraryCopyStorage =
           action: "mkdir",
           purpose: "parent",
           parent: ownerParent.handle,
-          name: basename(owned),
+          name: nodePath.basename(owned),
         });
         const ownedStat = lstatSync(owned);
         assert.equal(
@@ -685,7 +690,7 @@ exports.verifyBrowserLibraryCopyStorage =
         saveRecord();
         for (const name of ["Target", "Source"]) {
           const intended = {
-            path: join(owned, `${name}.pond`),
+            path: nodePath.join(owned, `${name}.pond`),
             creationRequested: true,
           };
           record.libraries.push(intended);
@@ -695,7 +700,7 @@ exports.verifyBrowserLibraryCopyStorage =
             name,
           });
           assert.equal(info.path, intended.path);
-          intended.id = readJson(join(info.path, "metadata.json")).id;
+          intended.id = readJson(nodePath.join(info.path, "metadata.json")).id;
           saveRecord();
           await configureOwned(info.path);
         }
@@ -774,7 +779,7 @@ exports.verifyBrowserLibraryCopyStorage =
         assert.equal(
           digest(
             readFileSync(
-              join(
+              nodePath.join(
                 copied.directory,
                 copied.info.files.find((file) => file.kind === "image").path,
               ),
@@ -784,12 +789,14 @@ exports.verifyBrowserLibraryCopyStorage =
           "The copied original must match the seeded image bytes.",
         );
         for (const file of copied.info.files) {
-          const content = readFileSync(join(copied.directory, file.path));
+          const content = readFileSync(
+            nodePath.join(copied.directory, file.path),
+          );
           assert.equal(content.length, file.size);
           if (file.sha256) assert.equal(digest(content), file.sha256);
         }
         const copiedInfoHash = digest(
-          readFileSync(join(copied.directory, "info.json")),
+          readFileSync(nodePath.join(copied.directory, "info.json")),
         );
         await verifySource();
         await prove("copy-real-picker-bytes-metadata-no-restart");
@@ -802,7 +809,9 @@ exports.verifyBrowserLibraryCopyStorage =
         assert.equal(result.imported, 0);
         assert.equal(result.skipped, 1);
         assert.equal(
-          digest(readFileSync(join(targetSave().directory, "info.json"))),
+          digest(
+            readFileSync(nodePath.join(targetSave().directory, "info.json")),
+          ),
           copiedInfoHash,
         );
         await waitFor(
@@ -847,7 +856,7 @@ exports.verifyBrowserLibraryCopyStorage =
 
         await assertOwnedLibrary(sourcePath);
         record.sparse = {
-          path: join(sourcePath, `.__circe-storage-${randomUUID()}`),
+          path: nodePath.join(sourcePath, `.__circe-storage-${randomUUID()}`),
           created: false,
         };
         saveRecord();
@@ -869,7 +878,7 @@ exports.verifyBrowserLibraryCopyStorage =
         await waitUntil(
           async () => (await query("storage.snapshot")).pondBytes >= 7.5 * gib,
           "real sparse-fixture storage snapshot",
-          45000,
+          45_000,
         );
         await storageScreen();
         await waitFor(
@@ -908,7 +917,7 @@ exports.verifyBrowserLibraryCopyStorage =
         await waitUntil(
           async () => (await query("storage.snapshot")).pondBytes >= 11 * gib,
           "real snapshot-cache expiry measures grown sparse file",
-          45000,
+          45_000,
         );
         await selectSetting("Size Limit", "10 GB", "maxLibraryGb", 10);
         await waitFor(
@@ -1020,7 +1029,7 @@ exports.verifyBrowserLibraryCopyStorage =
         const final = await query("library.info");
         assert.equal(final.path, original.path);
         assert.equal(
-          readJson(join(final.path, "metadata.json")).id,
+          readJson(nodePath.join(final.path, "metadata.json")).id,
           originalId,
         );
         for (const key of ["name", "icon", "mark", "accent"])
@@ -1034,9 +1043,12 @@ exports.verifyBrowserLibraryCopyStorage =
         if (pointer) assert.equal(readJson(pointer).path, original.path);
         record.restored = true;
         saveRecord();
-        assert.equal(dirname(owned), parent);
-        assert.match(basename(owned), /^Circe copy storage \d+-\d+$/);
-        assert.equal(original.path.startsWith(`${owned}${sep}`), false);
+        assert.equal(nodePath.dirname(owned), parent);
+        assert.match(nodePath.basename(owned), /^Circe copy storage \d+-\d+$/);
+        assert.equal(
+          original.path.startsWith(`${owned}${nodePath.sep}`),
+          false,
+        );
         if (existsSync(owned)) {
           const actual = lstatSync(owned);
           assert.ok(record.ownedIdentity);
@@ -1050,8 +1062,10 @@ exports.verifyBrowserLibraryCopyStorage =
             );
           for (const library of record.libraries) {
             assert.ok([sourcePath, targetPath].includes(library.path));
-            if (existsSync(join(library.path, "metadata.json"))) {
-              const id = readJson(join(library.path, "metadata.json")).id;
+            if (existsSync(nodePath.join(library.path, "metadata.json"))) {
+              const id = readJson(
+                nodePath.join(library.path, "metadata.json"),
+              ).id;
               assert.notEqual(id, originalId);
               if (library.id) assert.equal(id, library.id);
             }

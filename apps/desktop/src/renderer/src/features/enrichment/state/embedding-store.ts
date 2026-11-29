@@ -60,7 +60,7 @@ export async function setEmbedding(
   });
 }
 
-export function clearEmbeddings(ids?: readonly string[]): number {
+export function clearEmbeddings(ids?: ReadonlyArray<string>): number {
   if (ids && ids.length > 0) {
     let count = 0;
     store.setState((s) => {

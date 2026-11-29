@@ -1,14 +1,13 @@
-import { copyFile } from "node:fs/promises";
-import { dialog } from "electron";
+import { copyFile, stat } from "node:fs/promises";
+import { dialog, shell } from "electron";
 import { z } from "zod";
 import type { OkResult } from "../../../shared/query-contracts-shared";
-import {
-  type TransferDelivery,
-  transferDelivery,
-} from "../../core/transfer-delivery";
+import { transferDelivery } from "../../core/transfer-delivery";
+import type { TransferDelivery } from "../../core/transfer-delivery";
 import { transferJobStore } from "../../core/transfer-jobs";
 import { retryTransferJob } from "../../core/transfer-operations";
-import { type QueryHandlerMap, query, StringParam } from "./params";
+import { query, StringParam } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 export function createTransferJobQueries(dependencies: {
   delivery(): TransferDelivery | null;
@@ -32,15 +31,17 @@ export function createTransferJobQueries(dependencies: {
       z.object({ id: StringParam }),
       async ({ id }) => {
         const owner = dependencies.delivery();
-        if (!owner)
+        if (!owner) {
           return {
             ok: false as const,
             error: "This transfer has no browser download.",
           };
+        }
         const artifact = await owner.artifact(id);
         const destination = await dependencies.chooseFile(artifact.filename);
-        if (!destination)
+        if (!destination) {
           return { ok: false as const, reason: "cancelled" as const };
+        }
         const current = await owner.artifact(id);
         await dependencies.copyFile(current.path, destination);
         return { ok: true as const };
@@ -49,6 +50,22 @@ export function createTransferJobQueries(dependencies: {
     "transferJobs.retry": query(
       z.object({ id: StringParam }),
       ({ id }) => dependencies.delivery()?.retry(id) ?? dependencies.retry(id),
+    ),
+    "transferJobs.reveal": query(
+      z.object({ path: StringParam }),
+      async ({ path }) => {
+        const exported = (await dependencies.store().list()).some(
+          (job) =>
+            job.status === "completed" &&
+            job.request.kind.startsWith("export_") &&
+            job.request.destination === path,
+        );
+        if (!exported || !(await stat(path).catch(() => null))) {
+          return { ok: false, error: "This export is no longer there." };
+        }
+        shell.showItemInFolder(path);
+        return { ok: true };
+      },
     ),
   } satisfies QueryHandlerMap;
 }

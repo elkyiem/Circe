@@ -1,8 +1,11 @@
 import { sourceIdentity } from "@pond/schema/domain";
 import { colorNear } from "@pond/schema/filters/color";
+import { fileExtension } from "@pond/schema/filters/fields";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { seededOrderKey } from "../../shared/order-key";
+import { ensureAssetIndex } from "../core/duplicates/asset-index";
+import { ensureRuleTables } from "../core/rules/ledger";
 import {
   ensureVecDeleteTrigger,
   ensureVecTables,
@@ -43,6 +46,10 @@ export function initializePondSchema(
       }
     },
   );
+  sqlite.function("pond_file_extension", { deterministic: true }, (path) => {
+    const text = z.string().safeParse(path);
+    return text.success ? fileExtension(text.data) : null;
+  });
   sqlite.function("pond_order_key", { deterministic: true }, (id, seed) =>
     z.string().safeParse(id).success && z.string().safeParse(seed).success
       ? seededOrderKey(z.string().parse(id), z.string().parse(seed))
@@ -56,6 +63,8 @@ export function initializePondSchema(
   const vectorEnabled = loadVectorExtension(sqlite);
   if (vectorEnabled) ensureVecTables(sqlite);
   migratePond(sqlite);
+  ensureAssetIndex(sqlite);
+  ensureRuleTables(sqlite);
   sqlite.exec(
     "CREATE TABLE IF NOT EXISTS mutation_commits (batch_id TEXT PRIMARY KEY)",
   );

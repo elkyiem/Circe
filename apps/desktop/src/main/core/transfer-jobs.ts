@@ -12,10 +12,10 @@ import { app } from "electron";
 import { ulid } from "ulid";
 import { z } from "zod";
 import type { OkResult } from "../../shared/query-contracts-shared";
-import {
-  type TransferJob,
-  TransferJobSchema,
-  type TransferRequest,
+import { TransferJobSchema } from "../../shared/transfer-contracts";
+import type {
+  TransferJob,
+  TransferRequest,
 } from "../../shared/transfer-contracts";
 import { renameWithRetry } from "../lib/rename-retry";
 import { libraryId, libraryRoot } from "../paths";
@@ -38,6 +38,12 @@ interface TransferContext {
   write: () => Promise<void>;
   record: (copy: CopyCheckpoint) => Promise<void>;
 }
+const MissingFileSchema = z.object({ code: z.literal("ENOENT") });
+
+function isMissingFile(cause: unknown): boolean {
+  return MissingFileSchema.safeParse(cause).success;
+}
+
 const scope = new AsyncLocalStorage<TransferContext>();
 class TransferCancelledError extends Error {
   constructor() {
@@ -69,9 +75,11 @@ export function createTransferJobStore(directory: string) {
   async function load() {
     loaded ??= (async () => {
       const text = await readFile(join(directory, "jobs.json"), "utf8").catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
+        (cause: unknown) => {
+          if (isMissingFile(cause)) {
+            return null;
+          }
+          throw cause;
         },
       );
       if (!text) return;
@@ -97,8 +105,9 @@ export function createTransferJobStore(directory: string) {
     if (
       retryId &&
       (!previous || running.has(retryId) || previous.status === "completed")
-    )
+    ) {
       throw new Error("This transfer cannot be retried.");
+    }
     const job: TransferJob = previous ?? {
       id: ulid(),
       request,
@@ -139,9 +148,11 @@ export function createTransferJobStore(directory: string) {
         const text = await readFile(
           join(directory, `${job.id}.jsonl`),
           "utf8",
-        ).catch((error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return "";
-          throw error;
+        ).catch((cause: unknown) => {
+          if (isMissingFile(cause)) {
+            return "";
+          }
+          throw cause;
         });
         for (const line of text.split("\n").filter(Boolean)) {
           try {
@@ -184,8 +195,9 @@ export function createTransferJobStore(directory: string) {
     async cancel(id: string): Promise<OkResult> {
       await load();
       const context = running.get(id);
-      if (!context)
+      if (!context) {
         return { ok: false, error: "This transfer already finished." };
+      }
       context.cancelled = true;
       context.job.status = "cancelling";
       context.job.updatedAt = Date.now();
@@ -200,8 +212,9 @@ export function createTransferJobStore(directory: string) {
         running.has(job.id) ||
         job.status === "running" ||
         job.status === "cancelling"
-      )
+      ) {
         return { ok: false, error: "This transfer is still running." };
+      }
       entries.delete(job.id);
       await write();
       await rm(join(directory, `${job.id}.jsonl`), { force: true });
@@ -223,12 +236,16 @@ export function runTransferJob<T>(
 ) {
   return libraryAccess.run(() =>
     runLibraryTransfer(async () => {
-      if ((await realpath(request.origin)) !== (await realpath(libraryRoot())))
+      if (
+        (await realpath(request.origin)) !== (await realpath(libraryRoot()))
+      ) {
         throw new Error("The library changed before this transfer started.");
-      if (request.originLibraryId && request.originLibraryId !== libraryId())
+      }
+      if (request.originLibraryId && request.originLibraryId !== libraryId()) {
         throw new Error(
           "This transfer belongs to another Library. Start a new transfer.",
         );
+      }
       return transferJobStore().run(
         { ...request, originLibraryId: request.originLibraryId ?? libraryId() },
         operation,

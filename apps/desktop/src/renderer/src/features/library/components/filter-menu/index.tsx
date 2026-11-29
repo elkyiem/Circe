@@ -1,13 +1,11 @@
 import { IconBookmark, IconFilterOff } from "@pond/icons";
-import { isPredicate, type Predicate } from "@pond/schema/filters/types";
-import { Button, Tooltip } from "@pond/ui";
+import { isPredicate } from "@pond/schema/filters/types";
+import type { FieldId, Predicate } from "@pond/schema/filters/types";
+import { Button, SplitButton, Tooltip } from "@pond/ui";
 import { useMemo } from "react";
 import { useFolders } from "@/features/library/state/folders";
 import { libraryHeader } from "@/features/library/state/library-header";
-import { savedViews } from "@/features/library/state/saved-views";
 import {
-  setSemanticQuery,
-  setVisualProbe,
   updateLocalFilters,
   useActiveViewId,
   useFilterQuery,
@@ -23,41 +21,38 @@ import {
 import { BrandTile } from "@/features/sources";
 import { useTagGroups, useTags } from "@/features/tags";
 import { FilterToolbar } from "@/shared/components/filter-toolbar";
-import { errorCopy } from "@/shared/lib/error-copy";
 import { FolderIcon } from "@/shared/lib/folder-icons";
-import { notify } from "@/shared/lib/toast";
 import { usePrefs } from "@/shared/state/prefs";
 import { AddFilter } from "./add";
+import { AppliedFilters } from "./applied";
 import { FilterCategory } from "./category";
 import { CustomizeFilters } from "./customize";
-import { choiceOptions, type FilterOption, presetOptions } from "./options";
+import { choiceOptions, presetOptions } from "./options";
+import type { FilterOption } from "./options";
 import { SemanticChip, VisualChip } from "./overlay";
 import { sourceOptions } from "./source-options";
-import {
-  type FilterChipId,
-  filterToolbar,
-  type OverlayId,
-  useFilterToolbar,
-} from "./toolbar-state";
+import { filterToolbar, useFilterToolbar } from "./toolbar-state";
+import type { FilterChipId, OverlayId } from "./toolbar-state";
+import { clearFilters, saveFilterView, saveViewLabel } from "./view-actions";
 
 interface FilterChoices {
-  tags: FilterOption[];
-  folder: FilterOption[];
-  source: FilterOption[];
-  creator: FilterOption[];
-  account: FilterOption[];
+  tags: Array<FilterOption>;
+  folder: Array<FilterOption>;
+  source: Array<FilterOption>;
+  creator: Array<FilterOption>;
+  account: Array<FilterOption>;
 }
 
 interface FilterBarData {
-  tags: readonly { name: string }[];
-  tagGroups: readonly { name: string; tagNames: readonly string[] }[];
-  folders: readonly {
+  tags: ReadonlyArray<{ name: string }>;
+  tagGroups: ReadonlyArray<{ name: string; tagNames: ReadonlyArray<string> }>;
+  folders: ReadonlyArray<{
     id: string;
     name: string;
     parentId?: string | null;
     color?: string | null;
     icon?: string;
-  }[];
+  }>;
   facets: ReturnType<typeof useNlFacets>;
   refs: ReturnType<typeof accountRefsFromSync>;
 }
@@ -100,17 +95,21 @@ export function FilterToggleView(data: FilterBarData) {
   const rows = useMemo(() => query.rules.filter(isPredicate), [query.rules]);
   const choices = useMemo(() => filterChoices(data, rows), [data, rows]);
   if (layout === "applied") {
-    return (
-      <AddFilter
-        choices={choices}
-        rows={rows}
-        onChange={updateLocalFilters}
-        applied={[
-          ...rows.map((row) => (row.field === "height" ? "width" : row.field)),
-          ...(visual ? (["visual"] as const) : []),
-          ...(semantic ? (["semantic"] as const) : []),
-        ]}
-      />
+    const applied: Array<FilterChipId> = [
+      ...(visual ? (["visual"] as const) : []),
+      ...(semantic ? (["semantic"] as const) : []),
+      ...new Set(
+        rows.map((row) => (row.field === "height" ? "width" : row.field)),
+      ),
+    ];
+    const props = { choices, rows, onChange: updateLocalFilters, applied };
+    return applied.length ? (
+      <SplitButton.Root variant="ghost" size="sm" aria-label="Filters">
+        <AppliedFilters {...props} />
+        <AddFilter {...props} segment />
+      </SplitButton.Root>
+    ) : (
+      <AddFilter {...props} />
     );
   }
   return (
@@ -129,7 +128,7 @@ export function FilterToggleView(data: FilterBarData) {
 
 function filterChoices(
   { tags, tagGroups, folders, facets, refs }: FilterBarData,
-  rows: readonly Predicate[],
+  rows: ReadonlyArray<Predicate>,
 ): FilterChoices {
   const selectedSources = rows
     .filter((row) => row.field === "source")
@@ -137,10 +136,13 @@ function filterChoices(
       (Array.isArray(row.value) ? row.value : [row.value]).map(String),
     );
   const tagGroupOf = new Map<string, string>();
-  for (const group of tagGroups)
-    for (const name of group.tagNames)
-      if (!tagGroupOf.has(name.toLowerCase()))
+  for (const group of tagGroups) {
+    for (const name of group.tagNames) {
+      if (!tagGroupOf.has(name.toLowerCase())) {
         tagGroupOf.set(name.toLowerCase(), group.name);
+      }
+    }
+  }
   const folderNames = new Map(
     folders.map((folder) => [folder.id, folder.name]),
   );
@@ -199,119 +201,72 @@ export function FilterBarView(data: FilterBarData) {
   const visual = useVisualProbe();
   const activeViewId = useActiveViewId();
   const rows = useMemo(() => query.rules.filter(isPredicate), [query.rules]);
+  const choices = useMemo(() => filterChoices(data, rows), [data, rows]);
+  const fieldChoices: Partial<Record<FieldId, Array<FilterOption>>> = choices;
+  if (layout === "applied") {
+    return null;
+  }
   const activeFields = rows.map((row) =>
     row.field === "height" ? "width" : row.field,
   );
-  const appliedLayout = layout === "applied";
   const fields = [
     ...new Set(
-      (appliedLayout ? activeFields : [...pinned, ...activeFields]).map(
-        (field) => (field === "height" ? "width" : field),
+      [...pinned, ...activeFields].map((field) =>
+        field === "height" ? "width" : field,
       ),
     ),
   ];
-  const shownOverlays: OverlayId[] = appliedLayout
-    ? [
-        ...(visual ? (["visual"] as const) : []),
-        ...(semantic ? (["semantic"] as const) : []),
-      ]
-    : [
-        ...(overlays.includes("visual") || visual ? (["visual"] as const) : []),
-        ...(overlays.includes("semantic") || semantic
-          ? (["semantic"] as const)
-          : []),
-      ];
-  const chips: FilterChipId[] = appliedLayout
-    ? [...shownOverlays, ...fields]
-    : [
-        ...fields.filter((field) => field === "color"),
-        ...shownOverlays,
-        ...fields.filter((field) => field !== "color"),
-      ];
-  const choices = useMemo(() => filterChoices(data, rows), [data, rows]);
-
-  const apply = (next: Predicate[]) => {
-    updateLocalFilters(next);
-  };
+  const shownOverlays: Array<OverlayId> = [
+    ...(overlays.includes("visual") || visual ? (["visual"] as const) : []),
+    ...(overlays.includes("semantic") || semantic
+      ? (["semantic"] as const)
+      : []),
+  ];
+  const chips: Array<FilterChipId> = [
+    ...fields.filter((field) => field === "color"),
+    ...shownOverlays,
+    ...fields.filter((field) => field !== "color"),
+  ];
   const hasActiveFilters =
     rows.length > 0 || Boolean(semantic) || Boolean(visual);
-  const saveView = () => {
-    if (activeViewId) {
-      void savedViews.updateCurrent(activeViewId).catch((error) =>
-        notify({
-          id: "save-filter-view",
-          title: "Couldn't update the saved view",
-          description: errorCopy(error, "Try again."),
-        }),
-      );
-      return;
-    }
-    void savedViews
-      .create({ kind: "saved_view", name: "Untitled" })
-      .then((view) => savedViews.startEditing(view.id))
-      .catch((error) =>
-        notify({
-          id: "save-filter-view",
-          title: "Couldn't save the view",
-          description: errorCopy(error, "Try again."),
-        }),
-      );
-  };
-  const clearAll = () => {
-    updateLocalFilters([]);
-    setSemanticQuery(null);
-    setVisualProbe(null);
-  };
-  const saveLabel = activeViewId ? "Update View" : "Save View";
-  const viewActions = (
-    <>
-      <Tooltip label={saveLabel} side="bottom">
-        <Button
-          icon
-          size="sm"
-          variant="ghost"
-          aria-label={saveLabel}
-          onClick={saveView}
-        >
-          <IconBookmark />
-        </Button>
-      </Tooltip>
-      <Tooltip label="Clear Filters" side="bottom">
-        <Button
-          icon
-          size="sm"
-          variant="ghost"
-          aria-label="Clear Filters"
-          disabled={!hasActiveFilters}
-          onClick={clearAll}
-        >
-          <IconFilterOff />
-        </Button>
-      </Tooltip>
-    </>
-  );
+  const saveLabel = saveViewLabel(activeViewId);
   return (
     <FilterToolbar.Bar
-      open={appliedLayout ? chips.length > 0 : open}
+      open={open}
       id="library-filter-toolbar"
       label="Library Filters"
-      wrap={appliedLayout}
       actions={
-        appliedLayout ? (
-          hasActiveFilters ? (
-            viewActions
-          ) : null
-        ) : (
-          <>
-            <CustomizeFilters
-              choices={choices}
-              activeFields={activeFields}
-              semanticActive={Boolean(semantic)}
-              visualActive={Boolean(visual)}
-            />
-            {viewActions}
-          </>
-        )
+        <>
+          <CustomizeFilters
+            choices={choices}
+            activeFields={activeFields}
+            semanticActive={Boolean(semantic)}
+            visualActive={Boolean(visual)}
+          />
+          <Tooltip label={saveLabel} side="bottom">
+            <Button
+              icon
+              size="sm"
+              variant="ghost"
+              aria-label={saveLabel}
+              onClick={() => saveFilterView(activeViewId)}
+            >
+              <IconBookmark />
+            </Button>
+          </Tooltip>
+          <Tooltip label="Clear Filters" side="bottom">
+            <Button
+              icon
+              size="sm"
+              variant="ghost"
+              aria-label="Clear Filters"
+              disabled={!hasActiveFilters}
+              onClick={clearFilters}
+            >
+              <IconFilterOff />
+            </Button>
+          </Tooltip>
+        </>
       }
     >
       {chips.map((chip) =>
@@ -323,12 +278,9 @@ export function FilterBarView(data: FilterBarData) {
           <FilterCategory
             key={chip}
             field={chip}
-            options={
-              Object.entries(choices).find(([field]) => field === chip)?.[1] ??
-              presetOptions(chip)
-            }
+            options={fieldChoices[chip] ?? presetOptions(chip)}
             rows={rows}
-            onChange={apply}
+            onChange={updateLocalFilters}
           />
         ),
       )}

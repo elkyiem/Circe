@@ -109,6 +109,13 @@ filtered afterward.
   records from your own PDS, then hydrates the posts through the public
   AppView. Nothing is signed in, so `auth_required` means the Account has no
   DID yet.
+- LinkedIn reads saved posts from `/my-items/saved-posts/`. The walk replays
+  the page's own Voyager search request with your session's CSRF token and
+  pages it by offset, so the resume cursor is the next `start`. When no request
+  can be found, it reads the rendered results and clicks "Show more results"
+  instead, which never marks the list `complete`. A checkpoint, a challenge,
+  or status 999 stops the walk and marks the Account at risk. The list shows
+  no save date, so posts carry the publish time held in their activity id.
 
 A save harvested from chosen collections is filed into Folders named
 `<Source>/<collection>` (`collection-folders.ts`). Harvesters tag each entry
@@ -118,6 +125,12 @@ scope change files saves Pond already had. Filing adds to a save's Folders and
 never removes one. `SourceSyncPrefs.collectionFolders` remembers each
 collection's Folder id, so renaming the Folder keeps it in use; a deleted one
 is created again. `importScope.addToFolders: false` turns filing off.
+
+A site hook can name the collections a capture was added to (Cosmos sends
+the `clusterIdsToConnect` of its save request as the `url` item's
+`collectionIds`). `fileCapturedCollections` (`captured-collections.ts`)
+files that Save right away with the same rules, when the Source has exactly
+one Account. Anything it can't file waits for the next Sync.
 
 With no collections picked, `addToFolders: true` files every collection
 (`collectionFiling` in `shared/import-scope.ts`) on X, Instagram, TikTok, and

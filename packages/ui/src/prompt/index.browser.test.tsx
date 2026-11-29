@@ -1,8 +1,8 @@
 import { MotionConfig } from "motion/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { userEvent } from "vitest/browser";
 import { Prompt } from ".";
 
 const OTHER = "other";
@@ -19,7 +19,7 @@ function Question({ onSubmit }: { onSubmit?: (answer: string) => void }) {
             {["Cabin", "Furniture"].map((option, index) => (
               <Prompt.Choice
                 key={option}
-                letter={String.fromCharCode(65 + index)}
+                marker={index + 1}
                 selected={choice === option}
                 onClick={() => setChoice(option)}
               >
@@ -27,7 +27,7 @@ function Question({ onSubmit }: { onSubmit?: (answer: string) => void }) {
               </Prompt.Choice>
             ))}
             <Prompt.Freeform
-              letter="C"
+              marker="3"
               placeholder="Other"
               selected={choice === OTHER}
               value={text}
@@ -72,7 +72,7 @@ describe("Prompt keyboard", () => {
   });
 
   it("gives the freeform field a default name and passes Enter to the caller", async () => {
-    const answers: string[] = [];
+    const answers: Array<string> = [];
     const screen = await render(
       <Question onSubmit={(answer) => answers.push(answer)} />,
     );
@@ -91,7 +91,7 @@ describe("Prompt keyboard", () => {
     const screen = await render(
       <Prompt.Root>
         <Prompt.Choices aria-label="Folder">
-          <Prompt.Freeform letter="A" aria-label="Folder Name" />
+          <Prompt.Freeform marker="1" aria-label="Folder Name" />
         </Prompt.Choices>
       </Prompt.Root>,
     );

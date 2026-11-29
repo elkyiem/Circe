@@ -1,11 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-  createPostRenderer,
-  type PostRenderer,
-  type RenderedPost,
-  type XPost,
-} from "@pond/render";
+import { createPostRenderer } from "@pond/render";
+import type { PostRenderer, RenderedPost, XPost } from "@pond/render";
 import type { Capture } from "@pond/schema/raw";
 import type { TweetCardData } from "@shared/tweet-card";
 import { app } from "electron";
@@ -17,11 +13,14 @@ import { captureToXPost } from "./x-post";
 
 /** Matches the React card, so thumbnails keep their size whichever renderer drew them. */
 const POST_WIDTH = 550;
+/** threads.com's post column, so media sizes and the carousel's cut-off tile match the site. */
+const THREADS_WIDTH = 640;
 const DPR = 2;
 const IDLE_DISPOSE_MS = 60_000;
 
 let renderer: Promise<PostRenderer | null> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let reportedMissing = false;
 
 function resourcesDir(): string | null {
   const candidates = app.isPackaged
@@ -30,16 +29,26 @@ function resourcesDir(): string | null {
         join(app.getAppPath(), "resources", "render"),
         join(process.cwd(), "resources", "render"),
       ];
-  return (
-    candidates.find((dir) => existsSync(join(dir, "pond-render.wasm"))) ?? null
+  const found = candidates.find((dir) =>
+    existsSync(join(dir, "pond-render.wasm")),
   );
+  if (!found && !reportedMissing) {
+    reportedMissing = true;
+    log.warn(
+      "[pond render-post] no pond-render.wasm; X and Threads use the React card and Bluesky gets none. Run `node packages/render/scripts/build.mjs`.",
+      candidates,
+    );
+  }
+  return found ?? null;
 }
 
 /** Arial, Apple Color Emoji and Hiragino are read from macOS; Pond may not ship them. */
 function getRenderer(): Promise<PostRenderer | null> {
   if (process.platform !== "darwin") return Promise.resolve(null);
+  /** Without a build there is nothing to cache, so one built later is picked up without a restart. */
+  const dir = renderer ? null : resourcesDir();
+  if (!renderer && !dir) return Promise.resolve(null);
   renderer ??= (async () => {
-    const dir = resourcesDir();
     if (!dir) return null;
     try {
       return await createPostRenderer({
@@ -47,8 +56,8 @@ function getRenderer(): Promise<PostRenderer | null> {
         fontsDir: join(dir, "fonts"),
         cacheDir: join(app.getPath("userData"), "render-cache"),
       });
-    } catch (err) {
-      log.warn("[pond render-post] renderer unavailable", err);
+    } catch (error) {
+      log.warn("[pond render-post] renderer unavailable", error);
       return null;
     }
   })();
@@ -102,8 +111,9 @@ async function fillImageSizes(post: XPost): Promise<void> {
       if (size) Object.assign(box, size);
     }),
   );
-  if (post.media)
+  if (post.media) {
     post.media = post.media.filter((m) => m.width > 0 && m.height > 0);
+  }
   if (post.quote?.media) {
     post.quote.media = post.quote.media.filter(
       (m) => m.width > 0 && m.height > 0,
@@ -120,8 +130,8 @@ async function withRenderer(
   if (!engine) return null;
   try {
     return await draw(engine);
-  } catch (err) {
-    log.warn(`[pond render-post] ${label} render failed`, err);
+  } catch (error) {
+    log.warn(`[pond render-post] ${label} render failed`, error);
     return null;
   } finally {
     scheduleIdleDispose();
@@ -158,7 +168,7 @@ export async function renderThreadsPostPng(
   return withRenderer("Threads", (engine) =>
     engine.render("threads", post, {
       theme: scheme,
-      width: POST_WIDTH,
+      width: THREADS_WIDTH,
       dpr: DPR,
     }),
   );

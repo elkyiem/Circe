@@ -8,7 +8,7 @@ import type { WebValue } from "@shared/web-serialization";
 import { z } from "zod";
 
 interface EagleSelection {
-  files: File[];
+  files: Array<File>;
   tokens: Set<string>;
   uploads: Map<File, Promise<string>>;
   disposed: boolean;
@@ -16,7 +16,7 @@ interface EagleSelection {
 }
 
 export function createBrowserEagleImport(input: {
-  pick(): Promise<File[]>;
+  pick(): Promise<Array<File>>;
   upload(file: File): Promise<string>;
   remove(token: string, keepalive?: boolean): Promise<void>;
   request(path: string, body: string): Promise<WebValue>;
@@ -49,7 +49,7 @@ export function createBrowserEagleImport(input: {
       const files = await input.pick();
       if (!files.length || picking !== generation)
         return { ok: false, reason: "cancelled" };
-      if (files.length > 1000000)
+      if (files.length > 1_000_000)
         throw new Error(
           "Choose an Eagle Library containing at most 1,000,000 files per import.",
         );

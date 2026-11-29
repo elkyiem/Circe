@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import log from "electron-log/main.js";
 
 export class LibraryTransitionError extends Error {
   constructor(
@@ -87,9 +88,9 @@ export function createLibraryAccess() {
                 clearTimeout(timer);
                 resolve();
               },
-              (error) => {
+              (cause: unknown) => {
                 clearTimeout(timer);
-                reject(error);
+                reject(cause);
               },
             );
         });
@@ -121,7 +122,7 @@ export function createLibraryAccess() {
             try {
               listener();
             } catch (error) {
-              console.error("[pond] Library resume subscriber failed", error);
+              log.error("[pond] Library resume subscriber failed", error);
             }
           }
         }

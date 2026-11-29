@@ -3,9 +3,9 @@ import { z } from "zod";
 import {
   CANVAS_RENDER_IPC,
   CanvasRenderImageSchema,
-  type WebCanvasRenderInput,
   WebCanvasRenderSchema,
 } from "../../shared/web-canvas-contracts";
+import type { WebCanvasRenderInput } from "../../shared/web-canvas-contracts";
 import { getPrefs } from "../core/prefs";
 import { safeHandle } from "../ipc/helpers";
 import { savesQueries } from "../ipc/queries/saves";
@@ -141,7 +141,7 @@ export async function renderWebCanvas(
                 "The Canvas render timed out. Try a smaller selection.",
               ),
             ),
-          120000,
+          120_000,
         );
         window.webContents.once("render-process-gone", () =>
           reject(new Error("The Canvas renderer stopped.")),

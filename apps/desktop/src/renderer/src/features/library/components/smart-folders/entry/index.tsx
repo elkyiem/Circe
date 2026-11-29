@@ -1,9 +1,10 @@
 import { useDndContext } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { IconChevronRight, IconDots } from "@pond/icons";
+import { IconDots } from "@pond/icons";
 import type { SavedView } from "@pond/schema/db";
-import { Button, cssVars, Menu, type MenuItemSpec, Sidebar } from "@pond/ui";
+import { Button, cssVars, Menu, Sidebar } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
 import { useReducedMotionConfig } from "motion/react";
 import { useId } from "react";
 import { savedViews } from "@/features/library/state/saved-views";
@@ -21,19 +22,18 @@ import type { OpenEditor, SavedViewPresentation } from "../types";
 import styles from "./styles.module.css";
 
 interface EntryProps {
-  organization: ReturnType<typeof useOrganizationTree>;
+  organization: Omit<ReturnType<typeof useOrganizationTree>, "root">;
   view: SavedView;
-  views: SavedView[];
-  childrenByParent: Map<string | null, SavedView[]>;
+  views: Array<SavedView>;
+  childrenByParent: Map<string | null, Array<SavedView>>;
   activeId: string | null;
-  onSelect: () => void;
   depth: number;
   editingViewId: string | null;
   onFinishRenaming: () => void;
   onStartRenaming: (id: string) => void;
   openEditor: OpenEditor;
   presentations: Record<string, SavedViewPresentation>;
-  quickAccessIds: string[];
+  quickAccessIds: Array<string>;
   drop: SmartFolderDrop | null;
   groupOpen: (id: string) => boolean;
   onGroupOpenChange: (id: string, open: boolean) => void;
@@ -45,7 +45,6 @@ export function SmartFolderEntry({
   views,
   childrenByParent,
   activeId,
-  onSelect,
   depth,
   editingViewId,
   onFinishRenaming,
@@ -84,14 +83,11 @@ export function SmartFolderEntry({
   const { label, icon: Icon } = ENTRY_TYPES[view.kind];
   const presentation = presentations[view.id] ?? {};
   const color = folderColorCss(presentation.color);
-  const select = () => {
-    savedViews.select(view.id);
-    onSelect();
-  };
+  const select = () => savedViews.select(view.id);
   const selectedCount = views.filter((entry) =>
     organization.selected.includes(entry.id),
   ).length;
-  const items = (): MenuItemSpec[] =>
+  const items = (): Array<MenuItemSpec> =>
     selectedCount > 1 && organization.selected.includes(view.id)
       ? selectionItems(organization.selected, views)
       : entryItems({
@@ -102,10 +98,7 @@ export function SmartFolderEntry({
           openEditor,
           onRename: () => onStartRenaming(view.id),
           onStartRenaming,
-          onCreated: () => {
-            onGroupOpenChange(view.id, true);
-            onSelect();
-          },
+          onCreated: () => onGroupOpenChange(view.id, true),
           presentation,
           quickAccessIds,
         });
@@ -123,6 +116,7 @@ export function SmartFolderEntry({
       >
         <div
           className={styles.row}
+          data-hover-row={renaming ? undefined : ""}
           data-dragging={isDragging || undefined}
           data-drop={drop?.id === view.id ? drop.kind : undefined}
           data-smart-folder-sortable={view.id}
@@ -149,9 +143,7 @@ export function SmartFolderEntry({
                   ?.querySelector<HTMLElement>('[role="treeitem"]')
                   ?.focus();
               }}
-            >
-              <IconChevronRight size={12} strokeWidth={2} />
-            </Button>
+            />
           ) : null}
           {renaming ? (
             <div className={styles.editor}>
@@ -187,14 +179,18 @@ export function SmartFolderEntry({
               ref={setActivatorNodeRef}
               onKeyDown={(event) => {
                 listeners?.onKeyDown?.(event);
-                if (!keyboardDrag && !event.defaultPrevented)
+                if (!keyboardDrag && !event.defaultPrevented) {
                   rowProps.onKeyDown?.(event);
+                }
               }}
             >
               <Sidebar.Icon>
                 <span style={color ? { color } : undefined}>
                   {presentation.icon ? (
-                    <FolderIcon name={presentation.icon} />
+                    <FolderIcon
+                      name={presentation.icon}
+                      state={isGroup ? (open ? "open" : "closed") : undefined}
+                    />
                   ) : (
                     <Icon />
                   )}
@@ -238,7 +234,6 @@ export function SmartFolderEntry({
               views={views}
               childrenByParent={childrenByParent}
               activeId={activeId}
-              onSelect={onSelect}
               depth={depth + 1}
               editingViewId={editingViewId}
               onFinishRenaming={onFinishRenaming}

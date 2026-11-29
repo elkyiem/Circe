@@ -7,7 +7,8 @@ import {
   IconGlobe,
   IconLink2,
 } from "@pond/icons";
-import { Menu, type MenuItemSpec } from "@pond/ui";
+import { Menu } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
 import {
   lazy,
   Suspense,
@@ -25,11 +26,11 @@ import {
 import { ViewerSaveNav } from "@/features/saves/components/viewers/viewer-save-nav";
 import { copyUrl } from "@/features/saves/lib/actions";
 import {
-  type ArchiveManifest,
   archiveUrlKey,
   buildArchiveViewerUrl,
   loadArchiveManifest,
 } from "@/features/saves/lib/media/archive";
+import type { ArchiveManifest } from "@/features/saves/lib/media/archive";
 import type { Save } from "@/features/saves/types";
 import { SpecMenu } from "@/shared/components/spec-context-menu";
 import { isBrowserRuntime } from "@/shared/lib/platform";
@@ -118,9 +119,15 @@ function ArchiveFrame({
 
   useEffect(() => {
     return window.pond.onArchiveNavigate(({ guestId, url }) => {
-      if (guestId == null || guestId !== guestIdRef.current) return;
+      if (
+        guestId === null ||
+        guestId === undefined ||
+        guestId !== guestIdRef.current
+      ) {
+        return;
+      }
       const index = pageIndexByKey.get(archiveUrlKey(url));
-      if (index != null) {
+      if (index !== undefined) {
         visit(index);
       } else {
         void window.pond.openExternal(url);
@@ -131,7 +138,7 @@ function ArchiveFrame({
   if (!page || !src) return null;
 
   const address = displayArchiveAddress(page.url);
-  const buildPageItems = (): MenuItemSpec[] =>
+  const buildPageItems = (): Array<MenuItemSpec> =>
     manifest.pages.map((p, index) => ({
       type: "checkbox",
       label: p.title.trim() || displayArchiveAddress(p.url),
@@ -232,7 +239,7 @@ function ArchiveFrame({
               reload={reload}
               onNavigate={(url) => {
                 const index = pageIndexByKey.get(archiveUrlKey(url));
-                if (index != null) visit(index);
+                if (index !== undefined) visit(index);
               }}
             />
           </Suspense>

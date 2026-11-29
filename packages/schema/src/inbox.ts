@@ -13,7 +13,12 @@ export const INBOX_STATE_LABELS = {
 export const InboxStateSchema = z.enum(INBOX_STATES);
 
 /** The capture paths a new Save can arrive through, each with its own Inbox switch. */
-const INBOX_CHANNELS = ["captures", "sync", "watches", "imports"] as const;
+export const INBOX_CHANNELS = [
+  "captures",
+  "sync",
+  "watches",
+  "imports",
+] as const;
 export type InboxChannel = (typeof INBOX_CHANNELS)[number];
 
 /** One-off captures feed the Inbox; bulk paths stay out so one Sync can't bury it. */
@@ -56,8 +61,9 @@ export function applyInboxChange(
   if (
     !next ||
     (next.inboxState === save.inboxState && next.inboxUntil === save.inboxUntil)
-  )
+  ) {
     return null;
+  }
   return next;
 }
 
@@ -65,12 +71,17 @@ function nextInbox(
   change: InboxChange,
   save: InboxFields & { deletedAt?: unknown },
 ): InboxFields | null {
-  if (change.kind === "snooze")
+  if (change.kind === "snooze") {
     return save.deletedAt ? null : inboxFields("snoozed", change.until);
-  if (change.state === "review")
+  }
+  if (change.state === "review") {
     return save.deletedAt ? null : inboxFields("review");
-  if (change.state === null) return save.inboxState ? NOT_IN_INBOX : null;
-  if (save.inboxState !== "review" && save.inboxState !== "snoozed")
+  }
+  if (change.state === null) {
+    return save.inboxState ? NOT_IN_INBOX : null;
+  }
+  if (save.inboxState !== "review" && save.inboxState !== "snoozed") {
     return null;
+  }
   return inboxFields("processed");
 }

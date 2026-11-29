@@ -1,8 +1,6 @@
 import type { Prefs } from "@pond/schema/db";
-import {
-  type WebWatchedFolderRequest,
-  WebWatchedFolderRequestSchema,
-} from "../../shared/web-watched-folder-contracts";
+import { WebWatchedFolderRequestSchema } from "../../shared/web-watched-folder-contracts";
+import type { WebWatchedFolderRequest } from "../../shared/web-watched-folder-contracts";
 import type { configureAutoImport } from "../core/auto-import";
 import { WebRequestError } from "./errors";
 import type { createHostLocations } from "./host-locations";

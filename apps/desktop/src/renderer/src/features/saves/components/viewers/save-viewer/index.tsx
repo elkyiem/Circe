@@ -1,6 +1,5 @@
 import { useHotkey } from "@tanstack/react-hotkeys";
 import {
-  type RefObject,
   Suspense,
   useCallback,
   useEffect,
@@ -8,46 +7,38 @@ import {
   useRef,
   useState,
 } from "react";
+import type { RefObject } from "react";
 import { StoredFileContent } from "@/features/saves/components/viewers/file-viewer";
-import {
-  MediaViewerFrame,
-  type ViewerNav,
-} from "@/features/saves/components/viewers/media-viewer";
-import {
-  type MediaSlide,
-  Slide,
-} from "@/features/saves/components/viewers/media-viewer/slide";
+import { MediaViewerFrame } from "@/features/saves/components/viewers/media-viewer";
+import type { ViewerNav } from "@/features/saves/components/viewers/media-viewer";
+import { Slide } from "@/features/saves/components/viewers/media-viewer/slide";
+import type { MediaSlide } from "@/features/saves/components/viewers/media-viewer/slide";
 import type { ViewerNavigation } from "@/features/saves/components/viewers/viewer-toolbar-groups";
-import {
-  type StageEntry,
-  useHeldStage,
-} from "@/features/saves/hooks/use-held-stage";
+import { useHeldStage } from "@/features/saves/hooks/use-held-stage";
+import type { StageEntry } from "@/features/saves/hooks/use-held-stage";
 import { MediaReadyContext } from "@/features/saves/hooks/use-media-ready";
-import {
-  type ChapterCue,
-  chaptersForSave,
-} from "@/features/saves/lib/media/chapters-vtt";
+import { chaptersForSave } from "@/features/saves/lib/media/chapters-vtt";
+import type { ChapterCue } from "@/features/saves/lib/media/chapters-vtt";
 import {
   PRELOAD_SETTLE_MS,
   preloadableImageUrl,
   preloadImage,
 } from "@/features/saves/lib/media/preload";
 import { needsVideoDownload } from "@/features/saves/lib/media/video-download";
-import {
-  buildViewerItems,
-  type ViewerItem,
-} from "@/features/saves/lib/media/viewer-item";
+import { buildViewerItems } from "@/features/saves/lib/media/viewer-item";
+import type { ViewerItem } from "@/features/saves/lib/media/viewer-item";
 import { openSave } from "@/features/saves/lib/save-nav";
 import type { Save } from "@/features/saves/types";
 import { useResolvedTheme } from "@/shared/hooks/use-resolved-theme";
 import { bindingKeys, useShortcutBindings } from "@/shared/lib/shortcuts";
-import styles from "./styles.module.css";
 import { VideoDownload } from "./video-download";
+import styles from "./styles.module.css";
 
 interface SaveViewerProps {
   save: Save;
   onNavigate?: (id: string) => void;
   onActiveFileIndexChange?: (fileIndex: number | null) => void;
+  onNavigationChange?: (navigation: ViewerNavigation | undefined) => void;
   navRef?: RefObject<ViewerNav | null>;
   showControls?: boolean;
 }
@@ -55,16 +46,15 @@ interface SaveViewerProps {
 interface StageItem {
   save: Save;
   item: ViewerItem;
-  chapters?: ChapterCue[];
+  chapters?: Array<ChapterCue>;
 }
 
 interface ViewerItemContentProps {
   save: Save;
   item: ViewerItem;
   active: boolean;
-  navigation?: ViewerNavigation;
   onNavigate?: (id: string) => void;
-  chapters?: ChapterCue[];
+  chapters?: Array<ChapterCue>;
 }
 
 function mediaSlideFor(save: Save, item: ViewerItem): MediaSlide {
@@ -79,6 +69,7 @@ function mediaSlideFor(save: Save, item: ViewerItem): MediaSlide {
     isAnimation:
       file?.mimeType === "image/gif" || /\.gif$/i.test(file?.path ?? ""),
     posterUrl: item.posterUrl,
+    posterIsCrossFile: item.posterIsCrossFile,
     width: file?.width ?? save.width ?? undefined,
     height: file?.height ?? save.height ?? undefined,
   };
@@ -95,7 +86,6 @@ function ViewerItemContent({
   save,
   item,
   active,
-  navigation,
   onNavigate,
   chapters,
 }: ViewerItemContentProps) {
@@ -117,7 +107,6 @@ function ViewerItemContent({
         title={save.title}
         artist={save.author}
         chapters={chapters}
-        slideNavigation={navigation}
       />
     );
   }
@@ -130,7 +119,6 @@ function ViewerItemContent({
         fileIndex={item.fileIndex}
         url={item.url}
         active={active}
-        navigation={navigation}
         viewerKind={item.capability.kind}
       />
     </Suspense>
@@ -141,6 +129,7 @@ export function SaveViewer({
   save,
   onNavigate = openSave,
   onActiveFileIndexChange,
+  onNavigationChange,
   navRef,
   showControls = true,
 }: SaveViewerProps) {
@@ -162,11 +151,13 @@ export function SaveViewer({
   const activeItem = items[boundedIndex];
   const activeFile = activeItem ? save.files[activeItem.fileIndex] : undefined;
 
+  if (activeIndex !== boundedIndex) {
+    setPosition({ saveId: save.id, index: boundedIndex });
+  }
+
   useEffect(() => {
     activeIndexRef.current = boundedIndex;
-    if (activeIndex !== boundedIndex)
-      setPosition({ saveId: save.id, index: boundedIndex });
-  }, [activeIndex, boundedIndex, save.id]);
+  }, [boundedIndex]);
 
   const step = useCallback(
     (delta: number): boolean => {
@@ -235,6 +226,10 @@ export function SaveViewer({
   }, [activeItem?.fileIndex, onActiveFileIndexChange]);
 
   useEffect(() => {
+    onNavigationChange?.(navigation);
+  }, [navigation, onNavigationChange]);
+
+  useEffect(() => {
     if (!navRef) return;
     navRef.current = { step };
     return () => {
@@ -278,7 +273,6 @@ export function SaveViewer({
             entry={entry}
             held={role === "held"}
             pending={role === "pending"}
-            navigation={navigation}
             onNavigate={onNavigate}
             onReady={stage.ready}
           />
@@ -293,14 +287,12 @@ function StageLayer({
   entry,
   held,
   pending,
-  navigation,
   onNavigate,
   onReady,
 }: {
   entry: StageEntry<StageItem>;
   held: boolean;
   pending: boolean;
-  navigation?: ViewerNavigation;
   onNavigate?: (id: string) => void;
   onReady: (key: string) => void;
 }) {
@@ -319,7 +311,6 @@ function StageLayer({
           save={value.save}
           item={value.item}
           active={!held}
-          navigation={held ? undefined : navigation}
           onNavigate={onNavigate}
           chapters={value.chapters}
         />

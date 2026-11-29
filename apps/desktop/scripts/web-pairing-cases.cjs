@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { BrowserWindow, app } = require("electron");
 const { realpathSync, writeFileSync } = require("node:fs");
-const { basename, join, sep } = require("node:path");
+const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: pause } = require("node:timers/promises");
 
@@ -23,8 +23,8 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     "Use an explicitly disposable pairing profile.",
   );
   const initial = await query("library.info");
-  assert.ok(realpathSync(initial.path).startsWith(`${root}${sep}`));
-  const originalFolder = basename(initial.path).replace(/\.pond$/, "");
+  assert.ok(realpathSync(initial.path).startsWith(`${root}${nodePath.sep}`));
+  const originalFolder = nodePath.basename(initial.path).replace(/\.pond$/, "");
   const proofs = [];
   const child = new BrowserWindow({
     width: 390,
@@ -41,7 +41,7 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
   const childRun = (source) =>
     child.webContents.executeJavaScript(source, true);
   const childWait = async (source) => {
-    const deadline = Date.now() + 25000;
+    const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
       if (await childRun(`Boolean(${source})`)) return;
       await pause(100);
@@ -79,12 +79,12 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
       "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
     );
     writeFileSync(
-      join(evidence, `${name}.png`),
+      nodePath.join(evidence, `${name}.png`),
       (await child.webContents.capturePage()).toPNG(),
       { mode: 0o600 },
     );
     writeFileSync(
-      join(evidence, `${name}.txt`),
+      nodePath.join(evidence, `${name}.txt`),
       await childRun("document.body.innerText"),
       { mode: 0o600 },
     );
@@ -117,11 +117,13 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     return (await response.json()).instance;
   };
   const waitReplacement = async (previous) => {
-    const deadline = Date.now() + 60000;
+    const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       try {
         if ((await instance()) !== previous) return;
-      } catch {}
+      } catch {
+        // The host is restarting, so the socket can drop until the new instance answers.
+      }
       await pause(150);
     }
     throw new Error("Pairing restart did not replace the host.");
@@ -140,10 +142,10 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     const baseline = await ownerList();
     await click("[data-pairing-create]");
     await waitFor(
-      "document.querySelector('[role=dialog] [aria-label=\"Connection code\"]')?.value.replace(/\\s/g,'').length===6",
+      String.raw`document.querySelector('[role=dialog] [aria-label="Connection code"]')?.value.replace(/\s/g,'').length===6`,
     );
     const code = await run(
-      "document.querySelector('[role=dialog] [aria-label=\"Connection code\"]').value.replace(/\\s/g,'')",
+      String.raw`document.querySelector('[role=dialog] [aria-label="Connection code"]').value.replace(/\s/g,'')`,
     );
     await snapshot("pairing-owner-code");
     await child.loadURL(origin);
@@ -242,7 +244,7 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
       "document.querySelector('[role=dialog] [aria-label=\"Connection code\"]')",
     );
     const unused = await childRun(
-      "document.querySelector('[role=dialog] [aria-label=\"Connection code\"]').value.replace(/\\s/g,'')",
+      String.raw`document.querySelector('[role=dialog] [aria-label="Connection code"]').value.replace(/\s/g,'')`,
     );
     await win.loadURL(`${origin}/settings/library`);
     await waitFor(
@@ -314,7 +316,7 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
   }
   if (failure) throw failure;
   writeFileSync(
-    join(evidence, "pairing-results.json"),
+    nodePath.join(evidence, "pairing-results.json"),
     JSON.stringify(
       { proofs, physicalDevice: false, disposableProfile: true, cleanup: true },
       null,

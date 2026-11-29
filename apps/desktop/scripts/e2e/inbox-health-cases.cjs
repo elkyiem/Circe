@@ -127,7 +127,7 @@ exports.inboxHealthCases = [
         assert.ok(["running", "completed"].includes(job.status), job.status);
         await waitFor(
           `window.pond.query('libraryHealth.overview',{}).then(value => value.job && value.job.id === ${JSON.stringify(job.id)} && value.job.status !== 'running' && value.check)`,
-          120000,
+          120_000,
         );
         const overview = await query("libraryHealth.overview");
         assert.equal(overview.job.status, "completed");
@@ -189,9 +189,10 @@ exports.inboxHealthCases = [
           "document.querySelector('button[aria-label^=\"Inbox\"]').setAttribute('data-e2e-target','inbox')",
         );
         await controls.click('[data-e2e-target="inbox"]');
-        // The browser keeps the Inbox in its URL, so its own history cannot reset it to All.
+        // Since Pond 2.8.3.1 the Inbox is its own /inbox route: a list grouped by Save
+        // type beside the review deck, whose top card is the capture just added.
         await waitFor(
-          "document.body.innerText.includes('Needs Review') && Boolean(document.querySelector('[aria-label=\\\"Review Inbox\\\"]')) && (document.documentElement.dataset.runtime !== 'browser' || location.search.includes('scope=inbox'))",
+          String.raw`Boolean(document.querySelector('[aria-label="Review Inbox"] [data-top]')) && (document.documentElement.dataset.runtime !== 'browser' || location.pathname === '/inbox')`,
         );
         await snapshot(`${mode}-inbox-review`);
         await controls.press("Escape");
@@ -203,7 +204,7 @@ exports.inboxHealthCases = [
         await clickText("button", "Check Library");
         await waitFor(
           "window.pond.query('libraryHealth.overview',{}).then(value => value.check && value.job && value.job.status === 'completed')",
-          120000,
+          120_000,
         );
         await snapshot(`${mode}-library-health`);
 

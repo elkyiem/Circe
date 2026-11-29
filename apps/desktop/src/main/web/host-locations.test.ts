@@ -14,7 +14,7 @@ import { afterEach, expect, it } from "vitest";
 import { HostLocationListRequestSchema } from "../../shared/web-host-locations";
 import { createHostLocations } from "./host-locations";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((path) => rm(path, { recursive: true, force: true })),
@@ -170,7 +170,7 @@ it("expires selections and creates folders only on an explicit request", async (
       scope,
     ),
   ).rejects.toThrow("already exists");
-  now = 600001;
+  now = 600_001;
   await expect(service.parent(folder.handle, "parent", scope)).rejects.toThrow(
     "expired",
   );

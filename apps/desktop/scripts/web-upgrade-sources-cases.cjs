@@ -1,9 +1,11 @@
 const assert = require("node:assert/strict");
 const { realpathSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
-const { isAbsolute, join, relative, sep } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
+
+const savedAt = (save) => JSON.stringify(save.savedAt);
 
 exports.verifyUpgradeSources = async function verifyUpgradeSources({
   win,
@@ -18,13 +20,13 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
 }) {
   const root = realpathSync(sandbox);
   const library = realpathSync((await query("library.info")).path);
-  const contained = relative(root, library);
+  const contained = nodePath.relative(root, library);
   assert.ok(root.includes("upgrade-220"));
   assert.ok(
     contained &&
       contained !== ".." &&
-      !contained.startsWith(`..${sep}`) &&
-      !isAbsolute(contained),
+      !contained.startsWith(`..${nodePath.sep}`) &&
+      !nodePath.isAbsolute(contained),
     "Use an isolated upgrade-220 Library, never a personal Library.",
   );
   const nonce = Date.now().toString(36);
@@ -39,7 +41,6 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
   })
     .png()
     .toBuffer();
-  let fixture;
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", fixture ?? "http://127.0.0.1")
       .pathname;
@@ -79,7 +80,7 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
   });
   const address = server.address();
   assert.ok(address?.port);
-  fixture = `http://127.0.0.1:${address.port}`;
+  const fixture = `http://127.0.0.1:${address.port}`;
   const feedUrl = `${fixture}/feed.xml`;
   const articleUrl = `${fixture}/article/rss`;
   const key = (keyCode) => {
@@ -115,7 +116,7 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
     await text('[aria-label="Search Actions"]', label);
     await clickText(label, '[role="menuitem"]');
   };
-  const poll = async (label, inspect, milliseconds = 60000) => {
+  const poll = async (label, inspect, milliseconds = 60_000) => {
     const until = Date.now() + milliseconds;
     while (Date.now() < until) {
       const result = await inspect();
@@ -124,7 +125,6 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
     }
     assert.fail(`Upgrade acceptance timed out: ${label}`);
   };
-  const savedAt = (save) => JSON.stringify(save.savedAt);
   const rowsFor = async (url) =>
     (await query("saves.listPage", { limit: 500 })).rows.filter(
       (row) => row.url === url,
@@ -219,11 +219,10 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
     await click('[aria-label="Save Actions"]');
     await text('[aria-label="Search save operations"]', "Move to Trash");
     await clickText("Move to Trash", '[role="menuitem"]');
-    await poll(
-      "owned RSS Save is trashed through the UI",
-      async () =>
-        (await query("saves.get", { id: original.id })).deletedAt != null,
-    );
+    await poll("owned RSS Save is trashed through the UI", async () => {
+      const { deletedAt } = await query("saves.get", { id: original.id });
+      return deletedAt !== null && deletedAt !== undefined;
+    });
     await loadLibrary();
     await newAction("Import from Links");
     await text('[role="dialog"] textarea', articleUrl);
@@ -233,7 +232,9 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
       "re-saving the same URL restores its original ID",
       async () => {
         const row = await query("saves.get", { id: original.id });
-        return row && row.deletedAt == null && row;
+        return (
+          row && (row.deletedAt === null || row.deletedAt === undefined) && row
+        );
       },
     );
     assert.equal(restored.id, original.id);
@@ -350,13 +351,13 @@ exports.verifyUpgradeSources = async function verifyUpgradeSources({
       }
     } finally {
       server.closeAllConnections();
-      await new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
     }
   }
   writeFileSync(
-    join(evidence, "upgrade220-sources-results.json"),
+    nodePath.join(evidence, "upgrade220-sources-results.json"),
     JSON.stringify(result, null, 2),
     { mode: 0o600 },
   );

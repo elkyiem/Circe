@@ -4,12 +4,13 @@ import {
   IconBookmark,
   IconCamera,
   IconChevronRight,
+  IconCircleWarning,
   IconCoffee,
   IconCrop,
-  IconGear3,
   IconImage,
   IconKeyboard,
-  IconLightbulb,
+  IconLink2,
+  IconNut,
 } from "@pond/icons";
 import {
   IconBrandArena,
@@ -18,7 +19,9 @@ import {
   IconBrandCosmos,
   IconBrandDribbble,
   IconBrandGithub,
+  IconBrandLinkedIn,
   IconBrandMarked,
+  IconBrandMymind,
   IconBrandSavee,
   IconBrandSubstack,
   IconBrandThreads,
@@ -39,20 +42,11 @@ import { Button } from "@pond/ui/button";
 import { Empty } from "@pond/ui/empty";
 import { Keyboard } from "@pond/ui/keyboard";
 import { Loader } from "@pond/ui/loader";
-import {
-  type ComponentType,
-  lazy,
-  type ReactNode,
-  Suspense,
-  type SVGProps,
-  useState,
-} from "react";
+import { lazy, Suspense, useState } from "react";
+import type { ComponentType, ReactNode, SVGProps } from "react";
 import { HOOK_SOURCES, harvestSourceForUrl } from "@/sources";
-import {
-  type CaptureTool,
-  sendMessage,
-  type ToolResult,
-} from "@/utils/messaging";
+import { sendMessage } from "@/utils/messaging";
+import type { CaptureTool, ToolResult } from "@/utils/messaging";
 import type { NativeUnreachable } from "@/utils/native";
 import { useLibrary } from "@/utils/use-library";
 import { useActiveTab, useShortcuts } from "../hooks";
@@ -107,7 +101,10 @@ interface Command {
   icon: ReactNode;
 }
 
-const GROUPS: readonly { label: string; commands: readonly Command[] }[] = [
+const GROUPS: ReadonlyArray<{
+  label: string;
+  commands: ReadonlyArray<Command>;
+}> = [
   {
     label: "Save",
     commands: [
@@ -170,7 +167,8 @@ const LOGOS = {
   unsplash: IconBrandUnsplash,
   bluesky: IconBrandBluesky,
   marked: IconBrandMarked,
-  mymind: IconLightbulb,
+  linkedin: IconBrandLinkedIn,
+  mymind: IconBrandMymind,
 } satisfies Record<ExternalSource, ComponentType<SVGProps<SVGSVGElement>>>;
 
 function Harvest({
@@ -235,7 +233,7 @@ function MoreRows({
   onConnection,
 }: {
   onShortcuts: () => void;
-  onConnection(): void;
+  onConnection: () => void;
 }) {
   return (
     <div className={styles.group}>
@@ -246,7 +244,7 @@ function MoreRows({
           className={styles.row}
           onClick={onConnection}
         >
-          <IconGear3 size={16} />
+          <IconLink2 size={16} />
           <span className={styles.label}>Connection</span>
           <IconChevronRight size={12} className={styles.trailing} />
         </Button>
@@ -267,7 +265,7 @@ function MoreRows({
         className={styles.row}
         onClick={() => void openPondSettings()}
       >
-        <IconGear3 size={16} />
+        <IconNut size={16} />
         <span className={styles.label}>Settings</span>
         <IconArrowUpRight size={12} className={styles.trailing} />
       </Button>
@@ -291,9 +289,10 @@ export function App() {
     "commands" | "shortcuts" | "connection" | "returned"
   >("commands");
 
-  if (view === "shortcuts")
+  if (view === "shortcuts") {
     return <ShortcutsPanel onBack={() => setView("returned")} />;
-  if (view === "connection" && ConnectionPanel)
+  }
+  if (view === "connection" && ConnectionPanel) {
     return (
       <Suspense fallback={null}>
         <ConnectionPanel
@@ -304,6 +303,7 @@ export function App() {
         />
       </Suspense>
     );
+  }
   return (
     <Commands
       {...library}
@@ -317,7 +317,7 @@ export function App() {
 interface CommandsProps extends ReturnType<typeof useLibrary> {
   returned: boolean;
   onShortcuts: () => void;
-  onConnection(): void;
+  onConnection: () => void;
 }
 
 function Commands({
@@ -348,6 +348,9 @@ function Commands({
     return (
       <Shell returned={returned}>
         <Empty.Root className={styles.center}>
+          <Empty.Media>
+            <IconCircleWarning size={14} />
+          </Empty.Media>
           <Empty.Title>
             {result.iris ? "Circé needs attention" : copy.title}
           </Empty.Title>
@@ -404,7 +407,7 @@ function Commands({
     <Shell returned={returned}>
       {tabId === undefined ? (
         <p className={styles.notice} role="status">
-          Pond can't capture this page. Open a regular web page to save it.
+          Pond can&apos;t capture this page. Open a regular web page to save it.
         </p>
       ) : null}
       {error ? (

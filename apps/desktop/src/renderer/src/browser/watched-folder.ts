@@ -1,8 +1,10 @@
 import {
   HostLocationEntrySchema,
   HostLocationListingSchema,
-  type HostLocationPurpose,
-  type HostLocationsRequest,
+} from "@shared/web-host-locations";
+import type {
+  HostLocationPurpose,
+  HostLocationsRequest,
 } from "@shared/web-host-locations";
 import type { WebValue } from "@shared/web-serialization";
 import { WebWatchedFolderRequestSchema } from "@shared/web-watched-folder-contracts";

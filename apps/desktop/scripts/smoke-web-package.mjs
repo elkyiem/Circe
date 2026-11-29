@@ -51,7 +51,7 @@ try {
         {
           env: environment,
           stdio: "inherit",
-          signal: AbortSignal.timeout(90000),
+          signal: AbortSignal.timeout(90_000),
         },
       );
       child.once("error", reject);

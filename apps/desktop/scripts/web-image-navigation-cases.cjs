@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { mkdirSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
 
@@ -29,7 +29,7 @@ exports.verifyBrowserImageNavigation =
     );
     const libraryId = session.libraryId;
     const prefix = `circe-mouse-${randomUUID()}`;
-    const directory = join(evidence, prefix);
+    const directory = nodePath.join(evidence, prefix);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const record = {
       prefix,
@@ -41,7 +41,7 @@ exports.verifyBrowserImageNavigation =
     };
     const save = () =>
       writeFileSync(
-        join(directory, "results.json"),
+        nodePath.join(directory, "results.json"),
         JSON.stringify(record, null, 2),
         { mode: 0o600 },
       );
@@ -59,7 +59,7 @@ exports.verifyBrowserImageNavigation =
       const response = await fetch(`${origin}${path}`, {
         ...options,
         headers: { ...headers, ...options.headers },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(15_000),
       });
       assert.equal(response.status, 200);
       return response;
@@ -322,7 +322,7 @@ exports.verifyBrowserImageNavigation =
       assert.notEqual((await pose()).zoom, afterMac.zoom);
       prove("mac-trackpad-pan-and-pinch-retained");
       writeFileSync(
-        join(directory, "image-pan.png"),
+        nodePath.join(directory, "image-pan.png"),
         (await win.webContents.capturePage()).toPNG(),
         { mode: 0o600 },
       );

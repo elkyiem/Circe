@@ -1,7 +1,7 @@
-import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { draftInChat } from "@/features/agent";
 import {
+  fish,
   fishIdFromPath,
   useFishEditingId,
   useOpenRoutineId,
@@ -10,12 +10,13 @@ import { FishProfile } from "@/features/fish/profile";
 import { useFolders } from "@/features/library/state/folders";
 import { libraryChrome } from "@/features/library/state/library-chrome";
 import { useTags } from "@/features/tags";
+import { useRouteLocation } from "@/shared/hooks/use-route-location";
 
 /** Keeps the last fish mounted so the column can animate closed after leaving its page. */
 export function FishDetails() {
-  const openId = useRouterState({
-    select: (s) => fishIdFromPath(s.location.pathname),
-  });
+  const openId = useRouteLocation((location) =>
+    fishIdFromPath(location.pathname),
+  );
   const [fishId, setFishId] = useState(openId);
   if (openId && openId !== fishId) setFishId(openId);
   const editingId = useFishEditingId();
@@ -25,6 +26,7 @@ export function FishDetails() {
 
   useEffect(() => {
     if (editingId || routineId) libraryChrome.setDetailsOpen(true);
+    if (routineId) fish.closeRoutine();
   }, [editingId, routineId]);
 
   if (!fishId) return null;
@@ -34,6 +36,7 @@ export function FishDetails() {
       folders={folders}
       tagNames={tags.map((tag) => tag.name)}
       onClose={() => libraryChrome.setDetailsOpen(false)}
+      onNewRoutine={() => draftInChat("Set up a routine: ")}
       onEditRoutine={(routine) =>
         draftInChat(`Edit your routine: ${routine.name}. `)
       }

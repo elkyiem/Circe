@@ -1,11 +1,5 @@
-import {
-  type NewTask,
-  OPS,
-  queueGenerations,
-  SOURCES,
-  saves,
-  tasks,
-} from "@pond/schema/db";
+import { OPS, queueGenerations, SOURCES, saves, tasks } from "@pond/schema/db";
+import type { NewTask } from "@pond/schema/db";
 import type Database from "better-sqlite3";
 import { and, eq, inArray, isNull, ne, notExists, or } from "drizzle-orm";
 import log from "electron-log/main.js";
@@ -14,10 +8,13 @@ import { z } from "zod";
 import { getDb } from "../../db";
 import { persistSave } from "../persist-save";
 import { isInteractiveTask, TaskPayloadSchema } from "./priority";
+import { POLL_INTERVAL_MS } from "./reconciler-config";
 import type { DueTask } from "./reconciler-config";
 import { claimSourceProbe, inspectSourceAdmission } from "./source-admission";
 import { isSourceTask } from "./source-tasks";
 import { maxAttemptsFor, planOps } from "./specs";
+import { createWebHostSlots, webHostFor } from "./web-host-slots";
+import type { WebHostTask } from "./web-host-slots";
 
 const ClaimCandidateSchema = z.object({
   id: z.string(),
@@ -27,6 +24,14 @@ const ClaimCandidateSchema = z.object({
   payload: z.string().nullable(),
   cancellationFence: z.number(),
   generationId: z.string().nullable(),
+  saveSource: z.enum(SOURCES),
+  url: z.string(),
+});
+
+const RunningHostTaskSchema = z.object({
+  saveSource: z.enum(SOURCES),
+  op: z.enum(OPS),
+  url: z.string(),
 });
 
 const CLAIM_CANDIDATE_LIMIT = 500;
@@ -42,7 +47,7 @@ export interface ClaimDueTasksOptions {
 
 export async function claimDueTasks(
   options: ClaimDueTasksOptions,
-): Promise<DueTask[]> {
+): Promise<Array<DueTask>> {
   const db = await getDb();
   const at = Date.now();
   const leaseExpiresAt = at + TASK_LEASE_MS;
@@ -59,7 +64,9 @@ export async function claimDueTasks(
               tasks.op,
               tasks.payload,
               tasks.cancellation_fence AS cancellationFence,
-              tasks.generation_id AS generationId
+              tasks.generation_id AS generationId,
+              saves.source AS saveSource,
+              saves.url AS url
             FROM tasks
             INNER JOIN saves ON saves.id = tasks.save_id
             LEFT JOIN queue_generations
@@ -122,8 +129,9 @@ export async function claimDueTasks(
           .all(at, CLAIM_CANDIDATE_LIMIT),
       );
       const ordered = fairCandidates(candidates);
+      const hostSlots = createWebHostSlots(runningWebHostTasks(db.$raw));
       const available = { ...options.availableByOp };
-      const claimed: string[] = [];
+      const claimed: Array<string> = [];
       let claimedInteractive = 0;
       let claimedBackground = 0;
       for (const candidate of ordered) {
@@ -139,6 +147,22 @@ export async function claimDueTasks(
         const op = candidate.op;
         const room = available[op] ?? 0;
         if (room <= 0) continue;
+        if (!hostSlots.admits(candidate)) {
+          /* Moving it a poll later lets other sites' work into the next
+             candidate window instead of re-reading this host's backlog. */
+          db.$raw
+            .prepare(
+              `UPDATE tasks
+              SET
+                status = 'deferred',
+                deferred_reason = 'worker_capacity',
+                next_run_at = ?,
+                updated_at = ?
+              WHERE id = ? AND status IN ('pending', 'deferred')`,
+            )
+            .run(at + POLL_INTERVAL_MS, at, candidate.id);
+          continue;
+        }
         const leaseToken = ulid();
         if (isSourceTask(op)) {
           const admission = inspectSourceAdmission(
@@ -227,6 +251,7 @@ export async function claimDueTasks(
           }
         }
         available[op] = room - 1;
+        hostSlots.occupy(candidate);
         if (interactive) claimedInteractive += 1;
         else claimedBackground += 1;
         if (candidate.generationId) {
@@ -262,11 +287,77 @@ export async function claimDueTasks(
 
 type ClaimCandidate = z.infer<typeof ClaimCandidateSchema>;
 
+function runningWebHostTasks(sqlite: Database.Database): Array<WebHostTask> {
+  return z.array(RunningHostTaskSchema).parse(
+    sqlite
+      .prepare(
+        `SELECT
+          saves.source AS saveSource,
+          tasks.op,
+          saves.url AS url
+        FROM tasks
+        INNER JOIN saves ON saves.id = tasks.save_id
+        WHERE tasks.status = 'running' AND saves.source = 'web'`,
+      )
+      .all(),
+  );
+}
+
+const HostWaiterSchema = RunningHostTaskSchema.extend({ id: z.string() });
+/** Bounds the scan for the next waiter; a deeper backlog waits for the regular poll. */
+const HOST_WAITER_SCAN = 500;
+
+/**
+ * A claim defers work for a full host one poll later, so a slot that frees mid-poll would
+ * sit idle until then. When host-limited web work settles, the oldest task waiting on that
+ * host becomes due now; one per freed slot, so the cap per host still holds.
+ */
+export async function releaseWebHostWaiter(
+  finished: Pick<DueTask, "saveId" | "op">,
+  at = Date.now(),
+): Promise<boolean> {
+  const { $raw } = await getDb();
+  const save = z
+    .object({ saveSource: z.enum(SOURCES), url: z.string() })
+    .optional()
+    .parse(
+      $raw
+        .prepare("SELECT source AS saveSource, url FROM saves WHERE id = ?")
+        .get(finished.saveId),
+    );
+  if (!save) return false;
+  const host = webHostFor({ ...save, op: finished.op });
+  if (!host) return false;
+  const waiters = z.array(HostWaiterSchema).parse(
+    $raw
+      .prepare(
+        `SELECT tasks.id, tasks.op, saves.source AS saveSource, saves.url AS url
+        FROM tasks
+        INNER JOIN saves ON saves.id = tasks.save_id
+        WHERE tasks.status = 'deferred'
+          AND tasks.deferred_reason = 'worker_capacity'
+          AND saves.source = 'web'
+        ORDER BY tasks.next_run_at ASC, tasks.created_at ASC
+        LIMIT ?`,
+      )
+      .all(HOST_WAITER_SCAN),
+  );
+  const next = waiters.find((waiter) => webHostFor(waiter) === host);
+  if (!next) return false;
+  const result = $raw
+    .prepare(
+      `UPDATE tasks SET next_run_at = ?, updated_at = ?
+      WHERE id = ? AND status = 'deferred' AND deferred_reason = 'worker_capacity'`,
+    )
+    .run(at, at, next.id);
+  return result.changes === 1;
+}
+
 function fairCandidates(
-  candidates: readonly ClaimCandidate[],
-): ClaimCandidate[] {
-  const interactive: ClaimCandidate[] = [];
-  const background: ClaimCandidate[] = [];
+  candidates: ReadonlyArray<ClaimCandidate>,
+): Array<ClaimCandidate> {
+  const interactive: Array<ClaimCandidate> = [];
+  const background: Array<ClaimCandidate> = [];
   for (const candidate of candidates) {
     if (isCandidateInteractive(candidate)) interactive.push(candidate);
     else background.push(candidate);
@@ -275,16 +366,16 @@ function fairCandidates(
 }
 
 function roundRobinLanes(
-  candidates: readonly ClaimCandidate[],
-): ClaimCandidate[] {
-  const lanes = new Map<string, ClaimCandidate[]>();
+  candidates: ReadonlyArray<ClaimCandidate>,
+): Array<ClaimCandidate> {
+  const lanes = new Map<string, Array<ClaimCandidate>>();
   for (const candidate of candidates) {
     const key = `${candidate.source}:${candidate.op}`;
     const lane = lanes.get(key);
     if (lane) lane.push(candidate);
     else lanes.set(key, [candidate]);
   }
-  const ordered: ClaimCandidate[] = [];
+  const ordered: Array<ClaimCandidate> = [];
   let found = true;
   while (found) {
     found = false;
@@ -422,7 +513,7 @@ export async function ingestLeaseStillRunnable(
     row?.status === "running" &&
     row.leaseToken === task.leaseToken &&
     row.cancellationFence === task.cancellationFence &&
-    row.deletedAt == null
+    row.deletedAt === null
   );
 }
 
@@ -436,9 +527,9 @@ function isBlockedBySourceCooldown(row: DueTask, sourceUntil: number): boolean {
 
 const DISPATCH_BATCH = 20;
 
-export function scheduleDueTasks(rows: readonly DueTask[]): DueTask[] {
-  const interactive: DueTask[] = [];
-  const background: DueTask[] = [];
+export function scheduleDueTasks(rows: ReadonlyArray<DueTask>): Array<DueTask> {
+  const interactive: Array<DueTask> = [];
+  const background: Array<DueTask> = [];
   for (const row of rows) {
     if (isInteractiveTask(row)) interactive.push(row);
     else background.push(row);
@@ -451,14 +542,17 @@ export function scheduleDueTasks(rows: readonly DueTask[]): DueTask[] {
   ];
 }
 
-function interleaveBySave(rows: readonly DueTask[], limit: number): DueTask[] {
-  const buckets = new Map<string, DueTask[]>();
+function interleaveBySave(
+  rows: ReadonlyArray<DueTask>,
+  limit: number,
+): Array<DueTask> {
+  const buckets = new Map<string, Array<DueTask>>();
   for (const row of rows) {
     const bucket = buckets.get(row.saveId);
     if (bucket) bucket.push(row);
     else buckets.set(row.saveId, [row]);
   }
-  const interleaved: DueTask[] = [];
+  const interleaved: Array<DueTask> = [];
   let progress = true;
   while (progress && interleaved.length < limit) {
     progress = false;
@@ -554,7 +648,7 @@ export async function sweepTasklessIngestingSaves(): Promise<void> {
       );
       continue;
     }
-    const taskRows: NewTask[] = ops.map((op) => ({
+    const taskRows: Array<NewTask> = ops.map((op) => ({
       id: ulid(),
       saveId: id,
       source,

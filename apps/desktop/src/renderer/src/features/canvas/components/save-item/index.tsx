@@ -1,7 +1,8 @@
-import { IconTrash, IconTriangleWarning } from "@pond/icons";
+import { IconCircleWarning, IconTrash } from "@pond/icons";
 import { domainFromUrl } from "@pond/schema/domain";
 import { cssVars } from "@pond/ui";
-import { type NodeProps, NodeResizer } from "@xyflow/react";
+import { NodeResizer } from "@xyflow/react";
+import type { NodeProps } from "@xyflow/react";
 import { useRef, useState } from "react";
 import { CardThumb } from "@/features/saves";
 import { useSave } from "@/features/saves/pool";
@@ -86,7 +87,7 @@ export function SaveItem({
             </div>
           ) : missing ? (
             <span className={styles.status}>
-              <IconTriangleWarning size={18} />
+              <IconCircleWarning size={18} />
               Not in this library
             </span>
           ) : null}

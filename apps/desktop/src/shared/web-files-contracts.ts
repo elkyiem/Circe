@@ -28,6 +28,8 @@ export const WebFileQuerySchema = z.strictObject({
     "saves.exportPackage",
     "saves.exportEaglePackage",
     "saves.exportFiles",
+    "saves.exportSharePage",
+    "saves.copyPrompt",
     "saves.exportCsv",
     "saves.copyFiles",
     "saves.combineImages",
@@ -77,20 +79,20 @@ export const WebEagleImportSchema = z.strictObject({
       }),
     )
     .min(1)
-    .max(1000000),
+    .max(1_000_000),
   dryRun: z.boolean().optional(),
   importShortcuts: z.boolean().optional(),
   progressId: z.string().min(1).max(200).optional(),
 });
 export const WebFileImportSchema = z.object({
   origin: z.enum(["files", "clipboard"]).default("files"),
-  paths: z.array(WebUploadTokenSchema).min(1).max(10000),
+  paths: z.array(WebUploadTokenSchema).min(1).max(10_000),
   tags: z.array(z.string()).default([]),
   folderIds: z.array(z.string()).default([]),
   relativePaths: WebImportRelativePathsSchema.default({}),
   duplicatePolicy: z.enum(["use-existing", "keep-both"]).default("keep-both"),
   duplicateDecisions: z
-    .record(z.string(), z.enum(["use-existing", "keep-both"]))
+    .record(z.string(), z.enum(["use-existing", "keep-both", "restore"]))
     .default({}),
 });
 export const WebUploadSchema = z.object({

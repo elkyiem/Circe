@@ -17,7 +17,7 @@ const extensionId = createHash("sha256")
   .update(Buffer.from(manifest.key, "base64"))
   .digest("hex")
   .slice(0, 32)
-  .replace(/[0-9a-f]/g, (digit) =>
+  .replaceAll(/[0-9a-f]/g, (digit) =>
     String.fromCharCode(97 + Number.parseInt(digit, 16)),
   );
 const extension = `chrome-extension://${extensionId}`;
@@ -110,7 +110,9 @@ if (!afterRestart) {
     receipt = await call({ type: "capture.status", id: state.captureId });
     if (receipt.data.state === "complete" || receipt.data.state === "failed")
       break;
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 250);
+    });
   }
   assert.equal(receipt.data.state, "complete");
   state.saveId = receipt.data.saveIds[0];

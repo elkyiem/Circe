@@ -3,8 +3,10 @@ import log from "electron-log/main.js";
 import { isSyncScheduleDue } from "../shared/sync-schedule";
 import { returnDueSnoozes } from "./core/inbox";
 import { emptyTrashOlderThan } from "./core/library-ops";
+import { notificationLog } from "./core/notifications";
 import { getPrefs } from "./core/prefs";
 import { maybeUpdateYtDlp, recoverYtDlp } from "./core/refresh/yt-dlp-updater";
+import { stopExpiredShareLinksNow } from "./core/share-links";
 import { isSyncBlockedByStorageGuard } from "./core/storage-watcher";
 import { syncAllSources } from "./core/sync";
 import { schedule } from "./lib/scheduler";
@@ -28,6 +30,16 @@ export function registerTrashCron() {
   });
 }
 
+/** Pond removes an expired Share Link's files the next time this runs while it's open. */
+export function registerShareLinkExpiryCron() {
+  schedule({
+    name: "share-link-expiry",
+    every: 10 * 60 * 1000,
+    initialDelay: 60_000,
+    fn: stopExpiredShareLinksNow,
+  });
+}
+
 export function registerInboxSnoozeCron() {
   schedule({
     name: "inbox-snooze",
@@ -35,8 +47,13 @@ export function registerInboxSnoozeCron() {
     initialDelay: 15_000,
     fn: async () => {
       const returned = await returnDueSnoozes();
-      if (returned > 0)
+      if (returned > 0) {
         log.info(`[pond inbox] ${returned} snoozed saves back in review`);
+      }
+      const notifications = await notificationLog.returnDueSnoozes();
+      if (notifications > 0) {
+        log.info(`[pond inbox] ${notifications} snoozed notifications back`);
+      }
     },
   });
 }
@@ -47,7 +64,7 @@ export function registerYtDlpUpdateCron() {
   schedule({
     name: "yt-dlp-update",
     every: 24 * 60 * 60 * 1000,
-    initialDelay: 5_000,
+    initialDelay: 5000,
     /** Windows antivirus flags a new app that downloads and runs an exe at first launch, so the first install waits for a video. */
     fn: () => maybeUpdateYtDlp({ install: process.platform !== "win32" }),
   });
@@ -76,8 +93,9 @@ export function registerSyncCron() {
           calendar: cron.calendar,
           recurrence: cron.recurrence,
         });
-        if (calendarRule !== undefined && calendarRule !== rule)
+        if (calendarRule !== undefined && calendarRule !== rule) {
           calendarSince = Date.now();
+        }
         calendarRule = rule;
         if (!cron.enabled) return;
         if (isSyncBlockedByStorageGuard()) {
@@ -97,7 +115,9 @@ export function registerSyncCron() {
         if (globalDue) {
           if (!cron.calendar && !cron.recurrence) {
             const jitter = Math.floor(Math.random() * SYNC_CRON_JITTER_MS);
-            await new Promise((resolve) => setTimeout(resolve, jitter));
+            await new Promise((resolve) => {
+              setTimeout(resolve, jitter);
+            });
           }
           const latest = (await getPrefs()).sync.cron;
           if (JSON.stringify(latest) !== JSON.stringify(cron)) return;

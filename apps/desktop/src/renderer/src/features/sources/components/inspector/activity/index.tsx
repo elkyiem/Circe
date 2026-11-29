@@ -1,10 +1,11 @@
+import { IconHistory } from "@pond/icons";
 import type { Source } from "@pond/schema/db";
-import { Button, Empty, Settings } from "@pond/ui";
+import { Button, Empty, EmptyPreview, Loader, Settings } from "@pond/ui";
 import {
   runFreshCount,
-  type SourceRun,
   useSourceHistory,
 } from "@/features/sources/hooks/use-source-activity";
+import type { SourceRun } from "@/features/sources/hooks/use-source-activity";
 import { formatPlural } from "@/shared/lib/format";
 import { relativeTimeFromMs } from "@/shared/lib/relative-time";
 import { notify } from "@/shared/lib/toast";
@@ -61,9 +62,25 @@ export function SourceActivity({ id, source }: { id: string; source: Source }) {
   const runs = history.data ?? [];
   if (runs.length === 0) {
     return (
-      <Empty.Root className={styles.empty}>
+      <Empty.Root size="card">
+        <Empty.Media>
+          {history.isPending ? (
+            <Loader.Spinner />
+          ) : (
+            <EmptyPreview.Root layout="list">
+              <EmptyPreview.Row>
+                <EmptyPreview.Icon>
+                  <IconHistory size={12} />
+                </EmptyPreview.Icon>
+                <EmptyPreview.Line width={46} />
+                <EmptyPreview.Space />
+                <EmptyPreview.Line width={24} tone="mid" />
+              </EmptyPreview.Row>
+            </EmptyPreview.Root>
+          )}
+        </Empty.Media>
         <Empty.Title>
-          {history.isPending ? "Loading activity" : "No fetches yet"}
+          {history.isPending ? "Loading Activity" : "No Fetches Yet"}
         </Empty.Title>
         {history.isPending ? null : (
           <Empty.Description>

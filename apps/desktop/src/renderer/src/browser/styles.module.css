@@ -54,20 +54,16 @@
   height: 100%;
   min-height: 0;
   padding-block-start: calc(
-    env(safe-area-inset-top, 0px) /
-    var(--browser-interface-zoom, 1)
+    env(safe-area-inset-top, 0px) / var(--browser-interface-zoom, 1)
   );
   padding-block-end: calc(
-    env(safe-area-inset-bottom, 0px) /
-    var(--browser-interface-zoom, 1)
+    env(safe-area-inset-bottom, 0px) / var(--browser-interface-zoom, 1)
   );
   padding-inline-start: calc(
-    env(safe-area-inset-left, 0px) /
-    var(--browser-interface-zoom, 1)
+    env(safe-area-inset-left, 0px) / var(--browser-interface-zoom, 1)
   );
   padding-inline-end: calc(
-    env(safe-area-inset-right, 0px) /
-    var(--browser-interface-zoom, 1)
+    env(safe-area-inset-right, 0px) / var(--browser-interface-zoom, 1)
   );
   zoom: var(--browser-interface-zoom, 1);
 }
@@ -147,7 +143,7 @@
 /* The shared reset makes every div relative. Zero-height portals then misreport
    their Y scale to Floating UI under CSS zoom; let the sized host own positioning. */
 :global(html[data-runtime="browser"])
-:global([data-base-ui-portal]:not([data-contained])) {
+  :global([data-base-ui-portal]:not([data-contained])) {
   position: static;
 }
 

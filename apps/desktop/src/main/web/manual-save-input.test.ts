@@ -1,15 +1,19 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { classifyManualSave } from "../core/manual-import";
 import { prepareWebManualSave } from "./manual-save-input";
 
 it("preserves an empty Note's explicit text type so the native importer accepts it", async () => {
-  const resolveUpload = vi.fn(async () => ({ id: "unused", path: "unused" }));
+  const resolved: Array<string> = [];
+  const resolveUpload = async (token: string) => {
+    resolved.push(token);
+    return { id: "unused", path: "unused" };
+  };
   const input = await prepareWebManualSave(
     { title: null, note: null, mediaType: "text" },
     resolveUpload,
   );
   expect(input).toMatchObject({ title: null, note: null, mediaType: "text" });
-  expect(resolveUpload).not.toHaveBeenCalled();
+  expect(resolved).toEqual([]);
   expect(
     classifyManualSave({
       hasFiles: false,
@@ -25,10 +29,11 @@ it("preserves an empty Note's explicit text type so the native importer accepts 
 
 it("retains media metadata while resolving only Library-bound upload tickets", async () => {
   const token = "iris-upload:11111111-1111-4111-8111-111111111111";
-  const resolveUpload = vi.fn(async () => ({
-    id: "host-ticket",
-    path: "/isolated/upload/image.png",
-  }));
+  const resolved: Array<string> = [];
+  const resolveUpload = async (ticket: string) => {
+    resolved.push(ticket);
+    return { id: "host-ticket", path: "/isolated/upload/image.png" };
+  };
   const input = await prepareWebManualSave(
     {
       title: "Device image",
@@ -42,7 +47,7 @@ it("retains media metadata while resolving only Library-bound upload tickets", a
     },
     resolveUpload,
   );
-  expect(resolveUpload).toHaveBeenCalledExactlyOnceWith(token);
+  expect(resolved).toEqual([token]);
   expect(input).toEqual({
     title: "Device image",
     url: null,
@@ -57,16 +62,18 @@ it("retains media metadata while resolving only Library-bound upload tickets", a
 });
 
 it("rejects host paths, unknown media types and unavailable upload tickets", async () => {
-  const resolveUpload = vi.fn(async () => {
+  const resolved: Array<string> = [];
+  const resolveUpload = async (token: string) => {
+    resolved.push(token);
     throw new Error("Upload expired");
-  });
+  };
   await expect(
     prepareWebManualSave({ filePaths: ["/host/private.png"] }, resolveUpload),
   ).rejects.toThrow();
   await expect(
     prepareWebManualSave({ mediaType: "unknown" }, resolveUpload),
   ).rejects.toThrow();
-  expect(resolveUpload).not.toHaveBeenCalled();
+  expect(resolved).toEqual([]);
   await expect(
     prepareWebManualSave(
       { filePaths: ["iris-upload:11111111-1111-4111-8111-111111111111"] },

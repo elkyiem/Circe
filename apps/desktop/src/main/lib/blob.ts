@@ -7,11 +7,8 @@ import {
 import log from "electron-log/main.js";
 import pLimit from "p-limit";
 import sharp from "sharp";
-import {
-  DownloadSizeError,
-  fetchDownload,
-  type TransferOptions,
-} from "./download-transfer";
+import { DownloadSizeError, fetchDownload } from "./download-transfer";
+import type { MediaFetcher, TransferOptions } from "./download-transfer";
 
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -20,15 +17,31 @@ const DOWNLOAD_TIMEOUT_MS = 30_000;
 interface FetchMediaOptions extends TransferOptions {
   fileCount?: number;
   imageMaxBytes?: number | null;
-  fetcher?: typeof fetch;
+  fetcher?: MediaFetcher;
+  /** Fetches through the harvest session, whose cookies hold a bot challenge the harvest window already solved. */
+  challengeFetcher?: MediaFetcher;
 }
 
-type BlobMiss = "transient" | "permanent" | "size_limit";
+type BlobMiss = "transient" | "permanent" | "size_limit" | "challenged";
 
 function classifyHttpStatus(status: number): BlobMiss {
   if (status === 408 || status === 425 || status === 429) return "transient";
   if (status >= 500) return "transient";
   return "permanent";
+}
+
+/** Vercel and Cloudflare mark challenge pages with these headers; a bare request gets the same challenge on every retry. */
+function isBotChallenge(response: Response): boolean {
+  return (
+    response.headers.get("x-vercel-mitigated") === "challenge" ||
+    response.headers.get("cf-mitigated") === "challenge"
+  );
+}
+
+function classifyMiss(response: Response): BlobMiss {
+  return isBotChallenge(response)
+    ? "challenged"
+    : classifyHttpStatus(response.status);
 }
 
 type MediaFetchOutcome = { file: TxSaveFile } | { miss: BlobMiss };
@@ -63,14 +76,15 @@ function kindFor(mimeType: string | null): "image" | "video" | "other" {
   return "other";
 }
 
-async function fetchMediaToTxFile(
+async function downloadMedia(
   mediaUrl: string,
-  index = 0,
-  options: FetchMediaOptions = {},
-): Promise<MediaFetchOutcome> {
-  let result: Awaited<ReturnType<typeof fetchDownload>>;
+  index: number,
+  options: Omit<FetchMediaOptions, "challengeFetcher"> & {
+    fetcher?: MediaFetcher;
+  },
+): Promise<Awaited<ReturnType<typeof fetchDownload>> | { miss: BlobMiss }> {
   try {
-    result = await fetchDownload({
+    return await fetchDownload({
       url: mediaUrl,
       fileIndex: index + 1,
       fileCount: options.fileCount ?? 1,
@@ -84,8 +98,29 @@ async function fetchMediaToTxFile(
       miss: error instanceof DownloadSizeError ? "size_limit" : "transient",
     };
   }
+}
+
+async function fetchMediaToTxFile(
+  mediaUrl: string,
+  index = 0,
+  options: FetchMediaOptions = {},
+): Promise<MediaFetchOutcome> {
+  const { challengeFetcher, ...transfer } = options;
+  let result = await downloadMedia(mediaUrl, index, transfer);
+  if ("miss" in result) return result;
+  if (!result.bytes && challengeFetcher && isBotChallenge(result.response)) {
+    log.info("[pond blob] bot challenge, retrying in the harvest session", {
+      url: mediaUrl,
+      status: result.response.status,
+    });
+    result = await downloadMedia(mediaUrl, index, {
+      ...transfer,
+      fetcher: challengeFetcher,
+    });
+    if ("miss" in result) return result;
+  }
   const { response: res, bytes: buf } = result;
-  if (!buf) return { miss: classifyHttpStatus(res.status) };
+  if (!buf) return { miss: classifyMiss(res) };
   const mime = res.headers.get("content-type")?.split(";")[0]?.trim() ?? null;
 
   const ext = extensionFor(mime, mediaUrl);
@@ -160,8 +195,8 @@ async function fetchSmallImageToTxFile(
       redirect: "follow",
       signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
     });
-  } catch (err) {
-    log.warn(`[pond blob] ${baseName} fetch failed`, imageUrl, err);
+  } catch (error) {
+    log.warn(`[pond blob] ${baseName} fetch failed`, imageUrl, error);
     return { miss: "transient" };
   }
   if (!res.ok) {
@@ -182,8 +217,8 @@ async function fetchSmallImageToTxFile(
   let buf: Buffer;
   try {
     buf = Buffer.from(await res.arrayBuffer());
-  } catch (err) {
-    log.warn(`[pond blob] ${baseName} body read failed`, imageUrl, err);
+  } catch (error) {
+    log.warn(`[pond blob] ${baseName} body read failed`, imageUrl, error);
     return { miss: "transient" };
   }
   if (buf.byteLength > MAX_AVATAR_BYTES) {
@@ -229,10 +264,10 @@ export function fetchSourceIconToTxFile(
 }
 
 export async function fetchMediaBatch(
-  urls: string[],
+  urls: Array<string>,
   options: FetchMediaOptions = {},
-): Promise<MediaBatchEntry[]> {
-  const unique: string[] = [];
+): Promise<Array<MediaBatchEntry>> {
+  const unique: Array<string> = [];
   const seen = new Set<string>();
   for (const u of urls) {
     if (!u || seen.has(u)) continue;
@@ -242,7 +277,7 @@ export async function fetchMediaBatch(
   if (unique.length === 0) return [];
 
   const limit = pLimit(6);
-  const results: MediaBatchEntry[] = await Promise.all(
+  const results: Array<MediaBatchEntry> = await Promise.all(
     unique.map((u, i) =>
       limit(async (): Promise<MediaBatchEntry> => {
         try {
@@ -253,9 +288,11 @@ export async function fetchMediaBatch(
           return "file" in outcome
             ? { url: u, file: outcome.file }
             : { url: u, file: null, miss: outcome.miss };
-        } catch (err) {
-          if (options.signal?.aborted) throw err;
-          log.warn("[pond blob] batch fetch failed", u, err);
+        } catch (error) {
+          if (options.signal?.aborted) {
+            throw error;
+          }
+          log.warn("[pond blob] batch fetch failed", u, error);
           return { url: u, file: null, miss: "transient" };
         }
       }),

@@ -1,11 +1,14 @@
+import log from "electron-log/renderer";
 import type { ReplayWebPage } from "replaywebpage";
 import { z } from "zod";
 import {
   ReplayChildMessageSchema,
   ReplayPageUrlSchema,
-  type ReplayParentMessageSchema,
-  type ReplayPin,
   ReplayPinSchema,
+} from "../../../shared/web-replay-contracts";
+import type {
+  ReplayParentMessageSchema,
+  ReplayPin,
 } from "../../../shared/web-replay-contracts";
 import { observeReplayLinks } from "./replay-links";
 
@@ -46,7 +49,10 @@ async function activateWorker() {
   await new Promise<void>((accept, reject) => {
     const worker =
       registration.installing ?? registration.waiting ?? registration.active;
-    if (!worker) return reject(new Error("The archive worker did not start."));
+    if (!worker) {
+      reject(new Error("The archive worker did not start."));
+      return;
+    }
     const finish = (error?: Error) => {
       clearTimeout(timer);
       worker.removeEventListener("statechange", changed);
@@ -99,7 +105,7 @@ async function start() {
     },
   });
   const changed = (event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
+    if (!("detail" in event)) return;
     const value = z
       .looseObject({ url: ReplayPageUrlSchema })
       .safeParse(event.detail);
@@ -129,7 +135,9 @@ async function start() {
     void fetch(pin.source, {
       method: "HEAD",
       headers: { Authorization: pin.authorization },
-    }).catch(() => {});
+    }).catch((cause: unknown) => {
+      log.warn("Could not keep the archive session alive", cause);
+    });
   }, 5 * 60_000);
   window.addEventListener(
     "pagehide",
@@ -142,11 +150,9 @@ async function start() {
   );
   post({ type: "circe-replay:ready", generation: pin.generation });
 }
-void start().catch((error: Error) => {
-  const message = `Could not open this archive. ${error.message}`.slice(
-    0,
-    1000,
-  );
+void start().catch((cause: unknown) => {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  const message = `Could not open this archive. ${reason}`.slice(0, 1000);
   const status = document.getElementById("error");
   if (status) status.textContent = message;
   post({ type: "circe-replay:error", generation: pin.generation, message });

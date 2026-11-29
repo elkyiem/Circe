@@ -9,7 +9,7 @@ const {
   writeFileSync,
 } = require("node:fs");
 const { homedir } = require("node:os");
-const { join, resolve } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const JSZip = require("jszip");
 const sharp = require("sharp");
@@ -23,7 +23,7 @@ const mediaUrl = (origin, id, file) =>
 async function fixtureFiles(directory) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const image = async (name, background) => {
-    const path = join(directory, name);
+    const path = nodePath.join(directory, name);
     writeFileSync(
       path,
       await sharp({
@@ -38,9 +38,9 @@ async function fixtureFiles(directory) {
   const original = await image("original image.png", "#d23c32");
   const custom = await image("chosen thumbnail.png", "#2cb46c");
   const replacement = await image("replacement chosen 水.png", "#a85ad0");
-  const corrupt = join(directory, "corrupt thumbnail.png");
+  const corrupt = nodePath.join(directory, "corrupt thumbnail.png");
   writeFileSync(corrupt, "This is deliberately not an image.", { mode: 0o600 });
-  const gif = join(directory, "second animation # 水.gif");
+  const gif = nodePath.join(directory, "second animation # 水.gif");
   const pixels = Buffer.alloc(32 * 32 * 2 * 3);
   for (let pixel = 0; pixel < 32 * 32 * 2; pixel++) {
     pixels[pixel * 3 + (pixel < 32 * 32 ? 0 : 2)] = 255;
@@ -54,7 +54,7 @@ async function fixtureFiles(directory) {
       .toBuffer(),
     { mode: 0o600 },
   );
-  const lottie = join(directory, "animation.json");
+  const lottie = nodePath.join(directory, "animation.json");
   const animation = {
     v: "5.7.4",
     fr: 30,
@@ -66,15 +66,15 @@ async function fixtureFiles(directory) {
     layers: [],
   };
   writeFileSync(lottie, JSON.stringify(animation), { mode: 0o600 });
-  const invalidJson = join(directory, "invalid animation.json");
+  const invalidJson = nodePath.join(directory, "invalid animation.json");
   writeFileSync(invalidJson, "{ this is invalid JSON", { mode: 0o600 });
-  const subtitles = join(directory, "chosen captions.srt");
+  const subtitles = nodePath.join(directory, "chosen captions.srt");
   writeFileSync(
     subtitles,
     "1\r\n00:00:00,000 --> 00:00:03,500\r\nCircé real subtitle cue 水\r\n",
     { mode: 0o600 },
   );
-  const video = resolve(__dirname, "../test/fixtures/web/video.mp4");
+  const video = nodePath.resolve(__dirname, "../test/fixtures/web/video.mp4");
   assert.ok(
     existsSync(video),
     "The committed offline video fixture is required.",
@@ -106,10 +106,10 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
   sandbox,
 }) {
   const startedAt = Date.now();
-  const deadline = startedAt + 240000;
+  const deadline = startedAt + 240_000;
   const initial = await query("library.info");
   const libraryId = JSON.parse(
-    readFileSync(join(initial.path, "metadata.json"), "utf8"),
+    readFileSync(nodePath.join(initial.path, "metadata.json"), "utf8"),
   ).id;
   const prefix = `Circé file actions ${randomUUID()}`;
   assert.match(
@@ -117,14 +117,14 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
     /iris-browser-smoke-/,
     "File action smoke requires the harness's disposable browser profile.",
   );
-  const directory = join(evidence, `file-actions-${Date.now()}`);
-  const recordPath = join(directory, "ownership-and-results.json");
+  const directory = nodePath.join(evidence, `file-actions-${Date.now()}`);
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const pointers = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
-  ]
-    .filter(existsSync)
-    .map((path) => ({ path, content: readFileSync(path, "utf8") }));
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+  ].flatMap((path) =>
+    existsSync(path) ? [{ path, content: readFileSync(path, "utf8") }] : [],
+  );
   const record = {
     prefix,
     original: { path: initial.path, libraryId },
@@ -142,14 +142,14 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
   };
   saveRecord();
   assert.equal(statSync(recordPath).mode & 0o777, 0o600);
-  const fixtures = await fixtureFiles(join(directory, "inputs"));
+  const fixtures = await fixtureFiles(nodePath.join(directory, "inputs"));
   const checkBudget = () => {
     assert.ok(
       Date.now() < deadline,
       "The finite file-action UI budget expired.",
     );
   };
-  const waitUntil = async (read, label, timeout = 20000) => {
+  const waitUntil = async (read, label, timeout = 20_000) => {
     const end = Math.min(deadline, Date.now() + timeout);
     let lastError;
     while (Date.now() < end) {
@@ -179,7 +179,7 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
     const response = await fetch(`${origin}${path}`, {
       ...options,
       headers: { ...(await headers()), ...options.headers },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(15_000),
     });
     assert.equal(
       response.status,
@@ -422,7 +422,7 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
     const opened = new Promise((resolveChooser, reject) => {
       timer = setTimeout(
         () => reject(new Error("File action chooser did not open.")),
-        15000,
+        15_000,
       );
       listener = (_event, method, params) => {
         if (method === "Page.fileChooserOpened") resolveChooser(params);
@@ -485,7 +485,7 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
   };
   const download = async (activate, filename) => {
     checkBudget();
-    const destination = join(directory, filename);
+    const destination = nodePath.join(directory, filename);
     let listener;
     let item;
     let timer;
@@ -494,7 +494,7 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
       timer = setTimeout(() => {
         item?.cancel();
         reject(new Error(`File action download timed out: ${filename}`));
-      }, 30000);
+      }, 30_000);
       listener = (_event, candidate) => {
         if (!candidate.getURL().startsWith(`${origin}/web/download/`)) return;
         item = candidate;
@@ -1012,7 +1012,9 @@ exports.verifyBrowserFileActions = async function verifyBrowserFileActions({
       const active = await query("library.info");
       assert.equal(active.path, initial.path);
       assert.equal(
-        JSON.parse(readFileSync(join(active.path, "metadata.json"), "utf8")).id,
+        JSON.parse(
+          readFileSync(nodePath.join(active.path, "metadata.json"), "utf8"),
+        ).id,
         libraryId,
       );
       for (const pointer of pointers)

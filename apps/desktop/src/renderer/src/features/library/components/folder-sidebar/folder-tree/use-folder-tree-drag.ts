@@ -1,22 +1,24 @@
 import {
-  type DragEndEvent,
-  type DragStartEvent,
   KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
+import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import type { Folder } from "@pond/schema/db";
 import { useEffect, useRef, useState } from "react";
 import { SIDEBAR_SORTABLE_KEYBOARD_CODES } from "@/shared/lib/dnd-kit";
+import { createDragHaptics } from "@/shared/lib/haptics";
 import {
   FOLDER_ROOT_DROP_ID,
-  type FolderDropRow,
-  type FolderDropTarget,
-  type FolderNestDwell,
   pickFolderDropZone,
   resolveFolderDropTarget,
+} from "../folder-drop";
+import type {
+  FolderDropRow,
+  FolderDropTarget,
+  FolderNestDwell,
 } from "../folder-drop";
 import type {
   FolderDropState,
@@ -30,10 +32,17 @@ import {
 
 type FolderDragEvent = Pick<DragEndEvent, "active" | "activatorEvent" | "over">;
 
+/** `useSensor` memoizes on option identity; fresh objects re-render every sortable row on each tree render. */
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 4 } };
+const KEYBOARD_SENSOR_OPTIONS = {
+  coordinateGetter: sortableKeyboardCoordinates,
+  keyboardCodes: SIDEBAR_SORTABLE_KEYBOARD_CODES,
+};
+
 interface UseFolderTreeDragInput {
   drag: ReturnType<typeof useFolderDragDrop>;
-  folderRows: Folder[];
-  visibleRows: readonly FolderDropRow[];
+  folderRows: Array<Folder>;
+  visibleRows: ReadonlyArray<FolderDropRow>;
 }
 
 export function useFolderTreeDrag({
@@ -50,12 +59,10 @@ export function useFolderTreeDrag({
   const armTimer = useRef<number | undefined>(undefined);
   const latest = useRef<FolderDragEvent | null>(null);
   const drop = useRef<FolderDropState | null>(null);
+  const [haptics] = useState(createDragHaptics);
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: SIDEBAR_SORTABLE_KEYBOARD_CODES,
-    }),
+    useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
   );
 
   useEffect(
@@ -114,6 +121,7 @@ export function useFolderTreeDrag({
       id,
       offsetY: dndFolderDropOffset(active, over, pointerY.current),
       height: over.rect.height,
+      // oxlint-disable-next-line react/purity -- resolve only runs from dnd-kit drag callbacks and the arm timer, never during render.
       now: performance.now(),
       dwell: dwell.current,
     });
@@ -127,9 +135,11 @@ export function useFolderTreeDrag({
     const target = resolve(event);
     if (target) {
       drop.current = drag.previewFolderMove(String(event.active.id), target);
+      haptics.target(drop.current);
       return;
     }
     drop.current = null;
+    haptics.target(null);
     drag.clearFolderDrop();
   }
 
@@ -147,6 +157,7 @@ export function useFolderTreeDrag({
     drop.current = null;
     setActiveFolderId(String(active.id));
     setKeyboardDrag(activatorEvent.type.startsWith("key"));
+    haptics.start(activatorEvent.type.startsWith("key"));
   }
 
   /** Commits the drop the indicator shows, so a release never lands somewhere unannounced. */
@@ -155,6 +166,7 @@ export function useFolderTreeDrag({
     const id = String(active.id);
     reset();
     drop.current = target;
+    haptics.drop(target !== null);
     if (!target) return;
     setMovingFolderId(id);
     void drag.moveFolder(id, target).finally(() => setMovingFolderId(null));
@@ -162,11 +174,13 @@ export function useFolderTreeDrag({
 
   function cancel(): void {
     drop.current = null;
+    haptics.cancel();
     reset();
   }
 
   return {
     activeFolderId,
+    // oxlint-disable-next-line react/refs -- The announcements read the ref only when dnd-kit announces a drag, never during render.
     announcements: folderDndAnnouncements(folderRows, drop),
     keyboardDrag,
     movingFolderId,

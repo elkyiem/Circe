@@ -4,6 +4,15 @@ import { libraryAccess } from "./library-access";
 
 type StorageConfig = Prefs["storage"];
 
+const empty = (): StorageGuardStatus => ({
+  state: "ok",
+  pondBytes: 0,
+  capBytes: null,
+  warnBytes: null,
+  action: "warn",
+  appliedAt: new Date(0).toISOString(),
+});
+
 /** A tick owns its Library lease until its snapshot and guard decisions settle. */
 export function createStorageWatcher(dependencies: {
   preferences(): Promise<StorageConfig>;
@@ -12,14 +21,6 @@ export function createStorageWatcher(dependencies: {
   pauseSync(): void;
   warn(error: Error): void;
 }) {
-  const empty = (): StorageGuardStatus => ({
-    state: "ok",
-    pondBytes: 0,
-    capBytes: null,
-    warnBytes: null,
-    action: "warn",
-    appliedAt: new Date(0).toISOString(),
-  });
   let status = empty();
   let generation = 0;
   let closed = false;
@@ -85,7 +86,7 @@ export function createStorageWatcher(dependencies: {
       status.state === "exceeded" && status.action === "pauseSync",
     videoBlocked: () =>
       status.state === "exceeded" && status.action === "pauseVideo",
-    apply(): Promise<void> {
+    apply: (): Promise<void> => {
       if (closed) return Promise.resolve();
       invalidate();
       const current = generation;
@@ -104,7 +105,11 @@ export function createStorageWatcher(dependencies: {
               const latest = await dependencies.preferences();
               await measure(latest, current);
             })
-              .catch((error: Error) => dependencies.warn(error))
+              .catch((cause: unknown) =>
+                dependencies.warn(
+                  cause instanceof Error ? cause : new Error(String(cause)),
+                ),
+              )
               .finally(() => {
                 ticking = false;
               });
@@ -113,7 +118,7 @@ export function createStorageWatcher(dependencies: {
         await measure(config, current);
       });
     },
-    async stop(permanent = false): Promise<void> {
+    stop: async (permanent = false): Promise<void> => {
       if (permanent) closed = true;
       invalidate();
       const current = generation;

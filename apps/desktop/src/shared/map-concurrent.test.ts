@@ -5,7 +5,7 @@ it("bounds admission and returns input order when work finishes in a different o
   const release = Promise.withResolvers<void>();
   let active = 0;
   let peak = 0;
-  const started: number[] = [];
+  const started: Array<number> = [];
   const work = mapConcurrent([0, 1, 2, 3], 2, async (value) => {
     active++;
     peak = Math.max(peak, active);
@@ -26,16 +26,16 @@ it("bounds admission and returns input order when work finishes in a different o
 it("stops new work after failure and waits for the admitted operation before rejecting", async () => {
   const release = Promise.withResolvers<void>();
   const failure = new Error("source failed");
-  const started: number[] = [];
+  const started: Array<number> = [];
   let returned = false;
   const work = mapConcurrent([0, 1, 2], 2, async (value) => {
     started.push(value);
     if (value === 0) throw failure;
     await release.promise;
     return value;
-  }).catch((error: Error) => {
+  }).catch((cause: unknown) => {
     returned = true;
-    return error;
+    return cause;
   });
   await Promise.resolve();
   await Promise.resolve();

@@ -6,15 +6,17 @@ import { newSaveInboxForTrigger } from "../inbox";
 import { persistSave } from "../persist-save";
 import type { ImportableCookie } from "../refresh/harvest-window/session";
 import { restoreSave } from "../restore-save";
+import { noteEnqueuedSaves } from "../rules/intake";
 import { listAccounts } from "../sync/accounts";
-import { fileIncomingSaves } from "../sync/incoming";
 import {
-  type EnqueueCandidate,
-  type EnqueueItem,
-  type EnqueueOptions,
   enqueueCandidateKey,
   normalizeEnqueueItems,
   normalizeUrl,
+} from "./enqueue-input";
+import type {
+  EnqueueCandidate,
+  EnqueueItem,
+  EnqueueOptions,
 } from "./enqueue-input";
 import {
   createEnqueueBundle,
@@ -51,15 +53,12 @@ export {
   type EnqueueOptions,
   normalizeUrl,
 } from "./enqueue-input";
-export {
-  resetTasksForSave,
-  retryFailedSaves,
-} from "./enqueue-scheduling";
+export { resetTasksForSave, retryFailedSaves } from "./enqueue-scheduling";
 
 function stashWebCookiesThenKick(
   saveId: string,
   source: Source,
-  cookies: ImportableCookie[] | undefined,
+  cookies: Array<ImportableCookie> | undefined,
 ): void {
   if (source === "web" && cookies && cookies.length > 0) {
     stashPageCookies(saveId, cookies);
@@ -76,8 +75,9 @@ async function adoptOrphanedSave(
   const connected = new Set((await listAccounts()).map((a) => a.id));
   if (
     !harvestShouldAdoptSave(current, accountId, connected, opts.adoptOrphaned)
-  )
+  ) {
     return;
+  }
   await persistSave(
     current.id,
     { accountId },
@@ -101,12 +101,12 @@ export interface EnqueueManyResult {
   created: number;
   existing: number;
   failed: number;
-  createdIds: string[];
+  createdIds: Array<string>;
 }
 
 function isItemList(
-  input: string | readonly EnqueueItem[],
-): input is readonly EnqueueItem[] {
+  input: string | ReadonlyArray<EnqueueItem>,
+): input is ReadonlyArray<EnqueueItem> {
   return Array.isArray(input);
 }
 
@@ -115,11 +115,11 @@ export function enqueue(
   opts?: EnqueueOptions,
 ): Promise<EnqueueOneResult>;
 export function enqueue(
-  items: readonly EnqueueItem[],
+  items: ReadonlyArray<EnqueueItem>,
   opts?: EnqueueOptions,
 ): Promise<EnqueueManyResult>;
 export async function enqueue(
-  input: string | readonly EnqueueItem[],
+  input: string | ReadonlyArray<EnqueueItem>,
   opts: EnqueueOptions = {},
 ): Promise<EnqueueOneResult | EnqueueManyResult> {
   if (isItemList(input)) return enqueueMany(input, opts);
@@ -253,14 +253,9 @@ async function enqueueOne(
     opts.trigger ?? "pipeline:enqueue",
     await newSaveInboxForTrigger(opts.trigger),
   );
+  await noteEnqueuedSaves([bundle.save], opts.trigger, opts.accountId);
   const insertedAction = persistence.insertBundle(bundle);
   if (insertedAction) broadcastSyncAction(insertedAction);
-  await fileIncomingSaves(
-    [bundle.save.id],
-    opts.accountId,
-    source,
-    opts.trigger ?? "pipeline:enqueue",
-  );
 
   log.info("[pond pipeline:enqueue] created save", {
     id: bundle.save.id,
@@ -275,7 +270,7 @@ async function enqueueOne(
 const BULK_INSERT_CHUNK = 100;
 
 async function enqueueMany(
-  items: readonly EnqueueItem[],
+  items: ReadonlyArray<EnqueueItem>,
   opts: EnqueueOptions = {},
 ): Promise<EnqueueManyResult> {
   const persistence = await openEnqueuePersistence();
@@ -292,8 +287,8 @@ async function enqueueMany(
 
   const existingKeys = await persistence.loadExistingCandidateKeys(candidates);
 
-  const fresh: EnqueueCandidate[] = [];
-  const existing: EnqueueCandidate[] = [];
+  const fresh: Array<EnqueueCandidate> = [];
+  const existing: Array<EnqueueCandidate> = [];
   for (const candidate of candidates) {
     if (existingKeys.has(enqueueCandidateKey(candidate))) {
       existing.push(candidate);
@@ -314,12 +309,12 @@ async function enqueueMany(
       if (candidate.seed) one.seed = candidate.seed;
       await enqueueOne(candidate.url, one);
       result.existing += 1;
-    } catch (err) {
+    } catch (error) {
       result.failed += 1;
       log.warn(
         "[pond pipeline:enqueue] many existing item failed",
         candidate.url,
-        err,
+        error,
       );
     }
   }
@@ -335,6 +330,11 @@ async function enqueueMany(
   const bundles = fresh.map((candidate) =>
     createEnqueueBundle(candidate, opts, now, actorReason, inbox),
   );
+  await noteEnqueuedSaves(
+    bundles.map((bundle) => bundle.save),
+    opts.trigger,
+    opts.accountId,
+  );
   const insertedActions = await persistence.insertBundles(
     bundles,
     BULK_INSERT_CHUNK,
@@ -342,20 +342,8 @@ async function enqueueMany(
 
   result.created = fresh.length;
   result.createdIds = bundles.map((bundle) => bundle.save.id);
-  for (const action of insertedActions) broadcastSyncAction(action);
-  const idsBySource = new Map<Source, string[]>();
-  for (const bundle of bundles) {
-    const ids = idsBySource.get(bundle.save.source) ?? [];
-    ids.push(bundle.save.id);
-    idsBySource.set(bundle.save.source, ids);
-  }
-  for (const [itemSource, ids] of idsBySource) {
-    await fileIncomingSaves(
-      ids,
-      opts.accountId,
-      itemSource,
-      opts.trigger ?? "pipeline:enqueue",
-    );
+  for (const action of insertedActions) {
+    broadcastSyncAction(action);
   }
   kickReconciler();
   log.info("[pond pipeline:enqueue] many", {

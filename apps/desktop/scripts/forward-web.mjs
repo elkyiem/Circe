@@ -74,7 +74,7 @@ if (process.argv[1] === import.meta.filename) {
     !upstream ||
     !Number.isInteger(port) ||
     port < 1 ||
-    port > 65535
+    port > 65_535
   )
     throw new Error(
       "Run start:web:remote with an HTTPS Circé host address through Portless.",

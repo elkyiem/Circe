@@ -7,24 +7,36 @@ import {
   DEFAULT_FISH_NAME,
   FISH_COLORS,
   FISH_ROUTINE_CAP,
+  FISH_RUN_CAP,
   FISH_SPECIES,
-  type Fish,
-  type FishPatch,
   FishPatchSchema,
-  type FishRoutine,
-  type FishRoutineInput,
+  FishPlacementSchema,
   FishRoutineInputSchema,
-  type FishRoutinePatch,
   FishRoutinePatchSchema,
-  type FishRun,
   FishSchema,
-  type FishWhen,
+  FishSectionSchema,
+} from "../../../shared/fish-contracts";
+import type {
+  Fish,
+  FishPatch,
+  FishPlacement,
+  FishRoutine,
+  FishRoutineInput,
+  FishRoutinePatch,
+  FishRun,
+  FishSection,
+  FishWhen,
 } from "../../../shared/fish-contracts";
 import { readBundleJson, writeBundleJson } from "../../lib/library-config";
 import { resolvePaths } from "../../paths";
 
 function fishFile(root: string): string {
   return join(root, "fish.json");
+}
+
+/** Sections live beside `fish.json` so builds that predate them still read the school. */
+function sectionsFile(root: string): string {
+  return join(root, "fish-sections.json");
 }
 
 function defaultFish(now: number): Fish {
@@ -43,7 +55,7 @@ function defaultFish(now: number): Fish {
   };
 }
 
-function uniqueName(base: string, taken: readonly Fish[]): string {
+function uniqueName(base: string, taken: ReadonlyArray<Fish>): string {
   const names = new Set(taken.map((fish) => fish.name.toLocaleLowerCase()));
   if (!names.has(base.toLocaleLowerCase())) return base;
   let suffix = 2;
@@ -103,7 +115,7 @@ const StoredFishSchema = z.preprocess((raw) => {
   };
 }, FishSchema);
 
-function write(root: string, school: readonly Fish[]): void {
+function write(root: string, school: ReadonlyArray<Fish>): void {
   writeBundleJson(fishFile(root), z.array(FishSchema).parse(school));
 }
 
@@ -111,9 +123,9 @@ function write(root: string, school: readonly Fish[]): void {
 export function listFish(
   root = resolvePaths().libraryRoot,
   now = Date.now(),
-): Fish[] {
+): Array<Fish> {
   const file = fishFile(root);
-  const stored = readBundleJson<unknown>(file);
+  const stored = readBundleJson(file);
   if (!stored) {
     if (existsSync(file)) throw new Error("Your fish could not be read.");
     return [defaultFish(now)];
@@ -131,7 +143,7 @@ export function readFish(
   return listFish(root).find((fish) => fish.id === id) ?? null;
 }
 
-function requireFish(school: readonly Fish[], id: string): Fish {
+function requireFish(school: ReadonlyArray<Fish>, id: string): Fish {
   const fish = school.find((entry) => entry.id === id);
   if (!fish) throw new Error("This fish no longer exists.");
   return fish;
@@ -197,6 +209,9 @@ export function recordFishRun(
   const next = FishSchema.parse({
     ...current,
     lastRun: run,
+    runs: run
+      ? [run, ...(current.runs ?? [])].slice(0, FISH_RUN_CAP)
+      : current.runs,
     routines: current.routines.map((routine) =>
       run?.routineId === routine.id ? { ...routine, lastRun: run } : routine,
     ),
@@ -208,29 +223,117 @@ export function recordFishRun(
   return next;
 }
 
+function seen(run: FishRun): FishRun {
+  return run.seen ? run : { ...run, seen: true };
+}
+
 export function markFishSeen(
   id: string,
   root = resolvePaths().libraryRoot,
 ): void {
-  const fish = readFish(id, root);
-  if (!fish?.lastRun || fish.lastRun.seen) return;
-  recordFishRun(id, { ...fish.lastRun, seen: true }, root);
+  const school = listFish(root);
+  const current = school.find((fish) => fish.id === id);
+  if (!current) return;
+  const unseen =
+    current.lastRun?.seen === false ||
+    current.runs?.some((run) => !run.seen) ||
+    current.routines.some((routine) => routine.lastRun?.seen === false);
+  if (!unseen) return;
+  const next = FishSchema.parse({
+    ...current,
+    lastRun: current.lastRun && seen(current.lastRun),
+    runs: current.runs?.map(seen),
+    routines: current.routines.map((routine) =>
+      routine.lastRun
+        ? { ...routine, lastRun: seen(routine.lastRun) }
+        : routine,
+    ),
+  });
+  write(
+    root,
+    school.map((fish) => (fish.id === id ? next : fish)),
+  );
 }
 
 export function deleteFish(
   id: string,
   root = resolvePaths().libraryRoot,
 ): { ok: true } | { ok: false; error: string } {
-  if (id === DEFAULT_FISH_ID)
+  if (id === DEFAULT_FISH_ID) {
     return { ok: false, error: "Your first fish stays in the pond." };
+  }
   const school = listFish(root);
-  if (!school.some((fish) => fish.id === id))
+  if (!school.some((fish) => fish.id === id)) {
     return { ok: false, error: "This fish no longer exists." };
+  }
   write(
     root,
     school.filter((fish) => fish.id !== id),
   );
   return { ok: true };
+}
+
+export function listFishSections(
+  root = resolvePaths().libraryRoot,
+): Array<FishSection> {
+  const file = sectionsFile(root);
+  const stored = readBundleJson(file);
+  if (!stored) {
+    if (existsSync(file)) {
+      throw new Error("Your fish sections could not be read.");
+    }
+    return [];
+  }
+  return z.array(FishSectionSchema).parse(stored.data);
+}
+
+/** Replaces the section list; fish in a removed section return to the loose list. */
+export function setFishSections(
+  sections: ReadonlyArray<FishSection>,
+  root = resolvePaths().libraryRoot,
+): Array<FishSection> {
+  const parsed = z.array(FishSectionSchema).parse(sections);
+  const next = [
+    ...new Map(parsed.map((section) => [section.id, section])).values(),
+  ];
+  const seen = new Set(next.map((section) => section.id));
+  writeBundleJson(sectionsFile(root), next);
+  const school = listFish(root);
+  if (school.some((fish) => fish.section && !seen.has(fish.section))) {
+    write(
+      root,
+      school.map((fish) =>
+        fish.section && !seen.has(fish.section)
+          ? { ...fish, section: undefined }
+          : fish,
+      ),
+    );
+  }
+  return next;
+}
+
+/** Fish missing from `placements` keep their place after the placed ones. */
+export function arrangeFish(
+  placements: ReadonlyArray<FishPlacement>,
+  root = resolvePaths().libraryRoot,
+): void {
+  const parsed = z.array(FishPlacementSchema).parse(placements);
+  const school = listFish(root);
+  const sections = new Set(listFishSections(root).map((section) => section.id));
+  const byId = new Map(school.map((fish) => [fish.id, fish]));
+  const placed = new Set<string>();
+  const arranged: Array<Fish> = [];
+  for (const placement of parsed) {
+    const fish = byId.get(placement.id);
+    if (!fish || placed.has(fish.id)) continue;
+    placed.add(fish.id);
+    const section =
+      !placement.pinned && placement.section && sections.has(placement.section)
+        ? placement.section
+        : undefined;
+    arranged.push({ ...fish, pinned: placement.pinned, section });
+  }
+  write(root, [...arranged, ...school.filter((fish) => !placed.has(fish.id))]);
 }
 
 function requireRoutine(fish: Fish, routineId: string): FishRoutine {
@@ -241,7 +344,7 @@ function requireRoutine(fish: Fish, routineId: string): FishRoutine {
 
 function writeRoutines(
   id: string,
-  edit: (fish: Fish) => FishRoutine[],
+  edit: (fish: Fish) => Array<FishRoutine>,
   root: string,
   now: number,
 ): Fish {
@@ -282,10 +385,11 @@ export function createRoutine(
   const fish = writeRoutines(
     fishId,
     (current) => {
-      if (current.routines.length >= FISH_ROUTINE_CAP)
+      if (current.routines.length >= FISH_ROUTINE_CAP) {
         throw new Error(
           `A fish can have up to ${FISH_ROUTINE_CAP} routines. Delete one first.`,
         );
+      }
       return [...current.routines, routine];
     },
     root,

@@ -1,23 +1,26 @@
 import { IconMinus, IconPlus } from "@pond/icons";
 import { Button, cssVars, Dialog } from "@pond/ui";
+import { isHTMLElement } from "@pond/ui/dom";
 import { useHotkey } from "@tanstack/react-hotkeys";
+import log from "electron-log/renderer";
 import {
-  type CSSProperties,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import type { CSSProperties } from "react";
 import {
   activeVideoShown,
   CardThumb,
   collectionOwnsKeyboard,
+  controlKeepsKey,
   displayTitleForSave,
   inspect,
   MediaViewer,
   onQuickPreviewRequest,
-  type PreviewStepBinding,
+  openSave,
   previewFileIndex,
   previewStepRuns,
   runViewerAction,
@@ -25,30 +28,33 @@ import {
   selectOnlySave,
   storedFileViewerKind,
   useInspect,
-  type ViewerNav,
-  type ViewerPosition,
+} from "@/features/saves";
+import type {
+  PreviewStepBinding,
+  ViewerNav,
+  ViewerPosition,
 } from "@/features/saves";
 import { pickPrimaryFile } from "@/features/saves/media";
 import {
+  openSaveId,
   resultNavigation,
-  saveIdFromPath,
   selection,
   useSelectionCursor,
   useSelectionSize,
 } from "@/features/saves/navigation";
 import { ensureSaves, useSave } from "@/features/saves/pool";
 import type { SaveFile } from "@/features/saves/types";
-import { getAppRouter } from "@/shared/lib/app-router";
 import { isEditableTarget } from "@/shared/lib/editable-target";
 import { isBrowserRuntime } from "@/shared/lib/platform";
 import { bindingKeys, useShortcutBindings } from "@/shared/lib/shortcuts";
 import { usePrefs } from "@/shared/state/prefs";
 import { Compare } from "./compare";
-import styles from "./styles.module.css";
 import { PreviewBar } from "./title-bar";
+import styles from "./styles.module.css";
 
 export function HoverPreview() {
   const [open, setOpen] = useState(false);
+  const [peek, setPeek] = useState(false);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [compareZoom, setCompareZoom] = useState(1);
   const [position, setPosition] = useState<{
@@ -73,15 +79,16 @@ export function HoverPreview() {
   const peekSave = useSave(open || compare ? null : hoverId);
   const compareA = useSave(compareIds[0] ?? null);
   const compareB = useSave(compareIds[1] ?? null);
-  useEffect(() => {
-    if (!compare) setCompareZoom(1);
-  }, [compare]);
+  if (!compare && compareZoom !== 1) {
+    setCompareZoom(1);
+  }
 
   useHotkey(
     bindingKeys(shortcuts, "grid.preview"),
     (event) => {
-      if (event.isComposing || event.repeat || isEditableTarget(event.target))
+      if (event.isComposing || event.repeat || isEditableTarget(event.target)) {
         return;
+      }
       if (open) {
         event.preventDefault();
         heldKey.current = null;
@@ -89,21 +96,23 @@ export function HoverPreview() {
         return;
       }
       if (event.defaultPrevented || !collectionOwnsKeyboard()) return;
-      if (saveIdFromPath(getAppRouter()?.state.location.pathname ?? "")) return;
+      if (openSaveId()) return;
       const selected = selection.getCursor();
       if (!selected) return;
       if (
-        event.target instanceof HTMLElement &&
+        isHTMLElement(event.target) &&
         event.target.closest("button") &&
         !event.target.closest("[data-save-id]")
-      )
+      ) {
         return;
+      }
       event.preventDefault();
       heldKey.current = event.code;
       if (!previewOnSpace) {
         runViewerAction(selected, prefs.spaceAction);
         return;
       }
+      setPeek(false);
       setOpen(true);
     },
     { preventDefault: false, ignoreInputs: true },
@@ -115,8 +124,11 @@ export function HoverPreview() {
   }, []);
   useEffect(
     () =>
-      onQuickPreviewRequest((saveId) => {
-        void showSave(saveId).then(() => setOpen(true));
+      onQuickPreviewRequest((saveId, options) => {
+        void showSave(saveId).then(() => {
+          setPeek(options.peek === true);
+          setOpen(true);
+        });
       }),
     [showSave],
   );
@@ -141,7 +153,9 @@ export function HoverPreview() {
             }
             current = saveId;
           }
-        })().catch(() => {});
+        })().catch((cause: unknown) => {
+          log.warn("[pond preview] neighbor navigation failed", cause);
+        });
       }),
     [],
   );
@@ -155,7 +169,9 @@ export function HoverPreview() {
         const next = await resultNavigation.next(id, delta);
         if (next) await showSave(next);
       })
-      .catch(() => {});
+      .catch((cause: unknown) => {
+        log.warn("[pond preview] step failed", cause);
+      });
   };
   const stepHotkey =
     (binding: PreviewStepBinding, delta: number) => (event: KeyboardEvent) => {
@@ -166,8 +182,9 @@ export function HoverPreview() {
           bindings: shortcuts,
           videoShown: activeVideoShown(),
         })
-      )
+      ) {
         return;
+      }
       event.preventDefault();
       step(delta, true);
     };
@@ -213,10 +230,16 @@ export function HoverPreview() {
         event.metaKey ||
         event.ctrlKey ||
         event.altKey
-      )
+      ) {
         return;
-      if (event.key.toLowerCase() === "z" && !open && collectionOwnsKeyboard())
+      }
+      if (
+        event.key.toLowerCase() === "z" &&
+        !open &&
+        collectionOwnsKeyboard()
+      ) {
         setHoverId(selection.getCursor());
+      }
     };
     const up = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() === "z") setHoverId(null);
@@ -224,12 +247,15 @@ export function HoverPreview() {
         event.code === heldKey.current &&
         previewOnSpace &&
         prefs.spaceBehavior === "hold"
-      )
+      ) {
         setOpen(false);
+      }
     };
     const blur = () => {
       setHoverId(null);
-      if (previewOnSpace && prefs.spaceBehavior === "hold") setOpen(false);
+      if (previewOnSpace && prefs.spaceBehavior === "hold") {
+        setOpen(false);
+      }
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -262,6 +288,7 @@ export function HoverPreview() {
 
   const close = () => {
     setOpen(false);
+    setPeek(false);
     inspect.setCompare(false);
   };
 
@@ -303,12 +330,13 @@ export function HoverPreview() {
     <Dialog.Root
       open={(open || compare) && !!(save || comparing)}
       modal={false}
-      disablePointerDismissal
+      disablePointerDismissal={!peek || compare}
       onOpenChange={(next) => {
         if (!next) close();
       }}
     >
       <Dialog.Portal>
+        {peek && !compare ? <Dialog.Backdrop data-peek-backdrop /> : null}
         <Dialog.Popup
           ref={attachPopup}
           initialFocus={popupRef}
@@ -319,6 +347,12 @@ export function HoverPreview() {
           data-fit={fit ? "" : undefined}
           data-sized={fit ? "" : undefined}
           data-quick-preview
+          onKeyDown={(event) => {
+            /** Base UI stops arrow keys at the popup, so they'd never reach the step hotkeys. */
+            if (!controlKeepsKey(event.nativeEvent)) {
+              event.preventBaseUIHandler();
+            }
+          }}
         >
           <PreviewBar.Bar
             title={title}
@@ -332,7 +366,17 @@ export function HoverPreview() {
                     void viewerRef.current
                       ?.querySelector<HTMLElement>("[data-viewer-root]")
                       ?.requestFullscreen()
-                      .catch(() => {});
+                      .catch((cause: unknown) => {
+                        log.warn("[pond preview] full screen failed", cause);
+                      });
+                  }
+            }
+            onExpand={
+              comparing || !save
+                ? undefined
+                : () => {
+                    close();
+                    openSave(save.id);
                   }
             }
           >
@@ -395,7 +439,9 @@ export function HoverPreview() {
                   key={save.id}
                   save={save}
                   onNavigate={(id) => {
-                    void showSave(id).catch(() => {});
+                    void showSave(id).catch((cause: unknown) => {
+                      log.warn("[pond preview] navigation failed", cause);
+                    });
                   }}
                   onPositionChange={onPositionChange}
                   navRef={viewerNav}
@@ -423,6 +469,9 @@ function mediaFit(
 
 /** Sets the popup's enter and exit transform so it grows out of, and shrinks back into, the save's card. */
 function zoomToCard(popup: HTMLElement, saveId: string | null): void {
+  /** Measuring resolves the dialog's own starting scale first, so hold transitions until the card-sized start replaces it. */
+  const opening = popup.hasAttribute("data-starting-style");
+  if (opening) popup.style.transition = "none";
   const thumb = saveId
     ? document.querySelector(
         `[data-library-card][data-save-id="${CSS.escape(saveId)}"] [data-card-thumb]`,
@@ -438,6 +487,7 @@ function zoomToCard(popup: HTMLElement, saveId: string | null): void {
     rect.left < window.innerWidth;
   if (!visible || !popup.offsetWidth || !popup.offsetHeight) {
     delete popup.dataset.zoom;
+    popup.style.transition = "";
     return;
   }
   popup.dataset.zoom = "";
@@ -458,4 +508,8 @@ function zoomToCard(popup: HTMLElement, saveId: string | null): void {
       ),
     ),
   );
+  if (opening) {
+    popup.getBoundingClientRect();
+    popup.style.transition = "";
+  }
 }

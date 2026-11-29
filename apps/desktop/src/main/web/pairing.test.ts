@@ -16,7 +16,7 @@ describe("browser pairing grants", () => {
   });
 
   it("makes a replacement code unusable through the previous grant", () => {
-    let nextCode = 123456;
+    let nextCode = 123_456;
     const pairing = createBrowserPairing(
       () => 1000,
       () => nextCode++,
@@ -31,7 +31,7 @@ describe("browser pairing grants", () => {
     const pairing = createBrowserPairing(() => 1000);
     const grant = pairing.create(scope, "owner", "https://circe.test");
     expect(grant.code).toMatch(/^\d{6}$/);
-    expect(grant.expiresAt).toBe(121000);
+    expect(grant.expiresAt).toBe(121_000);
     expect(grant.origin).toBe("https://circe.test");
     expect(
       pairing.redeem("https://other.test\0library-a", grant.code),

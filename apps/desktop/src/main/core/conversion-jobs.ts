@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import {
-  type ConversionJob,
-  type ConversionPreset,
-  ConversionPresetSchema,
-  type ImageCompressionRequest,
+import { ConversionPresetSchema } from "../../shared/conversion-contracts";
+import type {
+  ConversionJob,
+  ConversionPreset,
+  ImageCompressionRequest,
+  VideoCompressionRequest,
 } from "../../shared/conversion-contracts";
 import { resolveSaveFilePath } from "../ipc/helpers";
 import { readBundleJson, writeBundleJson } from "../lib/library-config";
@@ -13,15 +14,17 @@ import { resolvePaths } from "../paths";
 import type { convertMedia } from "./convert-media";
 import type { compressExistingImages } from "./image-compression";
 import { libraryAccess } from "./library-access";
+import type { compressExistingVideos } from "./video-compression";
 
 export function conversionPresets(
   root = resolvePaths().libraryRoot,
-): ConversionPreset[] {
+): Array<ConversionPreset> {
   const file = join(root, "conversion-presets.json");
-  const stored = readBundleJson<ConversionPreset[]>(file);
+  const stored = readBundleJson(file);
   if (!stored) {
-    if (existsSync(file))
+    if (existsSync(file)) {
       throw new Error("Conversion presets could not be read.");
+    }
     return [];
   }
   return z.array(ConversionPresetSchema).parse(stored.data);
@@ -54,6 +57,7 @@ interface ConversionRuntime {
   ): Promise<T>;
   convert: typeof convertMedia;
   compress: typeof compressExistingImages;
+  compressVideos: typeof compressExistingVideos;
 }
 const runtime: ConversionRuntime = {
   scope: () => resolvePaths().libraryRoot,
@@ -74,6 +78,12 @@ const runtime: ConversionRuntime = {
     const { compressExistingImages } = await import("./image-compression");
     return compressExistingImages(input);
   },
+  async compressVideos(input, operations) {
+    const { assertVideoCompressionSupported, compressExistingVideos } =
+      await import("./video-compression");
+    assertVideoCompressionSupported();
+    return compressExistingVideos(input, operations);
+  },
 };
 export function createConversionJobs(operations: ConversionRuntime) {
   const jobs = new Map<
@@ -84,9 +94,94 @@ export function createConversionJobs(operations: ConversionRuntime) {
       settled: Promise<void>;
     }
   >();
+  function runCompression(
+    requested: ReadonlyArray<string>,
+    compress: (
+      ids: Array<string>,
+      hooks: {
+        signal: AbortSignal;
+        assertActive: () => void;
+        onProgress: (completed: number, total: number) => void;
+      },
+    ) => Promise<{
+      changed: number;
+      skipped: number;
+      failed?: number;
+      bytesBefore: number;
+      bytesAfter: number;
+    }>,
+  ): ConversionJob {
+    libraryAccess.assertNewWorkAllowed();
+    if (
+      [...jobs.values()].filter((job) => job.value.status === "running")
+        .length >= 2
+    ) {
+      throw new Error(
+        "Two conversion jobs are already running. Wait or cancel one before starting another.",
+      );
+    }
+    const scope = operations.scope();
+    const ids = [...new Set(requested)];
+    const value: ConversionJob = {
+      id: crypto.randomUUID(),
+      kind: "compression",
+      status: "running",
+      completed: 0,
+      total: ids.length,
+      progress: 0,
+      currentId: null,
+      directory: "",
+      outputs: [],
+      changed: 0,
+      skipped: 0,
+      failed: 0,
+      bytesBefore: 0,
+      bytesAfter: 0,
+      error: null,
+    };
+    const controller = new AbortController();
+    const settled = Promise.withResolvers<void>();
+    jobs.set(value.id, { value, controller, settled: settled.promise });
+    void libraryAccess
+      .run(async () => {
+        try {
+          const result = await compress(ids, {
+            signal: controller.signal,
+            assertActive() {
+              if (operations.scope() !== scope) {
+                throw new Error(
+                  "The active library changed. Start the compression again.",
+                );
+              }
+            },
+            onProgress(completed, total) {
+              value.completed = completed;
+              value.progress = total > 0 ? completed / total : 0;
+              value.currentId = ids[completed] ?? null;
+            },
+          });
+          value.completed = value.total;
+          value.progress = 1;
+          value.currentId = null;
+          value.changed = result.changed;
+          value.skipped = result.skipped;
+          value.failed = result.failed ?? 0;
+          value.bytesBefore = result.bytesBefore;
+          value.bytesAfter = result.bytesAfter;
+          value.status = "complete";
+        } catch (error) {
+          value.currentId = null;
+          value.status = controller.signal.aborted ? "cancelled" : "failed";
+          value.error =
+            error instanceof Error ? error.message : "Compression failed.";
+        }
+      })
+      .finally(() => settled.resolve());
+    return structuredClone(value);
+  }
   return {
     start(input: {
-      ids: readonly string[];
+      ids: ReadonlyArray<string>;
       fileIndex: number;
       preset: ConversionPreset;
       directory: string;
@@ -95,10 +190,11 @@ export function createConversionJobs(operations: ConversionRuntime) {
       if (
         [...jobs.values()].filter((job) => job.value.status === "running")
           .length >= 2
-      )
+      ) {
         throw new Error(
           "Two conversion jobs are already running. Wait or cancel one before starting another.",
         );
+      }
       const scope = operations.scope();
       const ids = [...new Set(input.ids)];
       const value: ConversionJob = {
@@ -113,6 +209,7 @@ export function createConversionJobs(operations: ConversionRuntime) {
         outputs: [],
         changed: 0,
         skipped: 0,
+        failed: 0,
         bytesBefore: 0,
         bytesAfter: 0,
         error: null,
@@ -130,15 +227,17 @@ export function createConversionJobs(operations: ConversionRuntime) {
             for (const id of ids) {
               controller.signal.throwIfAborted();
               value.currentId = id;
-              if (operations.scope() !== scope)
+              if (operations.scope() !== scope) {
                 throw new Error(
                   "The active library changed. Start the export again.",
                 );
+              }
               const convert = async (source: string) => {
-                if (operations.scope() !== scope)
+                if (operations.scope() !== scope) {
                   throw new Error(
                     "The active library changed. Start the export again.",
                   );
+                }
                 return operations.convert({
                   source,
                   directory: input.directory,
@@ -173,71 +272,14 @@ export function createConversionJobs(operations: ConversionRuntime) {
       return structuredClone(value);
     },
     startCompression(input: ImageCompressionRequest): ConversionJob {
-      libraryAccess.assertNewWorkAllowed();
-      if (
-        [...jobs.values()].filter((job) => job.value.status === "running")
-          .length >= 2
-      )
-        throw new Error(
-          "Two conversion jobs are already running. Wait or cancel one before starting another.",
-        );
-      const scope = operations.scope();
-      const ids = [...new Set(input.ids)];
-      const value: ConversionJob = {
-        id: crypto.randomUUID(),
-        kind: "compression",
-        status: "running",
-        completed: 0,
-        total: ids.length,
-        progress: 0,
-        currentId: null,
-        directory: "",
-        outputs: [],
-        changed: 0,
-        skipped: 0,
-        bytesBefore: 0,
-        bytesAfter: 0,
-        error: null,
-      };
-      const controller = new AbortController();
-      const settled = Promise.withResolvers<void>();
-      jobs.set(value.id, { value, controller, settled: settled.promise });
-      void libraryAccess
-        .run(async () => {
-          try {
-            const result = await operations.compress({
-              ...input,
-              ids,
-              signal: controller.signal,
-              assertActive() {
-                if (operations.scope() !== scope)
-                  throw new Error(
-                    "The active library changed. Start the compression again.",
-                  );
-              },
-              onProgress(completed, total) {
-                value.completed = completed;
-                value.progress = total > 0 ? completed / total : 0;
-                value.currentId = ids[completed] ?? null;
-              },
-            });
-            value.completed = value.total;
-            value.progress = 1;
-            value.currentId = null;
-            value.changed = result.changed;
-            value.skipped = result.skipped;
-            value.bytesBefore = result.bytesBefore;
-            value.bytesAfter = result.bytesAfter;
-            value.status = "complete";
-          } catch (error) {
-            value.currentId = null;
-            value.status = controller.signal.aborted ? "cancelled" : "failed";
-            value.error =
-              error instanceof Error ? error.message : "Compression failed.";
-          }
-        })
-        .finally(() => settled.resolve());
-      return structuredClone(value);
+      return runCompression(input.ids, (ids, hooks) =>
+        operations.compress({ ...input, ids, ...hooks }),
+      );
+    },
+    startVideoCompression(input: VideoCompressionRequest): ConversionJob {
+      return runCompression(input.ids, (ids, hooks) =>
+        operations.compressVideos({ ...input, ids, ...hooks }),
+      );
     },
     status(id: string): ConversionJob | null {
       const job = jobs.get(id);

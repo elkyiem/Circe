@@ -1,4 +1,5 @@
 import type { MenuItemSpec } from "@pond/ui";
+import { isElement } from "@pond/ui/dom";
 import type { ReactElement } from "react";
 import { createContext, useContext, useState } from "react";
 import { useSave } from "@/features/saves/hooks/use-saves";
@@ -6,10 +7,10 @@ import {
   buildSaveMenu,
   contextMenuSaves,
   loadOpenWithApps,
-  type OpenWithApp,
   openWithKind,
   peekOpenWithApps,
 } from "@/features/saves/lib/menu";
+import type { OpenWithApp } from "@/features/saves/lib/menu";
 import { selectOnlySave } from "@/features/saves/lib/select";
 import { pool } from "@/features/saves/state/pool";
 import { selection } from "@/features/saves/state/selection";
@@ -23,7 +24,7 @@ const SAVE_MENU_SEARCH_LABEL = "Search save operations";
 const HostedContext = createContext(false);
 
 function useSaveMenu() {
-  const [openWithApps, setOpenWithApps] = useState<OpenWithApp[]>([]);
+  const [openWithApps, setOpenWithApps] = useState<Array<OpenWithApp>>([]);
   return {
     open(save: Save) {
       if (!selection.has(save.id)) selectOnlySave(save.id);
@@ -67,15 +68,17 @@ export function SaveContextMenu({ save, children }: SaveContextMenuProps) {
   );
 }
 
-function cardSaveId(target: EventTarget | null): string | null {
-  if (!(target instanceof Element)) return null;
-  const card = target.closest<HTMLElement>("[data-library-card][data-save-id]");
-  return card?.dataset.saveId ?? null;
+function targetSaveId(target: EventTarget | null): string | null {
+  if (!isElement(target)) {
+    return null;
+  }
+  return target.closest<HTMLElement>("[data-save-id]")?.dataset.saveId ?? null;
 }
 
 interface SaveCollectionContextMenuProps {
-  buildBackgroundItems: () => MenuItemSpec[];
+  buildBackgroundItems: () => Array<MenuItemSpec>;
   acceptsBackground: (target: EventTarget | null) => boolean;
+  onOpenSave?: (save: Save) => void;
   children: ReactElement;
 }
 
@@ -83,6 +86,7 @@ interface SaveCollectionContextMenuProps {
 export function SaveCollectionContextMenu({
   buildBackgroundItems,
   acceptsBackground,
+  onOpenSave,
   children,
 }: SaveCollectionContextMenuProps) {
   const menu = useSaveMenu();
@@ -96,11 +100,15 @@ export function SaveCollectionContextMenu({
         minWidth={target ? SAVE_MENU_WIDTH : undefined}
         onOpen={(eventDetails) => {
           const element = eventDetails.event?.target ?? null;
-          const id = cardSaveId(element);
+          const id = targetSaveId(element);
           const save = id ? pool.get(id) : undefined;
           setTargetId(save ? save.id : null);
-          if (save) menu.open(save);
-          else if (!acceptsBackground(element)) eventDetails.cancel();
+          if (save) {
+            menu.open(save);
+            onOpenSave?.(save);
+          } else if (!acceptsBackground(element)) {
+            eventDetails.cancel();
+          }
         }}
         buildItems={() =>
           target ? menu.items(target) : buildBackgroundItems()

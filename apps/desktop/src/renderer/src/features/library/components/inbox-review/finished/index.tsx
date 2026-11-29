@@ -1,9 +1,7 @@
-import { IconCircleCheck } from "@pond/icons";
-import { Button, Empty } from "@pond/ui";
-import {
-  countOutcomes,
-  type ReviewQueue,
-} from "@/features/library/lib/review-queue";
+import { IconCheck } from "@pond/icons";
+import { Button, Empty, EmptyPreview } from "@pond/ui";
+import { countOutcomes } from "@/features/library/lib/review-queue";
+import type { ReviewQueue } from "@/features/library/lib/review-queue";
 
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 
@@ -36,9 +34,19 @@ export function ReviewFinished({
   return (
     <Empty.Root role="status">
       <Empty.Media>
-        <IconCircleCheck size={32} />
+        <EmptyPreview.Root layout="single">
+          <EmptyPreview.Row>
+            <EmptyPreview.Icon>
+              <IconCheck size={12} />
+            </EmptyPreview.Icon>
+            <EmptyPreview.Lines>
+              <EmptyPreview.Line width={56} />
+              <EmptyPreview.Line width={34} tone="thin" />
+            </EmptyPreview.Lines>
+          </EmptyPreview.Row>
+        </EmptyPreview.Root>
       </Empty.Media>
-      <Empty.Title>Review complete</Empty.Title>
+      <Empty.Title>Review Complete</Empty.Title>
       <Empty.Description>
         {reviewSummary(queue)}
         {remaining > 0
@@ -47,11 +55,11 @@ export function ReviewFinished({
       </Empty.Description>
       <Empty.Action>
         {remaining > 0 ? (
-          <Button variant="secondary" size="sm" onClick={onRestart}>
+          <Button variant="text" size="sm" onClick={onRestart}>
             Review Again
           </Button>
         ) : null}
-        <Button variant="primary" size="sm" onClick={onExit}>
+        <Button variant="secondary" size="sm" onClick={onExit}>
           Back to Library
         </Button>
       </Empty.Action>

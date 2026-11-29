@@ -1,5 +1,12 @@
 import { IconTag, IconMagnifier as Magnifier } from "@pond/icons";
-import { Accordion, Button, Empty, Input, Settings } from "@pond/ui";
+import {
+  Accordion,
+  Button,
+  Empty,
+  EmptyPreview,
+  Input,
+  Settings,
+} from "@pond/ui";
 import { DataTable } from "@pond/ui/data-table";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useMemo, useRef } from "react";
@@ -59,7 +66,8 @@ export function TagsSection() {
     (row): row is Extract<TagsRowData, { kind: "tag" }> => row.kind === "tag",
   );
 
-  const hasList = creating != null || groups.length > 0 || ungrouped.length > 0;
+  const hasList =
+    creating !== null || groups.length > 0 || ungrouped.length > 0;
 
   return (
     <DataTable.Provider
@@ -158,15 +166,22 @@ export function TagsSection() {
             ) : total === 0 ? (
               <Empty.Root>
                 <Empty.Media>
-                  <IconTag size={32} />
+                  <EmptyPreview.Root kind="chip">
+                    <EmptyPreview.Row>
+                      <EmptyPreview.Icon>
+                        <IconTag size={12} />
+                      </EmptyPreview.Icon>
+                      <EmptyPreview.Line width={44} />
+                    </EmptyPreview.Row>
+                  </EmptyPreview.Root>
                 </Empty.Media>
-                <Empty.Title>No tags yet</Empty.Title>
+                <Empty.Title>No Tags Yet</Empty.Title>
                 <Empty.Description>
                   Create your first tag to start organizing your library.
                 </Empty.Description>
                 <Empty.Action>
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     size="sm"
                     onClick={() => startCreate("tag")}
                   >
@@ -175,11 +190,7 @@ export function TagsSection() {
                 </Empty.Action>
               </Empty.Root>
             ) : (
-              <MatchesEmpty
-                actionLabel="Clear Search"
-                description="Try a different tag name."
-                onReset={() => setQ("")}
-              />
+              <MatchesEmpty query={q} onReset={() => setQ("")} />
             )}
           </TagsTableContext>
         </div>

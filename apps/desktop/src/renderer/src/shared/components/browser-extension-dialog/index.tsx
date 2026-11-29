@@ -59,17 +59,29 @@ const UNSIGNED_STEPS = [
 export function BrowserExtensionDialog({
   open,
   onOpenChange,
+  mac = IS_MAC,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  mac?: boolean;
 }) {
-  const nativeSafari = IS_MAC && !isBrowserRuntime();
+  const nativeSafari = mac && !isBrowserRuntime();
   const [error, setError] = useState<string | null>(null);
   const [safari, setSafari] = useState<SafariExtensionStatus | null>(null);
   const [needsUnsigned, setNeedsUnsigned] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setSafari(null);
+      setNeedsUnsigned(false);
+    }
+  }
 
   const refreshSafari = useCallback(() => {
-    if (!nativeSafari) return;
+    if (!nativeSafari) {
+      return;
+    }
     void window.pond
       .query("extension.safariStatus", {})
       .then(setSafari)
@@ -77,9 +89,9 @@ export function BrowserExtensionDialog({
   }, [nativeSafari]);
 
   useEffect(() => {
-    if (!open) return;
-    setSafari(null);
-    setNeedsUnsigned(false);
+    if (!open) {
+      return;
+    }
     refreshSafari();
     /** Enabling happens in Safari; re-read on return so the row updates without a reopen. */
     window.addEventListener("focus", refreshSafari);

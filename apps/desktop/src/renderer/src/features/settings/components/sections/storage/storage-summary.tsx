@@ -1,12 +1,15 @@
 import { Button, Settings } from "@pond/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-
-const bytes = (value: number) =>
-  `${(value / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 })} GB`;
+import { formatBytes } from "@/shared/lib/format";
+import { systemLocale } from "@/shared/lib/system-locale";
+import { StorageBreakdown } from "./breakdown";
+import { refreshStorage, useStorageSnapshot } from "./lib/queries";
 
 export function StorageSummary() {
+  const query = useStorageSnapshot();
   const client = useQueryClient();
+  const data = query.data;
   const guard = useQuery({
     queryKey: ["storage-guard"],
     queryFn: () => window.pond.query("storage.guardState", {}),
@@ -18,19 +21,14 @@ export function StorageSummary() {
       }),
     [client],
   );
-  const query = useQuery({
-    queryKey: ["storage-snapshot"],
-    queryFn: () => window.pond.query("storage.snapshot", {}),
-    refetchInterval: 60_000,
-  });
   return (
     <Settings.List>
       <Settings.Item>
         <Settings.ItemDetails>
           <Settings.ItemTitle>Library Size</Settings.ItemTitle>
           <Settings.ItemDescription>
-            {query.data
-              ? `${bytes(query.data.pondBytes)} used · ${bytes(query.data.deviceFreeBytes)} available on disk`
+            {data
+              ? `${formatBytes(data.pondBytes)} used · ${formatBytes(data.deviceFreeBytes)} available of ${formatBytes(data.deviceTotalBytes)} · Updated ${new Date(data.computedAt).toLocaleTimeString(systemLocale, { hour: "numeric", minute: "2-digit" })}`
               : query.isError
                 ? "Couldn't measure storage."
                 : "Measuring storage"}
@@ -40,7 +38,8 @@ export function StorageSummary() {
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => void query.refetch()}
+            loading={query.isFetching}
+            onClick={() => void refreshStorage(client)}
           >
             Refresh
           </Button>
@@ -66,6 +65,7 @@ export function StorageSummary() {
           </Settings.ItemDetails>
         </Settings.Item>
       ) : null}
+      {data ? <StorageBreakdown breakdown={data.breakdown} /> : null}
     </Settings.List>
   );
 }

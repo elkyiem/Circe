@@ -1,3 +1,4 @@
+import { formatNumber } from "@/shared/lib/format";
 import type { CatalogModel } from "../types";
 
 const priceFormat = new Intl.NumberFormat("en-US", {
@@ -13,8 +14,8 @@ export function compactTokens(value: number | undefined): string {
     const millions = value / 1_000_000;
     return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`;
   }
-  if (value >= 1_000) {
-    const thousands = value / 1_000;
+  if (value >= 1000) {
+    const thousands = value / 1000;
     return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}K`;
   }
   return String(value);
@@ -38,21 +39,23 @@ export function priceHint(
 
 export function contextHint(value: number | undefined): string {
   if (!value) return "Not reported by provider";
-  return `${value.toLocaleString()} token context window`;
+  return `${formatNumber(value)} token context window`;
 }
 
 export function modelHint(model: CatalogModel): string {
-  const parts: string[] = [];
-  if (model.description) parts.push(model.description);
+  const parts: Array<string> = [];
+  if (model.description) {
+    parts.push(model.description);
+  }
   if (model.maxOutputTokens) {
-    parts.push(`${model.maxOutputTokens.toLocaleString()} output tokens`);
+    parts.push(`${formatNumber(model.maxOutputTokens)} output tokens`);
   }
   return parts.join(". ");
 }
 
 export function selectedIds(
-  models: CatalogModel[],
-  visibleIds: string[] | undefined,
+  models: Array<CatalogModel>,
+  visibleIds: Array<string> | undefined,
 ) {
   const selectable = models.filter((model) => model.available !== false);
   return new Set(visibleIds ?? selectable.map((model) => model.id));

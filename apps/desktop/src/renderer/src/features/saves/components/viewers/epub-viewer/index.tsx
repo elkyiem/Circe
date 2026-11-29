@@ -1,7 +1,8 @@
 import { IconArrowLeft, IconArrowRight } from "@pond/icons";
 import { Select, Slider } from "@pond/ui";
 import type { Book, NavItem, Rendition } from "epubjs";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { ViewerHud } from "@/features/saves/components/viewers/hud";
 import { ChromePortal } from "@/features/saves/components/viewers/media-viewer/chrome";
 import { ViewerToolbarGroups } from "@/features/saves/components/viewers/viewer-toolbar-groups";
@@ -12,11 +13,16 @@ interface EpubViewerProps {
   onUnavailable: () => void;
   toolbarStart?: ReactNode;
   toolbarActions?: ReactNode;
-  toolbarNavigation?: ReactNode;
+}
+
+function isValueList(
+  value: number | ReadonlyArray<number>,
+): value is ReadonlyArray<number> {
+  return Array.isArray(value);
 }
 
 function flattenNavigation(
-  items: NavItem[],
+  items: Array<NavItem>,
   depth = 0,
 ): Array<NavItem & { depth: number }> {
   return items.flatMap((item) => [
@@ -30,7 +36,6 @@ export function EpubViewer({
   onUnavailable,
   toolbarStart,
   toolbarActions,
-  toolbarNavigation,
 }: EpubViewerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const renditionRef = useRef<Rendition | null>(null);
@@ -122,9 +127,7 @@ export function EpubViewer({
                     step={1}
                     value={fontSize}
                     onValueChange={(next) => {
-                      const value = Array.isArray(next)
-                        ? (next[0] ?? 100)
-                        : next;
+                      const value = isValueList(next) ? (next[0] ?? 100) : next;
                       setFontSize(value);
                     }}
                   >
@@ -156,7 +159,6 @@ export function EpubViewer({
               }
             />
           }
-          end={toolbarNavigation}
         />
       </ChromePortal>
       {chapters.length > 0 ? (
@@ -172,12 +174,7 @@ export function EpubViewer({
                   void renditionRef.current?.display(next);
                 }}
               >
-                <Select.Trigger
-                  size="sm"
-                  variant="ghost"
-                  rounding="full"
-                  aria-label="Table of contents"
-                >
+                <Select.Trigger variant="chip" aria-label="Table of contents">
                   <Select.Value placeholder="Contents">
                     {selected?.label ?? "Contents"}
                   </Select.Value>

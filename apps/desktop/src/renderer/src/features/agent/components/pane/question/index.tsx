@@ -1,33 +1,33 @@
-import { Button, Reveal } from "@pond/ui";
-import { Prompt } from "@pond/ui/prompt";
-import { useState } from "react";
+import { Badge, Button } from "@pond/ui";
+import { useId, useState } from "react";
+import { cardKeys } from "../card-keys";
+import { QuestionCard } from "../question-card";
 import styles from "./styles.module.css";
-
-const FREEFORM = Symbol("freeform");
-
-function letter(index: number): string {
-  return String.fromCharCode(65 + (index % 26));
-}
 
 export function KoiQuestion({
   question,
   options,
+  recommended,
   answered,
   disabled = false,
   onAnswer,
 }: {
   question: string;
-  options: readonly string[];
+  options: ReadonlyArray<string>;
+  recommended?: number;
   answered?: string;
   disabled?: boolean;
   onAnswer: (answer: string) => Promise<void>;
 }) {
-  const [choice, setChoice] = useState<string | typeof FREEFORM | null>(null);
-  const [text, setText] = useState("");
+  const [choice, setChoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const answer = choice === FREEFORM ? text.trim() : choice;
+  const [later, setLater] = useState(false);
+  const [open, setOpen] = useState(false);
+  const titleId = useId();
+  const answer = choice;
   const locked = busy || disabled;
+  const folded = Boolean(answered) || later;
 
   async function submit(value = answer) {
     if (!value || locked) return;
@@ -46,29 +46,71 @@ export function KoiQuestion({
     }
   }
 
+  const onKeyDown = cardKeys({
+    submit: () => void submit(),
+    cancel: answered || disabled ? undefined : () => setLater(true),
+    pick: (index) => {
+      if (locked || answered || later) return false;
+      const option = options[index];
+      if (option === undefined) return false;
+      setChoice(option);
+      void submit(option);
+      return true;
+    },
+  });
+
   return (
-    <Prompt.Root aria-label={question} aria-busy={busy}>
-      <Reveal visible={Boolean(answered)} initial={false}>
-        <Prompt.Answers>
-          <Prompt.Answer>
-            <Prompt.AnswerQuestion>{question}</Prompt.AnswerQuestion>
-            <Prompt.AnswerText>{answered}</Prompt.AnswerText>
-          </Prompt.Answer>
-        </Prompt.Answers>
-      </Reveal>
-      <Reveal visible={!answered} initial={false}>
-        <Prompt.Body>
-          <Prompt.Title>{question}</Prompt.Title>
-          <Prompt.Choices>
+    <div className={styles.question} aria-busy={busy}>
+      {answered ? (
+        <QuestionCard.Summary
+          aria-label={question}
+          label={answered}
+          detail={question}
+          open={open}
+          onOpenChange={setOpen}
+        >
+          <p className={styles.asked}>{question}</p>
+          <p className={styles.answer}>{answered}</p>
+        </QuestionCard.Summary>
+      ) : later ? (
+        <QuestionCard.Summary
+          aria-label={question}
+          label="Question waiting"
+          detail={question}
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setLater(false)}
+            >
+              Answer
+            </Button>
+          }
+        />
+      ) : null}
+      {/* Enters on its own; a height reveal would clip the card's shadow. */}
+      {folded ? null : (
+        <QuestionCard.Root aria-labelledby={titleId} onKeyDown={onKeyDown}>
+          <QuestionCard.Header title={question} titleId={titleId} />
+          <QuestionCard.Options aria-labelledby={titleId}>
             {options.map((option, index) => (
-              <Prompt.Choice
+              <QuestionCard.Option
                 key={option}
-                letter={letter(index)}
                 selected={choice === option}
+                shortcut={index + 1}
                 disabled={locked}
+                aside={
+                  index === recommended ? (
+                    <Badge.Root>Recommended</Badge.Root>
+                  ) : null
+                }
                 onClick={() => setChoice(option)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+                  if (
+                    event.key === "Enter" &&
+                    !event.metaKey &&
+                    !event.ctrlKey
+                  ) {
                     event.preventDefault();
                     setChoice(option);
                     void submit(option);
@@ -76,48 +118,31 @@ export function KoiQuestion({
                 }}
               >
                 {option}
-              </Prompt.Choice>
+              </QuestionCard.Option>
             ))}
-            {disabled ? null : (
-              <Prompt.Freeform
-                letter={letter(options.length)}
-                selected={choice === FREEFORM}
-                disabled={busy}
-                aria-label="Your answer"
-                placeholder="Other"
-                value={text}
-                onFocus={() => setChoice(FREEFORM)}
-                onChange={(event) => {
-                  setText(event.target.value);
-                  setChoice(FREEFORM);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void submit();
-                  }
-                }}
-              />
-            )}
-          </Prompt.Choices>
-          {error ? (
-            <p className={styles.error} role="alert">
-              {error}
-            </p>
-          ) : null}
-        </Prompt.Body>
-        <Prompt.Footer>
-          <Button
-            size="sm"
-            variant={answer ? "primary" : "tertiary"}
-            disabled={!answer || locked}
-            loading={busy}
-            onClick={() => void submit()}
-          >
-            Continue
-          </Button>
-        </Prompt.Footer>
-      </Reveal>
-    </Prompt.Root>
+          </QuestionCard.Options>
+          {error ? <QuestionCard.Alert>{error}</QuestionCard.Alert> : null}
+          <QuestionCard.Footer>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={locked}
+              onClick={() => setLater(true)}
+            >
+              Later
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!answer || locked}
+              loading={busy}
+              onClick={() => void submit()}
+            >
+              Continue
+            </Button>
+          </QuestionCard.Footer>
+        </QuestionCard.Root>
+      )}
+    </div>
   );
 }

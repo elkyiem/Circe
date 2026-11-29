@@ -4,6 +4,8 @@ import {
   IconConversion,
   IconFileExport,
   IconFileZip,
+  IconGlobe,
+  IconLink2,
   IconGauge,
   IconImage,
   IconImageBinary,
@@ -12,14 +14,19 @@ import {
   IconImageUpscale,
   IconShieldCheck,
   IconTableDownload,
+  IconVideo,
 } from "@pond/icons";
+import { Dialog } from "@pond/ui";
 import type { MenuItemSpec } from "@pond/ui";
 import { saveLibraryBridge } from "@/features/saves/lib/library-bridge";
 import {
   exportSelectionCsv,
   exportSelectionFiles,
+  exportSelectionSharePage,
 } from "@/features/saves/lib/selection";
-import { formatPlural } from "@/shared/lib/format";
+import { shareSaves } from "@/features/share-links";
+import { formatBytes, formatPlural } from "@/shared/lib/format";
+import { IS_MAC } from "@/shared/lib/platform";
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
 import { notify } from "@/shared/lib/toast";
 import { glyph } from "./shared";
@@ -33,8 +40,66 @@ function compressibleImageCount(context: SaveMenuContext): number {
   ).length;
 }
 
+function compressibleVideoCount(context: SaveMenuContext): number {
+  return context.saves.filter((save) =>
+    save.files.some((file) => /\.(mp4|m4v|mov)$/i.test(file.path)),
+  ).length;
+}
+
+function confirmCompressVideos(ids: Array<string>): void {
+  Dialog.confirm({
+    title: "Compress Videos",
+    description:
+      "Pond replaces the original videos with smaller copies. This can't be undone.",
+    confirmLabel: "Compress",
+    onConfirm: () => compressVideos(ids),
+  });
+}
+
+function compressVideos(ids: Array<string>): void {
+  void window.pond
+    .query("conversion.compressVideos", { ids, quality: "balanced" })
+    .then((job) => {
+      notify({
+        id: `video-compression-${job.id}`,
+        title: "Compressing Videos",
+      });
+      void pollVideoCompression(job.id);
+    })
+    .catch(() => {
+      notify({
+        id: "video-compression",
+        title: "Couldn't compress these videos.",
+      });
+    });
+}
+
+async function pollVideoCompression(id: string): Promise<void> {
+  const job = await window.pond.query("conversion.status", { id });
+  if (!job) return;
+  if (job.status === "running") {
+    notify({
+      id: `video-compression-${id}`,
+      title: `Compressing Videos ${job.completed} of ${job.total}`,
+    });
+    setTimeout(() => void pollVideoCompression(id), 1000);
+    return;
+  }
+  const count = formatPlural(job.changed, { one: "Save", other: "Saves" });
+  const saved = formatBytes(Math.max(0, job.bytesBefore - job.bytesAfter));
+  notify({
+    id: `video-compression-${id}`,
+    title:
+      job.status === "complete"
+        ? `Compressed ${count}, saved ${saved}${job.skipped > 0 ? `. Skipped ${job.skipped}.` : ""}${job.failed > 0 ? ` Couldn't compress ${job.failed}.` : ""}`
+        : job.status === "cancelled"
+          ? "Video Compression Canceled"
+          : job.error || "Couldn't compress these videos.",
+  });
+}
+
 function startWebpConvert(
-  ids: string[],
+  ids: Array<string>,
   fileIndex: number,
   format: "png" | "jpeg",
 ) {
@@ -94,7 +159,7 @@ function compressionCopy(
 }
 
 function compressImages(
-  ids: string[],
+  ids: Array<string>,
   fileIndex: number,
   mode: "lossless" | "quality" | "webp" | "upscale" | "remove-background",
 ): void {
@@ -149,7 +214,10 @@ async function pollCompression(
   });
 }
 
-export function buildExportItems(context: SaveMenuContext): MenuItemSpec[] {
+export function buildExportItems(
+  context: SaveMenuContext,
+  isMac = IS_MAC,
+): Array<MenuItemSpec> {
   const { ids, hasFiles, fileIndex, isWebp } = context;
   return [
     {
@@ -161,6 +229,16 @@ export function buildExportItems(context: SaveMenuContext): MenuItemSpec[] {
       shortcut: shortcutGlyphs("save.export"),
       onClick: () => {
         void exportSelectionFiles(ids);
+      },
+    },
+    {
+      id: "export-files-zip",
+      label: "Export Files as ZIP",
+      icon: glyph(IconFileZip),
+      keywords: "files zip archive compress",
+      hidden: !hasFiles,
+      onClick: () => {
+        void exportSelectionFiles(ids, { zip: true });
       },
     },
     {
@@ -192,6 +270,13 @@ export function buildExportItems(context: SaveMenuContext): MenuItemSpec[] {
           onClick: () => compressImages(ids, fileIndex ?? 0, "quality"),
         },
       ],
+    },
+    {
+      label: "Compress Videos",
+      icon: glyph(IconVideo),
+      /** Windows and Linux may lack the HEVC decoder the compressed copies need. */
+      hidden: !isMac || compressibleVideoCount(context) === 0,
+      onClick: () => confirmCompressVideos(ids),
     },
     {
       type: "submenu",
@@ -245,16 +330,17 @@ export function buildExportItems(context: SaveMenuContext): MenuItemSpec[] {
         void window.pond
           .query("saves.exportEaglePackage", { ids })
           .then((result) => {
-            if (!result.ok && result.reason !== "cancelled")
+            if (!result.ok && result.reason !== "cancelled") {
               notify({
                 id: "eagle-package-export",
                 title: result.error || "Couldn't export Eagle package.",
               });
-            else if (result.ok)
+            } else if (result.ok) {
               notify({
                 id: "eagle-package-export",
                 title: "Eagle package exported",
               });
+            }
           });
       },
     },
@@ -266,15 +352,36 @@ export function buildExportItems(context: SaveMenuContext): MenuItemSpec[] {
         void window.pond
           .query("saves.exportPackage", { ids })
           .then((result) => {
-            if (!result.ok && result.reason !== "cancelled")
+            if (!result.ok && result.reason !== "cancelled") {
               notify({
                 id: "package-export",
                 title: result.error || "Couldn't export package.",
               });
-            else if (result.ok)
+            } else if (result.ok) {
               notify({ id: "package-export", title: "Pond package exported" });
+            }
           });
       },
+    },
+    {
+      id: "export-share-page",
+      label: "Export Share Page",
+      icon: glyph(IconGlobe),
+      keywords: "share page web html site browser",
+      onClick: () => void exportSelectionSharePage(ids),
+    },
+    {
+      id: "create-share-link",
+      label: "Create Share Link",
+      icon: glyph(IconLink2),
+      keywords: "share link public publish url",
+      onClick: () =>
+        void shareSaves(ids, {
+          subject:
+            ids.length === 1
+              ? "this Save"
+              : `these ${formatPlural(ids.length, { one: "Save", other: "Saves" })}`,
+        }),
     },
     {
       id: "export-csv",
@@ -288,6 +395,7 @@ export function buildExportItems(context: SaveMenuContext): MenuItemSpec[] {
 
 const EXPORT_POPUP_IDS = new Set([
   "export-files",
+  "export-files-zip",
   "export-converted",
   "export-eagle-package",
   "export-csv",
@@ -295,7 +403,7 @@ const EXPORT_POPUP_IDS = new Set([
 
 export function buildExportPopupItems(
   context: SaveMenuContext,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   return buildExportItems(context).filter(
     (item) =>
       item.type !== "separator" &&

@@ -11,12 +11,11 @@ import { getDb } from "./db";
 import { menuAccelerator } from "./lib/menu-accelerator";
 import { libraryRoot } from "./paths";
 import type { TrayOptions } from "./tray";
-import {
-  buildTrayTemplate,
-  type TrayAccelerators,
-  type TrayBlankDocument,
-  type TrayStatusInput,
-  trayHeaderLabel,
+import { buildTrayTemplate, trayHeaderLabel } from "./tray-status";
+import type {
+  TrayAccelerators,
+  TrayBlankDocument,
+  TrayStatusInput,
 } from "./tray-status";
 
 export async function buildTooltip(): Promise<string> {
@@ -38,7 +37,7 @@ export async function buildTooltip(): Promise<string> {
 export async function buildMenu(
   opts: TrayOptions,
   inflight: number,
-): Promise<{ menu: Menu; ingesting: number }> {
+): Promise<{ menu: Menu; ingesting: number; inflight: number }> {
   const [status, prefs] = await Promise.all([
     loadTrayStatus(inflight),
     getPrefs().catch(() => null),
@@ -59,6 +58,7 @@ export async function buildMenu(
   return {
     menu: Menu.buildFromTemplate(template),
     ingesting: status.ingesting,
+    inflight: status.inflight,
   };
 }
 
@@ -99,7 +99,7 @@ async function loadTrayAccelerators(
   };
 }
 
-function loadTrayBlankDocuments(): TrayBlankDocument[] {
+function loadTrayBlankDocuments(): Array<TrayBlankDocument> {
   return listInstalledBlankDocuments().flatMap((kind) => {
     const label = blankDocumentDef(kind)?.label;
     return label ? [{ kind, label }] : [];

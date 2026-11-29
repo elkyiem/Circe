@@ -6,24 +6,13 @@ import {
 } from "@pond/icons";
 import { Dialog } from "@pond/ui";
 import { DEFAULT_FISH_ID, DEFAULT_FISH_NAME } from "@shared/fish-contracts";
-import { useEffect } from "react";
 import { fish, useFish, useHydrateFish } from "@/features/fish";
 import {
   fishIntroDialog,
   useFishIntroDialogOpen,
 } from "@/shared/state/fish-intro";
-import { anotherDialogOpen, claimNoticeSlot } from "@/shared/state/notices";
-import { readWhatsNewSeen } from "@/shared/state/whats-new";
-import {
-  isFishIntroDue,
-  readFishIntroState,
-  writeFishIntroState,
-} from "./eligibility";
 import { School } from "./school";
 import styles from "./styles.module.css";
-
-const CHECK_INTERVAL_MS = 3000;
-const FISH_INTRO_NOTICE = "fish-intro";
 
 const FACTS = [
   {
@@ -48,32 +37,15 @@ const FACTS = [
   },
 ] as const;
 
-/** Reads the last What's New version before that dialog overwrites it, then waits for a clear screen. */
-function useIntroduceOnce(): void {
-  useEffect(() => {
-    if (readFishIntroState() === null && isFishIntroDue(readWhatsNewSeen()))
-      writeFishIntroState("due");
-    if (readFishIntroState() !== "due") return;
-    const timer = setInterval(() => {
-      if (anotherDialogOpen()) return;
-      clearInterval(timer);
-      if (!claimNoticeSlot(FISH_INTRO_NOTICE)) return;
-      writeFishIntroState("shown");
-      fishIntroDialog.open();
-    }, CHECK_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, []);
+function chat() {
+  fish.open(DEFAULT_FISH_ID);
+  fishIntroDialog.close();
 }
 
 function Intro() {
   useHydrateFish();
   const koi = useFish(DEFAULT_FISH_ID);
   const name = koi?.name ?? DEFAULT_FISH_NAME;
-
-  function chat() {
-    fish.open(DEFAULT_FISH_ID);
-    fishIntroDialog.close();
-  }
 
   return (
     <Dialog.Popup>
@@ -123,7 +95,6 @@ function Intro() {
 
 export function FishIntroDialog() {
   const open = useFishIntroDialogOpen();
-  useIntroduceOnce();
 
   return (
     <Dialog.Root

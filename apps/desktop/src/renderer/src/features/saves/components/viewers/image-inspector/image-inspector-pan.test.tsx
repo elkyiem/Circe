@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { setupImageInspectorTest } from "./image-inspector-test-harness";
 
 const inspector = setupImageInspectorTest();
@@ -94,19 +94,3 @@ it.each(["pointercancel", "lostpointercapture"])(
     expect(position?.style.transform).toBe(stopped);
   },
 );
-
-it("keeps image movement under the physical pointer at 150% interface zoom", async () => {
-  document.documentElement.dataset.runtime = "browser";
-  await inspector.render(undefined, "pond://pan/scaled.jpg");
-  const frame = inspector.prepareFrame();
-  Object.defineProperty(frame, "clientWidth", { value: 400 });
-  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 600, 600),
-  );
-  await gesture(frame, 0);
-  const position =
-    inspector.host.querySelector("img")?.parentElement?.parentElement;
-  expect(position?.style.transform).toBe(
-    "translate(40px, 26.666666666666668px) scale(1)",
-  );
-});

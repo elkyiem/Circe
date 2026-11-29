@@ -4,20 +4,25 @@ import metascraperAuthor from "metascraper-author";
 import metascraperDate from "metascraper-date";
 import metascraperDescription from "metascraper-description";
 import metascraperImage from "metascraper-image";
-import metascraperLogoFavicon from "metascraper-logo-favicon";
 import metascraperPublisher from "metascraper-publisher";
 import metascraperTitle from "metascraper-title";
 import metascraperUrl from "metascraper-url";
 import { z } from "zod";
 import { renderPageHtml } from "../../../refresh/web-page-renderer";
-import { TerminalError, TransientError } from "../errors";
+import { RateLimitedError, TerminalError, TransientError } from "../errors";
 import type { Capture, ExtractInput, Extractor } from "../types";
+import { searchPageQuery } from "./search-page";
+import { faviconRules } from "./web-favicon";
+import type { FaviconRequest } from "./web-favicon";
 import { fetchHtml } from "./web-fetch";
+import type { FetchHtmlSuccess } from "./web-fetch";
 
 type WebExtras = {
   publisher?: string;
   faviconUrl?: string;
   product?: boolean;
+  search?: { engine: string; query: string };
+  textDocument?: boolean;
 };
 
 const PRODUCT_FLAG = "true";
@@ -123,10 +128,14 @@ const pageMarkupProduct: metascraper.Rules = {
   },
 };
 
-function productsFromJsonLd(text: string): z.infer<typeof JsonLdProduct>[] {
-  const parsed = z.json().safeParse(safeJsonParse(text));
-  if (!parsed.success) return [];
-  const roots = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
+function productsFromJsonLd(
+  text: string,
+): Array<z.infer<typeof JsonLdProduct>> {
+  const data = parseJson(text);
+  if (data === undefined) {
+    return [];
+  }
+  const roots = Array.isArray(data) ? data : [data];
   const nodes = roots.flatMap((root) => {
     const graph = JsonLdGraph.safeParse(root);
     return graph.success ? [root, ...graph.data["@graph"]] : [root];
@@ -139,42 +148,59 @@ function productsFromJsonLd(text: string): z.infer<typeof JsonLdProduct>[] {
   });
 }
 
-function safeJsonParse(text: string) {
+function parseJson(text: string) {
   try {
-    return JSON.parse(text);
+    const parsed = z.json().safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
   }
 }
 
-const scrape = metascraper([
-  metascraperTitle(),
-  metascraperDescription(),
-  amazonProductImage,
-  jsonLdProductImage,
-  pageMarkupProduct,
-  metascraperImage(),
-  metascraperLogoFavicon(),
-  metascraperAuthor(),
-  metascraperDate(),
-  metascraperPublisher(),
-  metascraperUrl(),
-]);
+function createScrape(request: FaviconRequest) {
+  return metascraper([
+    metascraperTitle(),
+    metascraperDescription(),
+    amazonProductImage,
+    jsonLdProductImage,
+    pageMarkupProduct,
+    metascraperImage(),
+    faviconRules(request),
+    metascraperAuthor(),
+    metascraperDate(),
+    metascraperPublisher(),
+    metascraperUrl(),
+  ]);
+}
+
+/** Extractors are made per Save, so each favicon request builds its rule set once. */
+const scrapers = new WeakMap<FaviconRequest, ReturnType<typeof createScrape>>();
+
+function scrapeWith(request: FaviconRequest) {
+  const existing = scrapers.get(request);
+  if (existing) return existing;
+  const created = createScrape(request);
+  scrapers.set(request, created);
+  return created;
+}
 
 interface WebPageExtractorDependencies {
-  fetchHtml: (url: string) => Promise<string | null>;
+  fetchHtml: (url: string) => Promise<FetchHtmlSuccess | null>;
   renderHtml: (url: string, signal?: AbortSignal) => Promise<string>;
+  /** Probes favicon candidates; only the first bytes of each response are read. */
+  fetchFavicon: FaviconRequest;
 }
 
 const defaultDependencies: WebPageExtractorDependencies = {
   fetchHtml,
   renderHtml,
+  fetchFavicon: fetch,
 };
 
 export class WebPageExtractor implements Extractor {
   readonly id = "web-page";
   readonly source = "web" as const;
-  readonly validUrl: readonly RegExp[] = [];
+  readonly validUrl: ReadonlyArray<RegExp> = [];
   readonly cookieDomain = null;
 
   constructor(
@@ -190,16 +216,21 @@ export class WebPageExtractor implements Extractor {
   }
 
   async extract(input: ExtractInput): Promise<Capture> {
+    const fetched = await this.dependencies.fetchHtml(input.url.href);
     const html =
-      (await this.dependencies.fetchHtml(input.url.href)) ??
+      fetched?.html ??
       (await this.dependencies.renderHtml(input.url.href, input.signal));
+    const scrape = scrapeWith(this.dependencies.fetchFavicon);
     const meta = await scrape({ url: input.url.href, html });
 
     const canonical = pickString(meta.url) ?? input.url.href;
 
+    const search = searchPageQuery(input.url);
     const faviconUrl = pickString(meta.logo);
-    const coverUrl = pickString(meta.image) ?? faviconUrl;
-    const media: CaptureMedia[] = coverUrl
+    const coverUrl = search
+      ? undefined
+      : (pickString(meta.image) ?? faviconUrl);
+    const media: Array<CaptureMedia> = coverUrl
       ? [{ url: coverUrl, type: "image" }]
       : [];
 
@@ -207,15 +238,18 @@ export class WebPageExtractor implements Extractor {
     const author = authorName ? { name: authorName } : undefined;
 
     const publishedAt = pickString(meta.date);
-    const publisher = pickString(meta.publisher);
+    const publisher = search?.engine ?? pickString(meta.publisher);
 
     const extras: WebExtras = {};
     if (publisher) extras.publisher = publisher;
     if (faviconUrl) extras.faviconUrl = faviconUrl;
     if (meta.product === PRODUCT_FLAG) extras.product = true;
+    if (search) extras.search = search;
+    if (fetched?.document) extras.textDocument = true;
 
-    const title = pickString(meta.title);
-    const description = pickString(meta.description);
+    const title = search?.query ?? pickString(meta.title);
+    /** A results page's description is boilerplate, and one would open the Save as text instead of the page. */
+    const description = search ? undefined : pickString(meta.description);
     const capture: Capture = {
       id: canonical,
       source: "web",
@@ -227,6 +261,13 @@ export class WebPageExtractor implements Extractor {
     if (author) capture.author = author;
     if (publishedAt) capture.publishedAt = publishedAt;
     if (Object.keys(extras).length > 0) capture.extras = extras;
+    if (fetched?.document) {
+      capture.article = {
+        html: fetched.document.bodyHtml,
+        canonicalUrl: canonical,
+        source: fetched.document.source,
+      };
+    }
     return capture;
   }
 }
@@ -234,10 +275,12 @@ export class WebPageExtractor implements Extractor {
 async function renderHtml(url: string, signal?: AbortSignal): Promise<string> {
   const rendered = await renderPageHtml(url, signal);
   if (!rendered.ok) {
-    if (rendered.reason === "navigation")
+    if (rendered.reason === "navigation") {
       throw new TransientError("web render: navigation failed");
-    if (rendered.reason === "read-timeout")
+    }
+    if (rendered.reason === "read-timeout") {
       throw new TransientError("web render: read timed out");
+    }
     throw new TerminalError("web render returned empty document");
   }
   assertPageStatus(rendered.status, "web render");
@@ -246,14 +289,19 @@ async function renderHtml(url: string, signal?: AbortSignal): Promise<string> {
 
 function assertPageStatus(status: number, label: string): void {
   if (status < 400) return;
-  if (status >= 500 || status === 429) {
+  if (status === 429) {
+    throw new RateLimitedError(undefined, `${label} 429`);
+  }
+  if (status >= 500) {
     throw new TransientError(`${label} ${status}`);
   }
   throw new TerminalError(`${label} ${status}`);
 }
 
 function pickString(value: string | null | undefined): string | undefined {
-  if (value == null) return undefined;
+  if (value === null || value === undefined) {
+    return undefined;
+  }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }

@@ -44,8 +44,8 @@ export const ReplayPinSchema = z.strictObject({
   parentOrigin: z.url(),
   generation: z.uuid(),
   pageUrl: ReplayPageUrlSchema,
-  pages: z.array(ReplayPageUrlSchema).min(1).max(100000),
-  csp: z.string().max(20000),
+  pages: z.array(ReplayPageUrlSchema).min(1).max(100_000),
+  csp: z.string().max(20_000),
 });
 export type ReplayPin = z.infer<typeof ReplayPinSchema>;
 

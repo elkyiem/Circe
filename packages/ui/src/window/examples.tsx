@@ -1,17 +1,18 @@
 import { useState } from "react";
+import { Window } from ".";
 import { Button } from "../button";
 import { cssVars } from "../css-vars";
 import type { ComponentDocs } from "../shared/docs";
-import { Window } from ".";
 
 function PanesExample() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [sidebar, setSidebar] = useState(200);
   const [details, setDetails] = useState(220);
   return (
     <Window.Root
       leftOpen={sidebarOpen}
-      rightOpen
+      rightOpen={detailsOpen}
       style={{
         ...cssVars({
           "--window-left-track": `${sidebar}px`,
@@ -20,36 +21,54 @@ function PanesExample() {
         height: 240,
       }}
     >
-      <Window.Left
-        aria-label="Sidebar"
-        open={sidebarOpen}
-        minWidth={160}
-        maxWidth={320}
-        width={sidebar}
-        onResize={setSidebar}
-        onCollapse={() => setSidebarOpen(false)}
-      >
-        Sidebar
-      </Window.Left>
-      <Window.Center>
-        {sidebarOpen ? (
-          "Content"
-        ) : (
-          <Button variant="secondary" onClick={() => setSidebarOpen(true)}>
-            Show Sidebar
+      <Window.Toolbar>
+        <Window.Leading>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            Sidebar
           </Button>
-        )}
-      </Window.Center>
-      <Window.Right
-        aria-label="Details"
-        minWidth={180}
-        maxWidth={320}
-        width={details}
-        resizeLabel="Resize Details"
-        onResize={setDetails}
-      >
-        Details
-      </Window.Right>
+        </Window.Leading>
+        <Window.Bar>Location</Window.Bar>
+        <Window.Trailing>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            Details
+          </Button>
+        </Window.Trailing>
+      </Window.Toolbar>
+      <Window.Panes>
+        <Window.Left
+          aria-label="Sidebar"
+          minWidth={160}
+          maxWidth={320}
+          width={sidebar}
+          onResize={setSidebar}
+          onCollapse={() => setSidebarOpen(false)}
+        >
+          <Window.Body>Folders</Window.Body>
+        </Window.Left>
+        <Window.Center>
+          <Window.Header>Page controls</Window.Header>
+          <Window.Body>Content</Window.Body>
+        </Window.Center>
+        <Window.Right
+          aria-label="Details"
+          minWidth={180}
+          maxWidth={320}
+          width={details}
+          resizeLabel="Resize Details"
+          onResize={setDetails}
+          onCollapse={() => setDetailsOpen(false)}
+        >
+          <Window.Body>Details</Window.Body>
+        </Window.Right>
+      </Window.Panes>
     </Window.Root>
   );
 }
@@ -59,14 +78,37 @@ export const docs: ComponentDocs = {
   name: "Window",
   tier: "navigation",
   summary:
-    "The app frame: a top bar, a sidebar, the main content, a details column and a bottom bar. Drag or use the keyboard on a column edge to resize it.",
+    "The app frame: a sidebar, the main content and a details column, each split into a bar, a header and a body that line up across the window. Opening a column pushes the content aside. Drag or use the keyboard on a column edge to resize it.",
   parts: [
     {
       name: "Root",
       description:
-        "The grid. `leftOpen` and `rightOpen` control the columns, and `--window-left-track` and `--window-right-track` set their widths.",
+        "The grid. `leftOpen` and `rightOpen` control the columns, `--window-left-track` and `--window-right-track` set their widths, and `instant` skips the animation for one change.",
     },
-    { name: "Top", description: "The title bar row. Drags the window." },
+    {
+      name: "Toolbar",
+      description:
+        "The top row. Holds Leading, Bar and Trailing in cells that line up with the panes below.",
+    },
+    {
+      name: "Leading",
+      description:
+        "Controls over the sidebar. Spans it when it's open and keeps its own width when it closes.",
+    },
+    {
+      name: "Trailing",
+      description: "Controls over the details column. Spans it when it's open.",
+    },
+    {
+      name: "Rail",
+      description:
+        "Fixed chrome before the panes, like a section rail. Stays put when the sidebar closes.",
+    },
+    {
+      name: "Panes",
+      description:
+        'The one container for Left, Center and Right. Clips all three, and with `surface="island"` it\'s rounded and inset from the window edges.',
+    },
     {
       name: "Left",
       description:
@@ -81,7 +123,17 @@ export const docs: ComponentDocs = {
       description:
         "The details column. Same sizing props as Left. Name its edge with `resizeLabel`.",
     },
-    { name: "Bottom", description: "A bar under the three columns." },
+    {
+      name: "Bar",
+      description:
+        "The Toolbar cell over Center, between Leading and Trailing. Drags the window.",
+    },
+    {
+      name: "Header",
+      description:
+        "The top row of a column, `--window-header-height` tall in every column. Collapses when it has no content.",
+    },
+    { name: "Body", description: "The rest of the column." },
   ],
   keyboard: [
     {

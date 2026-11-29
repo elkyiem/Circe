@@ -15,14 +15,24 @@ import { createBrowserEagleImport } from "./eagle-import";
 type Json = z.infer<ReturnType<typeof z.json>>;
 /** Clipboard imports file into the folder on screen, matching the native handler. */
 type ClipboardFilesInput = {
-  paths: string[];
+  paths: Array<string>;
   origin: "clipboard";
-  folderIds?: string[];
+  folderIds?: Array<string>;
 };
 type ClipboardLinkInput = { url: string; folderId?: string };
+/** The parts of the visiting device's clipboard that file actions use. */
+export interface DeviceClipboard {
+  read(): Promise<ReadonlyArray<Pick<ClipboardItem, "types" | "getType">>>;
+  readText(): Promise<string>;
+  write(items: ClipboardItems): Promise<void>;
+  writeText(text: string): Promise<void>;
+}
 interface FileTransport {
   request(path: string, body?: string): Promise<WebValue>;
   headers(): Record<string, string>;
+  /** The visiting device's network and clipboard, which tests replace with recording fakes. */
+  fetch: typeof fetch;
+  clipboard(): DeviceClipboard;
   eagleProgress?(value: EagleImportProgress): void;
 }
 /** Download dialog exports arrive in this device's browser downloads. */
@@ -70,6 +80,10 @@ const DEVICE_QUERIES = new Set<string>([
   "saves.copyInternalLinks",
   "saves.share",
   "saves.importClipboard",
+  "saves.stageClipboard",
+  "saves.discardStagedClipboard",
+  "saves.copyPrompt",
+  "saves.exportSharePage",
   "saves.filePath",
   "video.copyFilePath",
   "saves.listOpenWith",
@@ -116,7 +130,7 @@ function pickDeviceFiles(
   directory = false,
   multiple = true,
   accept?: string,
-): Promise<File[]> {
+): Promise<Array<File>> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
@@ -131,7 +145,7 @@ function pickDeviceFiles(
     if (directory) input.setAttribute("webkitdirectory", "");
     input.style.position = "fixed";
     input.style.inset = "-10000px";
-    const finish = (files: File[]) => {
+    const finish = (files: Array<File>) => {
       input.remove();
       resolve(files);
     };
@@ -165,7 +179,7 @@ export function createBrowserFiles(transport: FileTransport) {
     selected.upload ??= uploadLimit(async () => {
       const file = selected.file;
       if (!file) throw new Error("Choose this file again on your device.");
-      const response = await fetch("/web/upload", {
+      const response = await transport.fetch("/web/upload", {
         method: "PUT",
         headers: {
           ...transport.headers(),
@@ -187,9 +201,9 @@ export function createBrowserFiles(transport: FileTransport) {
       const uploaded = WebUploadSchema.parse(await response.json()).token;
       selected.file = undefined;
       return uploaded;
-    }).catch((error) => {
+    }).catch((cause: unknown) => {
       selected.upload = undefined;
-      throw error;
+      throw cause;
     });
     return selected.upload;
   }
@@ -207,11 +221,11 @@ export function createBrowserFiles(transport: FileTransport) {
         throw error;
       }
     },
-    request: transport.request,
+    request: (path, body) => transport.request(path, body),
     progress: (value) => transport.eagleProgress?.(value),
     remove: async (token, keepalive) => {
       try {
-        const response = await fetch(
+        const response = await transport.fetch(
           `/web/upload/${encodeURIComponent(token)}`,
           {
             method: "DELETE",
@@ -261,7 +275,12 @@ export function createBrowserFiles(transport: FileTransport) {
           StringList.parse(prepared.paths).flatMap((path) => {
             const relative = files.get(path)?.relativePath;
             return relative
-              ? [upload(path).then((token) => [token, relative])]
+              ? [
+                  upload(path).then((token): [string, string] => [
+                    token,
+                    relative,
+                  ]),
+                ]
               : [];
           }),
         ),
@@ -275,14 +294,16 @@ export function createBrowserFiles(transport: FileTransport) {
     }
     if (prepared.duplicateDecisions !== undefined) {
       const choices = z
-        .record(z.string(), z.enum(["use-existing", "keep-both"]))
+        .record(z.string(), z.enum(["use-existing", "keep-both", "restore"]))
         .parse(prepared.duplicateDecisions);
       prepared.duplicateDecisions = Object.fromEntries(
         await Promise.all(
-          Object.entries(choices).map(async ([path, choice]) => [
-            await upload(path),
-            choice,
-          ]),
+          Object.entries(choices).map(
+            async ([path, choice]): Promise<[string, string]> => [
+              await upload(path),
+              choice,
+            ],
+          ),
         ),
       );
     }
@@ -332,15 +353,15 @@ export function createBrowserFiles(transport: FileTransport) {
       }
       if (name === "saves.setThumbnailFromClipboard") {
         const id = Id.parse(params.id);
-        if (!navigator.clipboard?.read)
+        if (!transport.clipboard()?.read)
           return {
             ok: false,
             error:
               "Clipboard images are unavailable in this browser. Choose an image with Set Thumbnail from File.",
           };
-        let items: ClipboardItems;
+        let items: Awaited<ReturnType<DeviceClipboard["read"]>>;
         try {
-          items = await navigator.clipboard.read();
+          items = await transport.clipboard().read();
         } catch {
           return {
             ok: false,
@@ -365,7 +386,10 @@ export function createBrowserFiles(transport: FileTransport) {
       )
         return transport.request("video", JSON.stringify({ name, params }));
       if (name === "downloader.clipboardLinks") {
-        const text = await navigator.clipboard.readText().catch(() => "");
+        const text = await transport
+          .clipboard()
+          .readText()
+          .catch(() => "");
         return { urls: extractLinks(text) };
       }
       if (
@@ -385,7 +409,7 @@ export function createBrowserFiles(transport: FileTransport) {
           .parse(await importSelected(name, params));
         if (!result.ok) return result;
         if ("text" in result) {
-          await navigator.clipboard.writeText(result.text);
+          await transport.clipboard().writeText(result.text);
           return { ok: true, destination: "clipboard", path: null };
         }
         return { ok: true, destination: "file", path: null };
@@ -432,18 +456,18 @@ export function createBrowserFiles(transport: FileTransport) {
           type: "image/png",
         });
         if (name === "video.copyFrame")
-          await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": blob }),
-          ]);
+          await transport
+            .clipboard()
+            .write([new ClipboardItem({ "image/png": blob })]);
         else {
           const url = URL.createObjectURL(blob);
           downloadInBrowser(url, "Video frame.png");
-          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          setTimeout(() => URL.revokeObjectURL(url), 60_000);
         }
         return { ok: true };
       }
       if (name === "clipboard.writeText") {
-        await navigator.clipboard.writeText(z.string().parse(params.text));
+        await transport.clipboard().writeText(z.string().parse(params.text));
         return { ok: true };
       }
       if (name === "saves.listOpenWith") return { apps: [] };
@@ -461,7 +485,7 @@ export function createBrowserFiles(transport: FileTransport) {
         );
         const path = new URL(selected.url, location.origin).href;
         if (name === "video.copyFilePath")
-          await navigator.clipboard.writeText(path);
+          await transport.clipboard().writeText(path);
         return { ok: true, path };
       }
       if (name === "saves.pickImportPaths") {
@@ -487,11 +511,46 @@ export function createBrowserFiles(transport: FileTransport) {
         if (!picked.length) return { ok: false, reason: "cancelled" };
         return importSelected(name, { paths: picked.map(pathForFile) });
       }
+      if (name === "saves.stageClipboard") {
+        /** The browser's own clipboard image becomes a device file, so duplicate review and import upload it like any picked file. */
+        const staged: Array<string> = [];
+        for (const item of await transport.clipboard().read()) {
+          const mime = item.types.find((type) => type.startsWith("image/"));
+          if (mime)
+            staged.push(
+              pathForFile(
+                new File(
+                  [await item.getType(mime)],
+                  `Pasted image.${mime.split("/")[1] ?? "png"}`,
+                  { type: mime },
+                ),
+              ),
+            );
+        }
+        if (!staged.length) return { ok: false, error: "empty_clipboard" };
+        return { ok: true, paths: staged };
+      }
+      if (name === "saves.discardStagedClipboard") {
+        for (const token of StringList.parse(params.paths))
+          if (token.startsWith("iris-device:")) files.delete(token);
+        return { ok: true };
+      }
+      if (name === "saves.copyPrompt") {
+        const result = z
+          .discriminatedUnion("ok", [
+            z.object({ ok: z.literal(true), text: z.string() }),
+            z.object({ ok: z.literal(false), error: z.string() }),
+          ])
+          .parse(await importSelected(name, params));
+        if (!result.ok) return result;
+        await transport.clipboard().writeText(result.text);
+        return { ok: true };
+      }
       if (name === "saves.importClipboard") {
         /** Match the native handler: a paste inside a folder view files every result into that folder. */
         const folderId = z.string().min(1).nullish().parse(params.folderId);
-        const items = await navigator.clipboard.read();
-        const selected: string[] = [];
+        const items = await transport.clipboard().read();
+        const selected: Array<string> = [];
         for (const item of items) {
           const mime = item.types.find((type) => type.startsWith("image/"));
           if (mime)
@@ -513,7 +572,7 @@ export function createBrowserFiles(transport: FileTransport) {
           if (folderId) input.folderIds = [folderId];
           return importSelected("saves.importFiles", input);
         }
-        const text = await navigator.clipboard.readText();
+        const text = await transport.clipboard().readText();
         if (!text.trim())
           return { ok: false, error: "The clipboard is empty." };
         const url = z.url().safeParse(text.trim());
@@ -548,11 +607,13 @@ export function createBrowserFiles(transport: FileTransport) {
       }
       if (name === "saves.copyInternalLinks") {
         const ids = StringList.parse(params.ids);
-        await navigator.clipboard.writeText(
-          ids
-            .map((id) => `${location.origin}/save/${encodeURIComponent(id)}`)
-            .join("\n"),
-        );
+        await transport
+          .clipboard()
+          .writeText(
+            ids
+              .map((id) => `${location.origin}/save/${encodeURIComponent(id)}`)
+              .join("\n"),
+          );
         return { ok: true };
       }
       if (
@@ -560,7 +621,7 @@ export function createBrowserFiles(transport: FileTransport) {
       ) {
         const selected = await media(FileSelection.parse(params));
         if (name === "saves.share" && navigator.share) {
-          const response = await fetch(selected.url);
+          const response = await transport.fetch(selected.url);
           if (!response.ok)
             throw new Error("The selected file is unavailable.");
           const file = new File([await response.blob()], selected.path, {
@@ -588,7 +649,7 @@ export function createBrowserFiles(transport: FileTransport) {
           FileSelection.parse(params),
           name === "saves.copyThumbnail" ? "thumbnail" : "selected",
         );
-        const response = await fetch(file.url);
+        const response = await transport.fetch(file.url);
         if (!response.ok) throw new Error("The selected image is unavailable.");
         const blob = await response.blob();
         if (name === "saves.copyBase64") {
@@ -598,9 +659,9 @@ export function createBrowserFiles(transport: FileTransport) {
             reader.onerror = reject;
             reader.readAsDataURL(blob);
           });
-          await navigator.clipboard.writeText(
-            data.slice(data.indexOf(",") + 1),
-          );
+          await transport
+            .clipboard()
+            .writeText(data.slice(data.indexOf(",") + 1));
         } else {
           const bitmap = await createImageBitmap(blob);
           const canvas = document.createElement("canvas");
@@ -611,18 +672,18 @@ export function createBrowserFiles(transport: FileTransport) {
             throw new Error("Image copying is unavailable on this device.");
           context.drawImage(bitmap, 0, 0);
           bitmap.close();
-          const png = await new Promise<Blob>((resolve, reject) =>
+          const png = await new Promise<Blob>((resolve, reject) => {
             canvas.toBlob(
               (value) =>
                 value
                   ? resolve(value)
                   : reject(new Error("Could not prepare this image.")),
               "image/png",
-            ),
-          );
-          await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": png }),
-          ]);
+            );
+          });
+          await transport
+            .clipboard()
+            .write([new ClipboardItem({ "image/png": png })]);
         }
         return { ok: true };
       }

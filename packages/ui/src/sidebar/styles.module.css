@@ -2,6 +2,9 @@
   --sidebar-height-lg: 32px;
   --sidebar-height-md: 28px;
   --sidebar-text: 13px;
+  /* Rows sit flush; each fill gives up half the 2px seam between neighbors. */
+  --sidebar-fill-inset: calc(var(--ds-space-2xs) / 2);
+  --hover-highlight-inset: var(--sidebar-fill-inset);
 
   display: flex;
   flex-direction: column;
@@ -45,25 +48,27 @@
 }
 
 .scroll {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
   min-height: 0;
   padding-bottom: var(--ds-space-2xl);
   overflow-y: auto;
+  isolation: isolate;
 }
 
 .clamp {
   flex: none;
   height: 0;
-  /* Cancels the scroll's 1px gap, so the spacer adds no height at rest. */
-  margin-top: -1px;
   pointer-events: none;
   transition: height var(--ds-duration-medium) var(--ds-easing-snap);
 }
 
 .result {
+  --sidebar-fill: transparent;
+
+  position: relative;
   display: block;
   max-width: calc(100% - 24px);
   padding: var(--ds-space-sm) var(--ds-space-sm) var(--ds-space-sm) 30px;
@@ -73,12 +78,11 @@
   color: var(--ds-foreground-secondary);
   white-space: nowrap;
   text-decoration: none;
-
   border-radius: var(--ds-radius-md);
+  isolation: isolate;
 
   &:hover {
     color: var(--ds-foreground-primary);
-    background: var(--ds-background-secondary);
   }
 }
 
@@ -97,7 +101,6 @@
 
   display: flex;
   flex-direction: column;
-  gap: 1px;
   align-items: flex-start;
   align-self: stretch;
   padding-top: var(--ds-space-xl);
@@ -109,7 +112,7 @@
   margin-left: var(--ds-space-xs);
   opacity: 0;
   transition:
-    transform var(--ds-duration-bounce) var(--ds-easing-bounce),
+    transform var(--ds-duration-medium) var(--ds-easing-snap),
     opacity var(--ds-duration-fast) var(--ds-easing-standard);
 }
 
@@ -121,7 +124,7 @@
   height: var(--sidebar-height-md);
   padding: 0 var(--ds-space-md);
   font-size: var(--ds-text-small);
-  font-weight: var(--ds-weight-medium);
+  font-weight: var(--ds-weight-regular);
   color: var(--ds-foreground-tertiary);
   border-radius: var(--ds-radius-md);
 
@@ -136,22 +139,43 @@
 }
 
 button.label {
+  --sidebar-fill: transparent;
+
+  position: relative;
   width: max-content;
   max-width: 100%;
   height: auto;
   min-height: 0;
   padding: var(--ds-space-xs) var(--ds-space-md);
   cursor: var(--ds-cursor-interactive, pointer);
+  isolation: isolate;
 }
 
 button.label:hover {
-  background: var(--ds-surface-secondary);
+  --sidebar-fill: var(--ds-surface-primary);
+  color: var(--ds-foreground-primary);
+}
+
+:is(.result, button.label, .item)::before {
+  position: absolute;
+  inset: var(--sidebar-fill-inset) 0;
+  z-index: -1;
+  content: "";
+  background: var(--sidebar-fill);
+  border-radius: inherit;
+  transition: background var(--ds-duration-fast) var(--ds-easing-standard);
+}
+
+/* Inside a scroll region the shared highlight draws row hover instead. */
+:is(.result, .item):hover:where(:not(.scroll *)) {
+  --sidebar-fill: var(--ds-surface-primary);
 }
 
 .heading {
   display: flex;
+  gap: var(--ds-space-2xs);
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   width: 100%;
   height: var(--sidebar-height-md);
 
@@ -159,6 +183,7 @@ button.label:hover {
     flex: none;
     width: auto;
     max-width: calc(100% - var(--sidebar-height-md));
+    margin-right: auto;
   }
 
   /* Header actions rest at the label's tone and take the ghost hover color. */
@@ -190,39 +215,48 @@ button.label:hover {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   width: 100%;
   overflow: visible;
 }
 
+.tile .icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+}
+
 .item {
+  --sidebar-fill: transparent;
+
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
   height: var(--sidebar-height-md);
-  padding: 0 var(--ds-space-sm);
+  padding: 0 var(--ds-space-md);
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--sidebar-text);
-  font-weight: var(--ds-weight-medium);
+  font-weight: var(--ds-weight-regular);
   color: var(--ds-foreground-tertiary);
   white-space: nowrap;
   border-radius: var(--ds-radius-md);
-  transition:
-    color var(--ds-duration-medium) var(--ds-easing-standard),
-    background var(--ds-duration-medium) var(--ds-easing-standard);
+  isolation: isolate;
+  transition: color var(--ds-duration-fast) var(--ds-easing-standard);
 
   &:hover {
-    color: var(--ds-foreground-secondary);
-    background: var(--ds-surface-secondary);
+    color: var(--ds-foreground-primary);
   }
 
   &[data-pressed],
   &[data-status="active"],
   &[data-popup-open],
   &[aria-selected="true"] {
+    --sidebar-fill: var(--ds-surface-secondary);
     color: var(--ds-foreground-primary);
-    background: var(--ds-surface-tertiary);
   }
 
   &[data-empty] {
@@ -241,25 +275,31 @@ button.label:hover {
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 16px;
-    height: 16px;
-    margin-right: var(--ds-space-md);
+    width: 14px;
+    height: 14px;
+    margin-right: var(--ds-space-sm);
     overflow: hidden;
 
     &[data-source] {
       width: 16px;
       height: 16px;
       padding: 0;
-      margin-right: var(--ds-space-md);
+      margin-right: var(--ds-space-sm);
       border-radius: var(--ds-radius-xs);
       box-shadow: var(--ds-shadow-border);
     }
   }
 
+  /* Linear's sidebar glyphs sit in a 14px slot, 8px in from the row edge. */
+  &:not([data-size="lg"]) .icon:not([data-source]) svg {
+    width: 14px;
+    height: 14px;
+  }
+
   &[data-size="lg"] {
     height: auto;
     min-height: 44px;
-    padding: var(--ds-space-sm);
+    padding: var(--ds-space-md);
   }
 
   &[data-size="lg"] .icon {
@@ -275,7 +315,61 @@ button.label:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: var(--sidebar-text);
+  font-weight: var(--ds-weight-medium);
   white-space: nowrap;
+}
+
+.stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ds-space-2xs);
+  min-width: 0;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ds-space-xs);
+  width: 100%;
+  padding-bottom: var(--ds-space-md);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-sm);
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1;
+  padding: var(--ds-space-xs);
+  font-size: var(--sidebar-text);
+  font-weight: var(--ds-weight-medium);
+  color: var(--ds-foreground-secondary);
+  border-radius: var(--ds-radius-lg);
+  transition:
+    color var(--ds-duration-fast) var(--ds-easing-standard),
+    background var(--ds-duration-fast) var(--ds-easing-standard);
+
+  &:hover {
+    color: var(--ds-foreground-primary);
+    background: var(--ds-surface-primary);
+  }
+
+  &[data-status="active"],
+  &[data-popup-open] {
+    color: var(--ds-foreground-primary);
+    background: var(--ds-surface-primary);
+  }
+
+  .text {
+    flex: none;
+    width: 100%;
+    text-align: center;
+  }
 }
 
 .detail {
@@ -284,7 +378,7 @@ button.label:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--ds-text-small);
-  font-weight: var(--ds-weight-regular);
+  font-weight: var(--ds-weight-medium);
   color: var(--ds-foreground-tertiary);
   white-space: nowrap;
 }
@@ -294,7 +388,7 @@ button.label:hover {
   margin-right: var(--ds-space-xs);
   margin-left: auto;
   font-size: var(--ds-text-small);
-  font-weight: var(--ds-weight-medium);
+  font-weight: var(--ds-weight-regular);
   font-variant-numeric: tabular-nums;
   color: var(--ds-foreground-tertiary);
 }
@@ -314,7 +408,6 @@ button.label:hover {
 
   display: flex;
   flex-direction: column;
-  gap: 1px;
   width: 100%;
 }
 
@@ -323,8 +416,8 @@ button.label:hover {
 
   &[data-selected],
   &[data-current] {
+    --sidebar-fill: var(--ds-surface-secondary);
     color: var(--ds-foreground-primary);
-    background: var(--ds-surface-tertiary);
   }
 
   &[data-disabled] {
@@ -335,7 +428,6 @@ button.label:hover {
 .node {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   width: 100%;
 
   /* Focus sits on the item, which wraps its children, so its row draws the ring. */
@@ -377,7 +469,6 @@ button.label:hover {
 .subtree {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   height: var(--tree-group-height);
   overflow: hidden;
   transition: height var(--ds-duration-medium) var(--ds-easing-standard);

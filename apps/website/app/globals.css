@@ -2,20 +2,20 @@
 @import "@pond/theme/theme.css";
 
 @font-face {
-  font-family: intern-variable;
+  font-family: allo-variable;
   font-style: normal;
   font-weight: 100 900;
+  src: url("/fonts/allo-variable.woff2") format("woff2");
   font-display: swap;
-  src: url("/fonts/intern-variable.woff2") format("woff2");
 }
 
-/* Same metrics as Intern; covers the symbols, Greek and Cyrillic Intern lacks. */
+/* Same metrics as Allo; covers the symbols, Greek and Cyrillic Allo lacks. */
 @font-face {
   font-family: inter-variable;
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
   src: url("/fonts/inter-variable.woff2") format("woff2");
+  font-display: swap;
 }
 
 :root {
@@ -24,9 +24,7 @@
   --splash-hold: 1.4s;
   --splash-fly: 0.7s;
   --splash-land: calc(
-    var(--splash-delay) +
-    var(--splash-hold) +
-    var(--splash-fly)
+    var(--splash-delay) + var(--splash-hold) + var(--splash-fly)
   );
 }
 
@@ -37,7 +35,7 @@
 /* The page uses one text size; hierarchy comes from weight and color. */
 html {
   font-family:
-    intern-variable, inter-variable, ui-sans-serif, system-ui, -apple-system,
+    allo-variable, inter-variable, ui-sans-serif, system-ui, -apple-system,
     "SF Pro Text", "Segoe UI", sans-serif;
   font-size: 14px;
   line-height: 22px;

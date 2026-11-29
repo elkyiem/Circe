@@ -15,7 +15,6 @@ import {
   useSavedViews,
 } from "@/features/library/state/saved-views";
 import { useActiveViewId } from "@/features/library/state/view-store";
-import { isSaveCollectionPath } from "@/features/saves";
 import {
   buildTagMenuItems,
   tagOperations,
@@ -26,6 +25,7 @@ import { usePrefs } from "@/shared/state/prefs";
 import { offerEntries } from "./offer-entries";
 import { specEntries } from "./spec-entries";
 import type { MenuEntry } from "./types";
+import { useOnCollection } from "./use-on-collection";
 
 const TAG_SUGGESTED = new Set(["Rename Tag", "Merge Into", "Remove Tag"]);
 const VIEW_SUGGESTED = new Set(["Edit Filters", "Rename", "Duplicate"]);
@@ -34,7 +34,10 @@ function same(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
-function useTagEntries(name: string | null, searching: boolean): MenuEntry[] {
+function useTagEntries(
+  name: string | null,
+  searching: boolean,
+): Array<MenuEntry> {
   const tags = useTags();
   const groups = useTagGroups();
   return useMemo(() => {
@@ -44,6 +47,7 @@ function useTagEntries(name: string | null, searching: boolean): MenuEntry[] {
       groups.find((group) => group.tagNames.some((n) => same(n, tag.name)))
         ?.name ?? null;
     const items = buildTagMenuItems({
+      name: tag.name,
       groups: groups.map((group) => group.name),
       mergeTargets: tags
         .map((row) => row.name)
@@ -116,7 +120,7 @@ function useTagEntries(name: string | null, searching: boolean): MenuEntry[] {
 function useSavedViewEntries(
   enabled: boolean,
   searching: boolean,
-): MenuEntry[] {
+): Array<MenuEntry> {
   const activeViewId = useActiveViewId();
   const views = useSavedViews();
   const [presentations] = usePrefs("savedViewViews");
@@ -154,7 +158,10 @@ function useSavedViewEntries(
   }, [enabled, activeViewId, views, presentations, searching]);
 }
 
-function useCanvasEntries(pathname: string, searching: boolean): MenuEntry[] {
+function useCanvasEntries(
+  pathname: string,
+  searching: boolean,
+): Array<MenuEntry> {
   const canvas = useCanvas(canvasIdFromPath(pathname));
   return useMemo(() => {
     if (!canvas) return [];
@@ -170,7 +177,10 @@ function useCanvasEntries(pathname: string, searching: boolean): MenuEntry[] {
   }, [canvas, searching]);
 }
 
-function useFishEntries(pathname: string, searching: boolean): MenuEntry[] {
+function useFishEntries(
+  pathname: string,
+  searching: boolean,
+): Array<MenuEntry> {
   const target = useFish(fishIdFromPath(pathname));
   return useMemo(() => {
     if (!target) return [];
@@ -184,7 +194,7 @@ function useFishEntries(pathname: string, searching: boolean): MenuEntry[] {
   }, [target, searching]);
 }
 
-function useRegisteredEntries(searching: boolean): MenuEntry[] {
+function useRegisteredEntries(searching: boolean): Array<MenuEntry> {
   const contexts = useCommandContexts();
   return useMemo(
     () =>
@@ -204,11 +214,11 @@ function useRegisteredEntries(searching: boolean): MenuEntry[] {
 export function usePageEntries(
   pathname: string,
   searching: boolean,
-): MenuEntry[] {
+): Array<MenuEntry> {
   const nav = useLibraryNav();
-  const onCollection = isSaveCollectionPath(pathname);
+  const onCollection = useOnCollection(pathname);
   const tag = useTagEntries(
-    onCollection && nav.kind === "tag" ? nav.name : null,
+    onCollection && nav?.kind === "tag" ? nav.name : null,
     searching,
   );
   const view = useSavedViewEntries(onCollection, searching);

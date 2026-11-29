@@ -1,8 +1,6 @@
 import type { QueryResult } from "../../shared/query-contracts";
-import {
-  type WebLibraryCopy,
-  WebLibraryCopySchema,
-} from "../../shared/web-library-copy-contracts";
+import { WebLibraryCopySchema } from "../../shared/web-library-copy-contracts";
+import type { WebLibraryCopy } from "../../shared/web-library-copy-contracts";
 import { WebRequestError } from "./errors";
 import type { createHostLocations } from "./host-locations";
 
@@ -11,7 +9,7 @@ export function createWebLibraryCopy(dependencies: {
   locations: Pick<ReturnType<typeof createHostLocations>, "source">;
   libraryId(): string;
   copy(
-    ids: string[],
+    ids: Array<string>,
     destination: string,
   ): Promise<QueryResult<"saves.copyToLibrary">>;
 }) {

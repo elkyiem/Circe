@@ -1,6 +1,8 @@
+import { IconEyeSlash } from "@pond/icons";
 import { typeLabelForPath } from "@shared/file-format";
 import { isThumbnailKind } from "@shared/save-file-names";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { BlurHash } from "@/features/saves/components/card/media/blur-hash";
 import { FailedBadge } from "@/features/saves/components/card/media/failed-badge";
 import { FilePreview } from "@/features/saves/components/card/media/file-preview";
 import { HoverGallery } from "@/features/saves/components/card/media/hover-gallery";
@@ -11,16 +13,19 @@ import { RichFilePreview } from "@/features/saves/components/card/rich-file-prev
 import type { LibraryCardView } from "@/features/saves/components/card/types";
 import { useMediaPickOptions } from "@/features/saves/hooks/use-media-pick-options";
 import { ensureTextCover } from "@/features/saves/lib/ensure-text-cover";
+import { orientedThumbStyle } from "@/features/saves/lib/media-transform";
 import { richFilePreviewKind } from "@/features/saves/lib/media/rich-file-preview";
 import {
   buildMediaUnits,
-  type MediaPickOptions,
-  type MediaUnit,
   pickCardUnit,
+  pickHoverVideoUnit,
   pickPrimaryFile,
 } from "@/features/saves/lib/media/units";
+import type {
+  MediaPickOptions,
+  MediaUnit,
+} from "@/features/saves/lib/media/units";
 import { buildPondUrl } from "@/features/saves/lib/media/url";
-import { orientedThumbStyle } from "@/features/saves/lib/media-transform";
 import { shouldBlurSensitiveThumbnail } from "@/features/saves/lib/sensitive-content";
 import { isTextOnlySave, textBodyForSave } from "@/features/saves/lib/text";
 import { aspectDimsFor, aspectFor } from "@/features/saves/state/aspect";
@@ -75,7 +80,7 @@ export const PreparedCardThumb = memo(function PreparedCardThumb({
   save: Save;
   view?: LibraryCardView;
   width?: number;
-  mediaUnits: MediaUnit[];
+  mediaUnits: Array<MediaUnit>;
   pickOptions: MediaPickOptions;
   unit: MediaUnit | null;
   primary: SaveFile | null;
@@ -96,9 +101,14 @@ export const PreparedCardThumb = memo(function PreparedCardThumb({
       ? { file: primary, kind, url: buildPondUrl(save.id, primary) }
       : null;
   }, [primary, save]);
+  const hoverUnit = useMemo(
+    () => pickHoverVideoUnit(unit, mediaUnits),
+    [unit, mediaUnits],
+  );
   const hasVideoDims = useMemo(() => {
-    if (!unit?.isVideo) return false;
-    const primary = (save.files ?? []).find((f) => f.path === unit.key) ?? null;
+    if (!hoverUnit?.isVideo) return false;
+    const primary =
+      (save.files ?? []).find((f) => f.path === hoverUnit.key) ?? null;
     if (
       primary?.width &&
       primary?.height &&
@@ -110,7 +120,7 @@ export const PreparedCardThumb = memo(function PreparedCardThumb({
     return Boolean(
       save.width && save.height && save.width > 0 && save.height > 0,
     );
-  }, [save.files, save.height, save.width, unit]);
+  }, [save.files, save.height, save.width, hoverUnit]);
   useEffect(() => {
     ensureTextCover(save);
   }, [save]);
@@ -180,6 +190,14 @@ export const PreparedCardThumb = memo(function PreparedCardThumb({
   const broken = brokenSrc !== null && brokenSrc === pickedSrc;
   const onBroken = useCallback(() => setBrokenSrc(pickedSrc), [pickedSrc]);
 
+  /** A broken hover video only disables hover playback; the thumbnail still keeps drawing. */
+  const hoverOnly = hoverUnit !== null && !unit?.isVideo;
+  const [hoverBrokenSrc, setHoverBrokenSrc] = useState<string | null>(null);
+  const hoverBroken = hoverUnit !== null && hoverBrokenSrc === hoverUnit.url;
+  const onHoverBroken = useCallback(() => {
+    if (hoverUnit) setHoverBrokenSrc(hoverUnit.url);
+  }, [hoverUnit]);
+
   const pixel = aspectDimsFor(save, pickOptions, unit);
   const pixelAspect =
     pixel.w && pixel.h ? pixel.w / pixel.h : aspectFor(save, pickOptions);
@@ -239,18 +257,19 @@ export const PreparedCardThumb = memo(function PreparedCardThumb({
             onBroken={onBroken}
           />
         ) : null}
-        {!richPreview && unit?.isVideo && !broken ? (
+        {!richPreview && hoverUnit && !broken && !hoverBroken ? (
           <HoverVideo
-            key={unit.url}
+            key={hoverUnit.url}
             saveId={save.id}
-            src={unit.url}
-            unit={unit}
-            posterUrl={unit.posterUrl}
+            src={hoverUnit.url}
+            unit={hoverUnit}
+            posterUrl={hoverUnit.posterUrl}
             posterWidth={width}
             blurhash={save.blurhash}
             hasVideoDims={hasVideoDims}
             label={save.title ?? "video"}
-            onBroken={onBroken}
+            hoverOnly={hoverOnly}
+            onBroken={hoverOnly ? onHoverBroken : onBroken}
           />
         ) : null}
         {showPlaceholder ? (
@@ -262,7 +281,17 @@ export const PreparedCardThumb = memo(function PreparedCardThumb({
             <div className={styles.placeholder} aria-hidden />
           )
         ) : null}
+        {blurSensitive ? (
+          <div className={styles.cover} aria-hidden>
+            {save.blurhash ? <BlurHash hash={save.blurhash} /> : null}
+          </div>
+        ) : null}
       </div>
+      {blurSensitive ? (
+        <span className={styles.sensitive} aria-hidden>
+          <IconEyeSlash size={12} />
+        </span>
+      ) : null}
       <FailedBadge save={save} />
     </div>
   );

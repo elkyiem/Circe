@@ -30,6 +30,8 @@ const descriptions = new Map<string, string>(
       "Permanently delete every Save in Trash. Cannot be undone.",
     "saves.split":
       "Split explicitly selected multi-image or multi-video Saves so each image or video becomes its own Save with the same source, tags, notes, and Folders.",
+    "saves.group":
+      "Group explicitly selected image and video Saves into one new gallery Save, in the given order, with their tags, notes, and Folders. The originals move to Trash; Split Into Saves separates the gallery again.",
     "saves.splitPosts":
       "List posts that were split into separate Saves, newest first, with each post's Save IDs in post order. Filter one post with the `post` field and its key.",
     "folders.rules.set":
@@ -48,6 +50,20 @@ const descriptions = new Map<string, string>(
       "Create a fish with a name, color, instructions, scope, and model.",
     "fish.update":
       "Change a fish's name, color, instructions, scope, or model. Routines change through createRoutine and updateRoutine.",
+    "rules.list":
+      "List Rules: standing instructions that organize new Saves. Each has a trigger (a new Save arriving through Captures, Sync, Watches, or Imports, optionally from one Account or Watch; or a Save added to a folder), conditions in the same filter format as Smart Folders, and actions that only add (Add to Folder, Add Tags, Favorite, rate unrated Saves, send to or process in the Inbox). Includes run counts and last errors.",
+    "rules.create":
+      "Create a Rule from a trigger, filter conditions, and actions. Saving never applies it to existing Saves; use rules.preview, then rules.applyToExisting for that. Suggest creating it turned off unless the person asked to turn it on.",
+    "rules.update":
+      "Replace a Rule's name, trigger, conditions, actions, and on/off state.",
+    "rules.test":
+      "Dry-run a Rule against one Save: whether its trigger applies, which top-level conditions pass, and what it would change. Writes nothing. Use it to explain why a Save was or wasn't organized.",
+    "rules.preview":
+      "Dry-run a Rule against the whole Library: how many Saves match, how many each action would change, and a sample of Save IDs. Writes nothing.",
+    "rules.applyToExisting":
+      "Apply a saved Rule once to every existing Save that matches its conditions, as one Undo step.",
+    "rules.activity":
+      "Recent runs of one Rule: when, which Save, what changed, and failures.",
     "conversion.start":
       "Export converted image or video-to-GIF copies using a preset. Opens a native export directory picker; originals are retained. Returns a job ID for progress and cancellation.",
     "conversion.capabilities":
@@ -58,6 +74,8 @@ const descriptions = new Map<string, string>(
       "Download media links into the Library as Saves. Mode is video, audio, or transcript; a range trims a single link to a clip. Container, fps, and compression convert a video after download; GIF needs a range of 30 seconds or less.",
     "conversion.compress":
       "Compress selected existing image files in one recoverable batch. Replaces originals, regenerates derived data, and records the operation for Undo.",
+    "conversion.compressVideos":
+      "Re-encode the videos of selected Saves as HEVC to reclaim disk space. Replaces the original files without Undo. Each output is verified against its original first, and videos that would not shrink by at least 10% are left alone. Available on macOS only.",
     "library.switchTo":
       "Switch the active Library to a selected path. This ends work in the current Library.",
     "library.createAt":
@@ -71,8 +89,12 @@ const descriptions = new Map<string, string>(
 
 function describe(name: QueryName): string {
   const explicit = descriptions.get(name);
-  if (explicit) return explicit;
-  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll(".", " ");
+  if (explicit) {
+    return explicit;
+  }
+  const words = name
+    .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll(".", " ");
   return name.startsWith("savedViews.")
     ? `Smart Folders, Saved Views, and Groups: ${words}. Uses the same operation as Pond's interface.`
     : `${words}. Uses the same operation as Pond's interface.`;
@@ -82,14 +104,27 @@ type QueryHandler = NonNullable<QueryHandlerMap[QueryName]> & {
   inputSchema?: z.ZodType;
 };
 
+function isQueryName(key: string): key is QueryName {
+  return Object.hasOwn(queryOperationAccess, key);
+}
+
+/** A JSON round trip, not `structuredClone`: agents read Dates as ISO strings and never see `undefined` fields. */
+function jsonRoundTrip<T>(value: T) {
+  const text = JSON.stringify(value);
+  const parsed: unknown = JSON.parse(text);
+  return z.json().parse(parsed);
+}
+
 export function agentOperationsForQueries(
   registry: QueryHandlerMap,
-): PondOperation[] {
+): Array<PondOperation> {
   const names = z.enum(Object.keys(queryOperationAccess));
   return Object.keys(registry).flatMap((key) => {
     const name = names.parse(key);
-    /** SAFETY: the exhaustive QueryName record above is the source of this validated name. */
-    const queryName = name as QueryName;
+    if (!isQueryName(name)) {
+      return [];
+    }
+    const queryName = name;
     const access = queryOperationAccess[queryName];
     if (access === "hidden") return [];
     const handler: QueryHandler | undefined = registry[queryName];
@@ -113,7 +148,7 @@ export function agentOperationsForQueries(
               )
               .parse(result);
           }
-          return z.json().parse(JSON.parse(JSON.stringify(result ?? null)));
+          return jsonRoundTrip(result ?? null);
         },
       },
     ];

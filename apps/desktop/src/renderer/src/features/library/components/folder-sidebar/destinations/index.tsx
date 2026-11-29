@@ -1,7 +1,6 @@
 import {
   closestCenter,
   DndContext,
-  type DragEndEvent,
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
@@ -9,6 +8,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
@@ -22,6 +22,7 @@ import {
   IconClockPlus,
   IconFolderBan,
   IconHistory,
+  IconInbox,
   IconLayers,
   IconNodes3,
   IconShuffle,
@@ -35,13 +36,8 @@ import { DatePopover, Sidebar } from "@pond/ui";
 import { QueueSummarySchema } from "@shared/queue-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotionConfig } from "motion/react";
-import {
-  type ReactElement,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useRef, useState } from "react";
+import type { ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useSidebarCounts } from "@/features/library/hooks/use-sidebar-counts";
 import { parseLocalDay } from "@/features/library/lib/local-day";
@@ -202,6 +198,8 @@ function DestinationIcon({ destination }: { destination: SidebarDestination }) {
   switch (destination) {
     case "all":
       return <IconAlbum2 />;
+    case "inbox":
+      return <IconInbox />;
     case "uncategorized":
       return <IconFolderBan />;
     case "untagged":
@@ -235,7 +233,7 @@ export function LibraryDestinations({
     queryKey: ["queue.summary"],
     queryFn: async () =>
       QueueSummarySchema.parse(await window.pond.query("queue.summary", {})),
-    refetchInterval: 2_000,
+    refetchInterval: 2000,
   });
   const counts = useSidebarCounts();
   const [sidebar, patch, loaded] = usePrefs("sidebar");
@@ -257,9 +255,13 @@ export function LibraryDestinations({
   const downloadsCount = queueSummary.data?.actionable ?? 0;
   const downloadingCount = queueSummary.data?.running ?? 0;
 
-  useEffect(() => setOrder(sidebar.order), [sidebar.order]);
+  const [syncedOrder, setSyncedOrder] = useState(sidebar.order);
+  if (syncedOrder !== sidebar.order) {
+    setSyncedOrder(sidebar.order);
+    setOrder(sidebar.order);
+  }
 
-  const saveOrder = (next: SidebarDestination[]) => {
+  const saveOrder = (next: Array<SidebarDestination>) => {
     setOrder(next);
     void patch({ order: next });
   };
@@ -269,6 +271,8 @@ export function LibraryDestinations({
     switch (id) {
       case "all":
         return destination.kind === "all" && !activeViewId;
+      case "inbox":
+        return destination.kind === "inbox";
       case "recentlyUsed":
         return destination.kind === "recents";
       case "uncategorized":
@@ -298,6 +302,8 @@ export function LibraryDestinations({
     switch (destination) {
       case "all":
         return counts.library;
+      case "inbox":
+        return counts.inbox;
       case "uncategorized":
         return counts.uncategorized;
       case "untagged":
@@ -341,6 +347,20 @@ export function LibraryDestinations({
                 resetFilters();
                 selectLibraryNav({ kind: "all" });
               }}
+            />
+          </BuiltInVisibilityMenu>
+        );
+      case "inbox":
+        return (
+          <BuiltInVisibilityMenu destination={destination} key={destination}>
+            <Row
+              label="Inbox"
+              icon={<IconInbox />}
+              count={counts.inbox}
+              badgeStyle={badgeStyle}
+              active={isDestinationActive(destination)}
+              {...dragProps}
+              onClick={() => selectLibraryNav({ kind: "inbox" })}
             />
           </BuiltInVisibilityMenu>
         );
@@ -494,31 +514,34 @@ export function LibraryDestinations({
     }
   };
 
-  const visibleGroups = SIDEBAR_DESTINATION_GROUPS.map((group) => ({
-    label: group.label,
-    heading: group.heading,
-    allDestinations: group.destinations,
-    destinations: order.filter(
-      (destination) =>
-        destinations[destination] &&
-        group.destinations.some((item) => item === destination),
-    ),
-  })).filter((group) => group.destinations.length > 0);
+  const visibleGroups = SIDEBAR_DESTINATION_GROUPS.filter(
+    (group) => group.label === "Library",
+  )
+    .map((group) => ({
+      label: group.label,
+      allDestinations: group.destinations,
+      destinations: order.filter(
+        (destination) =>
+          destination !== "inbox" &&
+          destination !== "tags" &&
+          destinations[destination] &&
+          group.destinations.some((item) => item === destination),
+      ),
+    }))
+    .filter((group) => group.destinations.length > 0);
 
   return (
     <>
       {visibleGroups.map((group) => (
         <Sidebar.Group key={group.label}>
-          {group.heading ? (
-            <Sidebar.GroupLabel>{group.label}</Sidebar.GroupLabel>
-          ) : null}
           <DndContext
             accessibility={{
               announcements: createSortableAnnouncements(
                 group.destinations,
-                (id) =>
-                  /** SAFETY: this context only registers the group's destination ids. */
-                  SIDEBAR_DESTINATION_LABELS[id as SidebarDestination],
+                (id) => {
+                  const item = group.destinations.find((entry) => entry === id);
+                  return item ? SIDEBAR_DESTINATION_LABELS[item] : String(id);
+                },
               ),
               screenReaderInstructions:
                 SIDEBAR_SORTABLE_SCREEN_READER_INSTRUCTIONS,
@@ -526,14 +549,18 @@ export function LibraryDestinations({
             collisionDetection={closestCenter}
             modifiers={VERTICAL_SORT_MODIFIERS}
             sensors={sensors}
-            onDragStart={({ active, activatorEvent }) =>
-              setActiveSort({
-                /** SAFETY: this context only registers the group's destination ids. */
-                destination: active.id as SidebarDestination,
-                group: group.label,
-                keyboard: activatorEvent.type.startsWith("key"),
-              })
-            }
+            onDragStart={({ active, activatorEvent }) => {
+              const destination = group.destinations.find(
+                (item) => item === active.id,
+              );
+              if (destination) {
+                setActiveSort({
+                  destination,
+                  group: group.label,
+                  keyboard: activatorEvent.type.startsWith("key"),
+                });
+              }
+            }}
             onDragCancel={() => setActiveSort(null)}
             onDragEnd={({ active, over }: DragEndEvent) => {
               setActiveSort(null);

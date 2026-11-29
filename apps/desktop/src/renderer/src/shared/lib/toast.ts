@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export const TOAST_TIMEOUT_MS = 2500;
 
-export const ASK_TOAST_ID = "ask";
+const ASK_TOAST_ID = "ask";
 
 export type ToastTone = "neutral" | "accent" | "gold";
 
@@ -20,8 +20,12 @@ export interface ToastProgress {
   max?: number;
 }
 
+export type ToastStatus = "loading" | "success" | "error";
+
 export interface ToastData {
   progress?: ToastProgress;
+  /** A spinner while work runs; updating to a result morphs it into a check or warning. */
+  status?: ToastStatus;
   action?: {
     label: string;
     onClick: () => void;
@@ -30,7 +34,6 @@ export interface ToastData {
   icon?: ReactNode;
   tone?: ToastTone;
   note?: string;
-  variant?: "default" | "spotlight";
   ask?: ToastAsk;
 }
 
@@ -43,6 +46,7 @@ export interface NotifyOptions {
   title: string;
   description?: string;
   progress?: ToastProgress;
+  status?: ToastStatus;
   action?: ToastData["action"];
   timeout?: number;
   onClose?: () => void;
@@ -54,14 +58,21 @@ function toastOptions(
   const toast: Parameters<typeof toastManager.add>[0] = {
     data: {
       progress: options.progress,
+      status: options.status,
       action: options.action,
     },
     id: options.id,
     title: options.title,
   };
-  if (options.description != null) toast.description = options.description;
-  if (options.timeout != null) toast.timeout = options.timeout;
-  if (options.onClose) toast.onClose = options.onClose;
+  if (options.description !== undefined) {
+    toast.description = options.description;
+  }
+  if (options.timeout !== undefined) {
+    toast.timeout = options.timeout;
+  }
+  if (options.onClose) {
+    toast.onClose = options.onClose;
+  }
   return toast;
 }
 
@@ -94,7 +105,6 @@ export interface AskOptions extends ToastAsk {
   icon?: ReactNode;
   tone?: ToastTone;
   note?: string;
-  variant?: ToastData["variant"];
   onClose: () => void;
 }
 
@@ -118,7 +128,6 @@ function askToast(
       icon: data.icon,
       tone: data.tone,
       note: data.note,
-      variant: data.variant,
       ask: {
         cancel: data.cancel,
         confirm: data.confirm,

@@ -1,10 +1,12 @@
 import {
   IconPalette as Appearance,
   IconArchive as Backups,
-  IconGlobe as Extension,
-  IconGear3 as General,
+  IconPuzzle as Extension,
+  IconNut as General,
   IconShieldCheck as Health,
+  IconFolderBolt as RulesIcon,
   IconImage as Images,
+  IconGlobe as ShareLinks,
   IconFolder as Library,
   IconCode as LocalApi,
   IconBracketsCurly as Mcp,
@@ -25,14 +27,15 @@ import {
   SETTINGS_GROUP_LABELS,
   SETTINGS_GROUP_ORDER,
   SETTINGS_SECTIONS,
-  type SettingsGroup,
-  type SettingsSection,
 } from "@pond/schema";
+import type { SettingsGroup, SettingsSection } from "@pond/schema";
 import { EXTERNAL_SOURCE_IDS } from "@pond/schema/sources";
+import type { ExternalSource } from "@pond/schema/sources";
+import type { ReactNode } from "react";
 import type { SectionConfig } from "@/features/settings/components/engine";
 import { sourceSectionId } from "@/features/settings/lib/download-sources";
 import { SECTION_CONFIGS } from "@/features/settings/lib/sections";
-import { getSourceIcon } from "@/features/sources";
+import { BrandTile } from "@/features/sources";
 
 const ICONS = new Map<string, IconComponent>([
   ["general", General],
@@ -41,9 +44,11 @@ const ICONS = new Map<string, IconComponent>([
   ["shortcuts", Shortcuts],
   ["extension", Extension],
   ["local-api", LocalApi],
+  ["share-links", ShareLinks],
   ["tags", Tags],
   ["library", Library],
   ["health", Health],
+  ["rules", RulesIcon],
   ["processing", Processing],
   ["backups", Backups],
   ["models", Providers],
@@ -55,19 +60,29 @@ const ICONS = new Map<string, IconComponent>([
   ["sources", Sources],
   ["images", Images],
   ["videos", Videos],
-  ...EXTERNAL_SOURCE_IDS.map((source): [string, IconComponent] => [
-    sourceSectionId(source),
-    getSourceIcon(source) ?? Sources,
-  ]),
 ]);
 
+const SOURCE_SECTIONS = new Map(
+  EXTERNAL_SOURCE_IDS.map((source): [string, ExternalSource] => [
+    sourceSectionId(source),
+    source,
+  ]),
+);
+
+function sectionIcon(id: string): ReactNode {
+  const Icon = ICONS.get(id);
+  if (Icon) return <Icon />;
+  const source = SOURCE_SECTIONS.get(id);
+  return source ? <BrandTile source={source} size={14} /> : null;
+}
+
 export interface SectionDef extends SettingsSection {
-  icon: IconComponent;
+  icon: ReactNode;
   config: SectionConfig;
 }
 
-export const SECTIONS: SectionDef[] = SETTINGS_SECTIONS.map((section) => {
-  const icon = ICONS.get(section.id);
+export const SECTIONS: Array<SectionDef> = SETTINGS_SECTIONS.map((section) => {
+  const icon = sectionIcon(section.id);
   const config = SECTION_CONFIGS.get(section.id);
   if (!icon || !config) {
     throw new Error(`settings registry missing renderer for "${section.id}"`);
@@ -77,11 +92,13 @@ export const SECTIONS: SectionDef[] = SETTINGS_SECTIONS.map((section) => {
 
 const BESPOKE_SECTION_IDS = new Set([
   "tags",
+  "rules",
   "models",
   "agent-models",
   "personalization",
   "mcp",
   "local-api",
+  "share-links",
 ]);
 
 export function isBespokeSection(section: SectionDef): boolean {
@@ -92,7 +109,7 @@ function isIndexSection(section: SectionDef): boolean {
   return !section.hidden;
 }
 
-const SECTIONS_BY_GROUP = new Map<SettingsGroup, SectionDef[]>();
+const SECTIONS_BY_GROUP = new Map<SettingsGroup, Array<SectionDef>>();
 for (const section of SECTIONS) {
   if (!isIndexSection(section)) continue;
   const list = SECTIONS_BY_GROUP.get(section.group) ?? [];
@@ -122,10 +139,10 @@ export function sectionForId(id: string): SectionDef | undefined {
 interface SettingsMasterGroup {
   group: SettingsGroup;
   label: string | null;
-  sections: SectionDef[];
+  sections: Array<SectionDef>;
 }
 
-export const SETTINGS_MASTER_GROUPS: SettingsMasterGroup[] =
+export const SETTINGS_MASTER_GROUPS: Array<SettingsMasterGroup> =
   SETTINGS_GROUP_ORDER.flatMap((group) => {
     const sections = SECTIONS_BY_GROUP.get(group) ?? [];
     if (sections.length === 0) return [];

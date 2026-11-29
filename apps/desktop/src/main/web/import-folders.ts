@@ -7,7 +7,7 @@ const runtime = { createFolder, listFolders };
 /** Called inside the host mutation scope. Retried uploads reuse the same folder tree. */
 export async function resolveImportFolders(
   input: {
-    paths: string[];
+    paths: Array<string>;
     relativePaths: Record<string, string>;
     parentId: string | null;
   },

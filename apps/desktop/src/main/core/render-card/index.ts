@@ -1,7 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Capture } from "@pond/schema/raw";
-import { buildTextCardData, type TextCardData } from "@shared/text-card";
-import { buildTweetCardData, type TweetCardData } from "@shared/tweet-card";
+import type { Capture, PostCardArtifactRenderer } from "@pond/schema/raw";
+import type { SearchCardData } from "@shared/search-card";
+import { buildTextCardData } from "@shared/text-card";
+import type { TextCardData } from "@shared/text-card";
+import { buildTweetCardData } from "@shared/tweet-card";
+import type { TweetCardData } from "@shared/tweet-card";
 import { BrowserWindow, nativeImage } from "electron";
 import log from "electron-log/main.js";
 import sharp from "sharp";
@@ -13,6 +16,11 @@ import {
   renderXPostPng,
 } from "../render-post";
 import { captureDocumentTarget } from "./capture-target";
+import {
+  clearRenderCardPayloads,
+  releaseRenderCardPayload,
+  storeRenderCardPayload,
+} from "./payload-store";
 
 export interface RenderedCard {
   bytes: Buffer;
@@ -20,7 +28,15 @@ export interface RenderedCard {
   height: number;
 }
 
-type CaptureKind = "tweet" | "text" | "threads";
+/** Structured renderers only; a live screenshot is recorded by the capture pipeline, not here. */
+export type PostCardRenderer = Exclude<PostCardArtifactRenderer, "screenshot">;
+
+export interface RenderedPostCard extends RenderedCard {
+  renderer: PostCardRenderer;
+}
+
+type CaptureKind = "tweet" | "text" | "search" | "threads";
+type CardData = TweetCardData | TextCardData | SearchCardData;
 
 const CARD_WIDTH = 550;
 const INITIAL_HEIGHT = 1400;
@@ -31,17 +47,15 @@ const TWEET_RADIUS_CSS = 16;
 const READY_TIMEOUT_MS = 12_000;
 const LOAD_TIMEOUT_MS = 15_000;
 /** A hidden window that never commits a frame must cost seconds, not block the Save for half a minute. */
-const CAPTURE_TIMEOUT_MS = 6_000;
+const CAPTURE_TIMEOUT_MS = 6000;
 /** Offscreen frames arrive on the paint event; wait this long for one before retrying a capture. */
-const PAINT_WAIT_MS = 1_500;
+const PAINT_WAIT_MS = 1500;
 const RENDER_TIMEOUT_MS = 24_000;
 const IDLE_DISPOSE_MS = 60_000;
 
 let win: BrowserWindow | null = null;
 let chain: Promise<unknown> = Promise.resolve();
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
-/** Chromium treats a hash-only change as a same-document navigation; the next capturePage then never gets a frame. */
-let loadSeq = 0;
 
 function clearIdleDispose(): void {
   if (idleTimer) {
@@ -110,22 +124,15 @@ async function loadCapture(
   target: BrowserWindow,
   kind: CaptureKind,
   scheme: "light" | "dark",
-  data: TweetCardData | TextCardData,
+  token: string,
 ): Promise<string> {
-  const documentTarget = captureDocumentTarget(
-    kind,
-    scheme,
-    CARD_WIDTH,
-    JSON.stringify(data),
-  );
-  /** A repeated card has the same token, so the nonce still forces a fresh document and frame. */
-  const search = `${documentTarget.search}&v=${++loadSeq}`;
+  const documentTarget = captureDocumentTarget(kind, scheme, CARD_WIDTH, token);
+  const search = documentTarget.search;
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   const load = devUrl
-    ? target.loadURL(`${devUrl}/capture.html?${search}#${documentTarget.hash}`)
+    ? target.loadURL(`${devUrl}/capture.html?${search}`)
     : target.loadFile(resolveMainOut("../renderer/capture.html"), {
         search,
-        hash: documentTarget.hash,
       });
   await withTimeout(load, LOAD_TIMEOUT_MS, "capture load");
   return documentTarget.token;
@@ -148,16 +155,17 @@ async function readCardRect(
     const token = ${JSON.stringify(token)};
     const deadline = Date.now() + ${READY_TIMEOUT_MS};
     const root = () => document.documentElement;
-    while (Date.now() < deadline && (root().dataset.card !== token || root().dataset.ready !== "1")) {
+    while (Date.now() < deadline && root().dataset.captureError !== "1" && (root().dataset.card !== token || root().dataset.ready !== "1")) {
       await new Promise((r) => setTimeout(r, 50));
     }
+    if (root().dataset.captureError === "1") return null;
     if (root().dataset.card !== token || root().dataset.ready !== "1") return null;
     const el = document.querySelector("[data-capture-card] > *");
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   })()`;
-  const raw = await withTimeout(
+  const raw = await withTimeout<unknown>(
     target.webContents.executeJavaScript(expr, true),
     READY_TIMEOUT_MS + 2000,
     "card rect",
@@ -196,7 +204,7 @@ async function captureAtScale(
     scale: SCALE,
   };
   const shoot = async (): Promise<Electron.NativeImage | null> => {
-    const raw = await withTimeout(
+    const raw = await withTimeout<unknown>(
       dbg.sendCommand("Page.captureScreenshot", {
         format: "png",
         captureBeyondViewport: true,
@@ -214,9 +222,9 @@ async function captureAtScale(
   try {
     try {
       return await shoot();
-    } catch (err) {
+    } catch (error) {
       /** The first shot lands before the offscreen surface has a frame to read. */
-      log.debug("[pond render-card] first capture missed", err);
+      log.debug("[pond render-card] first capture missed", error);
     }
     await nextPaint(target);
     return await shoot();
@@ -224,7 +232,9 @@ async function captureAtScale(
     if (attached) {
       try {
         dbg.detach();
-      } catch {}
+      } catch {
+        /** The window may already be destroyed, which detaches the debugger. */
+      }
     }
   }
 }
@@ -286,14 +296,14 @@ async function pad(
 
 async function renderOne(
   kind: CaptureKind,
-  data: TweetCardData | TextCardData,
   scheme: "light" | "dark",
   padCss: number,
   radiusCss: number,
+  payloadToken: string,
 ): Promise<RenderedCard | null> {
   const target = ensureWindow();
   /** Run no script before this load: Electron holds executeJavaScript on a window that has never loaded a page, so it never settles. */
-  const token = await loadCapture(target, kind, scheme, data);
+  const token = await loadCapture(target, kind, scheme, payloadToken);
 
   let rect = await readCardRect(target, token);
   if (!rect) {
@@ -318,24 +328,26 @@ async function renderOne(
 
 async function enqueueRender(
   kind: CaptureKind,
-  data: TweetCardData | TextCardData,
+  data: CardData,
   scheme: "light" | "dark",
   padCss: number,
   radiusCss = 0,
 ): Promise<RenderedCard | null> {
   clearIdleDispose();
   const run = chain.then(async () => {
+    const payload = storeRenderCardPayload(JSON.stringify(data));
     try {
       return await withTimeout(
-        renderOne(kind, data, scheme, padCss, radiusCss),
+        renderOne(kind, scheme, padCss, radiusCss, payload.token),
         RENDER_TIMEOUT_MS,
         "render",
       );
-    } catch (err) {
-      log.warn("[pond render-card] render failed", kind, scheme, err);
+    } catch (error) {
+      log.warn("[pond render-card] render failed", kind, scheme, error);
       disposeRenderCardWindow();
       return null;
     } finally {
+      releaseRenderCardPayload(payload.token);
       scheduleIdleDispose();
     }
   });
@@ -347,34 +359,58 @@ export async function renderTweetCardPng(
   capture: Capture | undefined | null,
   fallbackAuthor: string | null | undefined,
   scheme: "light" | "dark",
-): Promise<RenderedCard | null> {
+): Promise<RenderedPostCard | null> {
   const data = buildTweetCardData(capture, fallbackAuthor);
   if (!data || (!data.text && (!data.media || data.media.length === 0))) {
     return null;
   }
   const native = await renderXPostPng(capture, fallbackAuthor, scheme);
-  if (native) return pad(native.png, scheme, TWEET_PAD_CSS, TWEET_RADIUS_CSS);
-  return enqueueRender("tweet", data, scheme, TWEET_PAD_CSS, TWEET_RADIUS_CSS);
+  if (native) {
+    const rendered = await pad(
+      native.png,
+      scheme,
+      TWEET_PAD_CSS,
+      TWEET_RADIUS_CSS,
+    );
+    return { ...rendered, renderer: "xeet" };
+  }
+  const rendered = await enqueueRender(
+    "tweet",
+    data,
+    scheme,
+    TWEET_PAD_CSS,
+    TWEET_RADIUS_CSS,
+  );
+  return rendered ? { ...rendered, renderer: "react" } : null;
 }
 
 export async function renderThreadsCardPng(
   capture: Capture | undefined | null,
   fallbackAuthor: string | null | undefined,
   scheme: "light" | "dark",
-): Promise<RenderedCard | null> {
+): Promise<RenderedPostCard | null> {
   const data = buildTweetCardData(capture, fallbackAuthor);
   if (!data || (!data.text && (!data.media || data.media.length === 0))) {
     return null;
   }
   const native = await renderThreadsPostPng(data, scheme);
-  if (native) return pad(native.png, scheme, TWEET_PAD_CSS, TWEET_RADIUS_CSS);
-  return enqueueRender(
+  if (native) {
+    const rendered = await pad(
+      native.png,
+      scheme,
+      TWEET_PAD_CSS,
+      TWEET_RADIUS_CSS,
+    );
+    return { ...rendered, renderer: "xeet" };
+  }
+  const rendered = await enqueueRender(
     "threads",
     data,
     scheme,
     TWEET_PAD_CSS,
     TWEET_RADIUS_CSS,
   );
+  return rendered ? { ...rendered, renderer: "react" } : null;
 }
 
 /** There is no React Bluesky card to fall back to. */
@@ -382,11 +418,16 @@ export async function renderBlueskyCardPng(
   capture: Capture | undefined | null,
   fallbackAuthor: string | null | undefined,
   scheme: "light" | "dark",
-): Promise<RenderedCard | null> {
+): Promise<RenderedPostCard | null> {
   const native = await renderBlueskyPostPng(capture, fallbackAuthor, scheme);
-  return native
-    ? pad(native.png, scheme, TWEET_PAD_CSS, TWEET_RADIUS_CSS)
-    : null;
+  if (!native) return null;
+  const rendered = await pad(
+    native.png,
+    scheme,
+    TWEET_PAD_CSS,
+    TWEET_RADIUS_CSS,
+  );
+  return { ...rendered, renderer: "xeet" };
 }
 
 export async function renderTextCardPng(
@@ -398,8 +439,16 @@ export async function renderTextCardPng(
   return enqueueRender("text", data, scheme, 0);
 }
 
+export function renderSearchCardPng(
+  data: SearchCardData,
+  scheme: "light" | "dark",
+): Promise<RenderedCard | null> {
+  return enqueueRender("search", data, scheme, 0);
+}
+
 export function disposeRenderCardWindow(): void {
   clearIdleDispose();
+  clearRenderCardPayloads();
   if (win && !win.isDestroyed()) win.destroy();
   win = null;
 }

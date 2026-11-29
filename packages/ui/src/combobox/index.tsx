@@ -5,7 +5,8 @@ import {
   IconXmark,
 } from "@pond/icons";
 import { clsx as cn } from "clsx";
-import { Button, type ButtonProps } from "../button";
+import { Button } from "../button";
+import type { ButtonProps } from "../button";
 import { stopPageHotkeys } from "../stop-page-hotkeys";
 import styles from "./styles.module.css";
 
@@ -197,7 +198,7 @@ function ItemMeta({ className, ...props }: React.ComponentProps<"span">) {
 function ItemIndicator({ className, ...props }: Base.ItemIndicator.Props) {
   return (
     <Base.ItemIndicator className={cn(styles.indicator, className)} {...props}>
-      <Check size={12} />
+      <Check size={14} />
     </Base.ItemIndicator>
   );
 }

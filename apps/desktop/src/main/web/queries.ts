@@ -22,10 +22,13 @@ import { libraryQueries } from "../ipc/queries/library";
 import { libraryHealthQueries } from "../ipc/queries/library-health";
 import { libraryRepairQueries } from "../ipc/queries/library-repairs";
 import { mediaUnderstandingQueries } from "../ipc/queries/media-understanding";
+import { notificationQueries } from "../ipc/queries/notifications";
 import { queueQueries } from "../ipc/queries/queue";
+import { rulesQueries } from "../ipc/queries/rules";
 import { savedViewsQueries } from "../ipc/queries/saved-views";
 import { savesQueries } from "../ipc/queries/saves";
 import { settingsQueries } from "../ipc/queries/settings";
+import { shareLinkQueries } from "../ipc/queries/share-links";
 import { sourcesQueries } from "../ipc/queries/sources";
 import { syncHistoryQueries } from "../ipc/queries/sync-history";
 import { tagGroupsQueries } from "../ipc/queries/tag-groups";
@@ -56,6 +59,9 @@ const handlers = {
   "saves.mediaTiming": inspectQueries["saves.mediaTiming"],
   ...accountsQueries,
   ...canvasesQueries,
+  ...notificationQueries,
+  ...rulesQueries,
+  ...shareLinkQueries,
   ...downloaderQueries,
   ...downloadsQueries,
   ...foldersQueries,
@@ -83,7 +89,13 @@ export async function runWebQuery(
     name === "saves.splitAll" ||
     name === "libraryRepairs.preview" ||
     name === "libraryRepairs.apply" ||
-    name === "libraryRepairs.cancel"
+    name === "libraryRepairs.cancel" ||
+    // Publishing uploads to the Share Host for as long as the network takes,
+    // and cancelling an apply must not queue behind the writes it stops.
+    name === "shareLinks.publish" ||
+    name === "shareLinks.update" ||
+    name === "shareLinks.stop" ||
+    name === "rules.cancelApply"
   ) {
     if (expectedLibrary !== libraryId())
       throw new WebRequestError(

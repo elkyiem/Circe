@@ -6,7 +6,8 @@ import type {
   StoredVideoDownload,
   VideoDownloadSettings,
 } from "@pond/schema/db";
-import { EXTERNAL_SOURCE_IDS, type ExternalSource } from "@pond/schema/sources";
+import { EXTERNAL_SOURCE_IDS } from "@pond/schema/sources";
+import type { ExternalSource } from "@pond/schema/sources";
 import { z } from "zod";
 
 const ALLOWED_HEIGHTS = new Set([
@@ -14,6 +15,7 @@ const ALLOWED_HEIGHTS = new Set([
 ]);
 const ALLOWED_FPS = new Set([24, 30, 60]);
 const ALLOWED_LONG_EDGES = new Set([1024, 2048, 4096, 8192]);
+const ALLOWED_SPLIT_MIN_MEDIA = new Set([2, 3, 4, 5, 10]);
 
 const VIDEO_CODECS = ["h264", "hevc", "av1", "vp9", "any"] as const;
 const AUDIO_CODECS = ["aac", "opus", "any"] as const;
@@ -46,6 +48,7 @@ const StoredImageSettingsSchema = z.object({
   preserveMetadata: z.boolean().optional().catch(undefined),
   maxFileSizeMb: z.number().nullish().catch(undefined),
   splitPosts: z.boolean().optional().catch(undefined),
+  splitMinMedia: z.number().optional().catch(undefined),
 });
 
 function snapToSet(
@@ -101,8 +104,10 @@ export function normalizeImage(
     lossless: stored.lossless ?? false,
     progressive: stored.progressive ?? false,
     preserveMetadata: stored.preserveMetadata ?? false,
-    maxFileSizeMb: clampFilesize(stored.maxFileSizeMb, 1_000),
+    maxFileSizeMb: clampFilesize(stored.maxFileSizeMb, 1000),
     splitPosts: stored.splitPosts ?? false,
+    splitMinMedia:
+      snapToSet(stored.splitMinMedia, ALLOWED_SPLIT_MIN_MEDIA, 2) ?? 2,
   };
 }
 
@@ -136,12 +141,16 @@ function sourceOverrides<T>(
   const out: SourceOverrides<T> = {};
   if (!sources) return out;
   for (const source of EXTERNAL_SOURCE_IDS) {
-    if (!(source in sources)) continue;
-    const parsed = schema.parse(sources[source] ?? {});
-    /** SAFETY: entries come from `parsed`, a Partial<T>, with only undefined values dropped. */
-    out[source] = Object.fromEntries(
-      Object.entries(parsed).filter(([, value]) => value !== undefined),
-    ) as Partial<T>;
+    if (!(source in sources)) {
+      continue;
+    }
+    const parsed: Partial<T> = { ...schema.parse(sources[source] ?? {}) };
+    for (const key in parsed) {
+      if (parsed[key] === undefined) {
+        delete parsed[key];
+      }
+    }
+    out[source] = parsed;
   }
   return out;
 }
@@ -161,7 +170,9 @@ export function imageSourceOverrides(
 function isExternal(
   source: Source | null | undefined,
 ): source is ExternalSource {
-  return source != null && EXTERNAL_SOURCES.has(source);
+  return (
+    source !== null && source !== undefined && EXTERNAL_SOURCES.has(source)
+  );
 }
 
 export function resolveVideo(

@@ -1,3 +1,26 @@
+.indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  background: var(--ds-background-primary);
+  border-radius: var(--ds-radius-full);
+  box-shadow: var(--ds-shadow-border);
+  transform: translate(0);
+  transition:
+    transform var(--ds-duration-spring) var(--ds-easing-spring),
+    width var(--ds-duration-spring) var(--ds-easing-spring),
+    height var(--ds-duration-spring) var(--ds-easing-spring);
+  will-change: transform, width;
+
+  &[data-snap] {
+    transition: none;
+  }
+}
+
 .root {
   --ds-focus-offset: var(--ds-focus-inset);
   position: relative;
@@ -5,7 +28,7 @@
   display: inline-flex;
   gap: var(--ds-space-2xs);
   align-items: stretch;
-  padding: var(--ds-space-xs);
+  padding: var(--ds-space-2xs);
   overflow: hidden;
   background: var(--ds-surface-secondary);
   border-radius: var(--ds-radius-full);
@@ -26,36 +49,55 @@
     box-shadow: var(--ds-shadow-border);
   }
 
-  &[data-variant="tiles"] {
+  &[data-variant="tiles"],
+  &[data-variant="pictures"],
+  &[data-variant="pills"] {
     display: flex;
     gap: var(--ds-space-sm);
+    overflow: visible;
+    background: none;
+    border-radius: 0;
+  }
+
+  &[data-variant="list"] {
+    display: flex;
+    gap: var(--ds-space-2xs);
     padding: 0;
     overflow: visible;
     background: none;
     border-radius: 0;
   }
-}
 
-.indicator {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-  background: var(--ds-background-primary);
-  border-radius: var(--ds-radius-full);
-  box-shadow: var(--ds-shadow-raised);
-  transform: translate(0);
-  transition:
-    transform var(--ds-duration-spring) var(--ds-easing-spring),
-    width var(--ds-duration-spring) var(--ds-easing-spring),
-    height var(--ds-duration-spring) var(--ds-easing-spring);
-  will-change: transform, width;
+  &[data-variant="pills"] {
+    padding: 0;
+  }
 
-  &[data-snap] {
-    transition: none;
+  &[data-variant="segmented"] {
+    --segmented-inset: 1px;
+    display: flex;
+    gap: 0;
+    width: 100%;
+    height: var(--ds-size-xs);
+    padding: var(--segmented-inset);
+    border-radius: calc(var(--ds-radius-sm) + var(--segmented-inset));
+
+    & > .indicator {
+      background: var(--ds-background-elevated);
+      border-radius: var(--ds-radius-sm);
+      box-shadow: var(--ds-shadow-control);
+    }
+  }
+
+  &[data-variant="rail"] {
+    gap: var(--ds-space-xs);
+    padding: 0;
+    overflow: visible;
+    background: none;
+    border-radius: 0;
+
+    & > .indicator {
+      border-radius: var(--ds-radius-md);
+    }
   }
 }
 

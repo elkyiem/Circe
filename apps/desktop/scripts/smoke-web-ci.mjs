@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import electron from "electron";
 import { spawnProcessGroup } from "./process-group.mjs";
 
@@ -11,7 +10,7 @@ if (!process.env.CI)
   throw new Error(
     "This ephemeral runner is for CI. Local chats use the designated shared host.",
   );
-const cwd = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const cwd = resolve(import.meta.dirname, "..");
 const directory = await mkdtemp(
   join(tmpdir(), "iris-web-ci-upgrade-220-pairing-"),
 );
@@ -81,7 +80,7 @@ const run = (executable, args, extraEnv = {}) =>
 const deadline = setTimeout(() => {
   host.kill("SIGTERM");
   process.exitCode = 1;
-}, 600000);
+}, 600_000);
 try {
   const started = Date.now();
   while (true) {
@@ -90,8 +89,10 @@ try {
     try {
       if ((await fetch(`${env.CIRCE_WEB_ORIGIN}/web/session`)).status === 401)
         break;
-    } catch {}
-    if (Date.now() - started > 60000)
+    } catch {
+      // The host is still starting, so connections are refused until it listens.
+    }
+    if (Date.now() - started > 60_000)
       throw new Error("The isolated host did not become ready.");
     await pause(250);
   }

@@ -42,7 +42,7 @@ export function createLibraryRepairJobs(dependencies: {
     phase: LibraryRepairJob["phase"],
     kind: LibraryRepairKind,
     token?: string,
-    saveIds?: readonly string[],
+    saveIds?: ReadonlyArray<string>,
   ): LibraryRepairJob {
     admit();
     for (const [id, record] of jobs) {
@@ -103,12 +103,14 @@ export function createLibraryRepairJobs(dependencies: {
           ? "cancelled"
           : "completed";
       })
-      .catch((error: Error) => {
+      .catch((cause: unknown) => {
         record.job.status = record.controller.signal.aborted
           ? "cancelled"
           : "failed";
         if (!record.controller.signal.aborted)
-          record.job.error = error.message || "The Library repair failed.";
+          record.job.error =
+            (cause instanceof Error ? cause.message : "") ||
+            "The Library repair failed.";
       })
       .finally(() => settled.resolve());
     return structuredClone(record.job);
@@ -120,16 +122,15 @@ export function createLibraryRepairJobs(dependencies: {
   }
 
   return {
-    preview(kind: LibraryRepairKind, saveIds?: readonly string[]) {
-      return createJob("preview", kind, undefined, saveIds);
-    },
-    apply(token: string) {
+    preview: (kind: LibraryRepairKind, saveIds?: ReadonlyArray<string>) =>
+      createJob("preview", kind, undefined, saveIds),
+    apply: (token: string) => {
       admit();
       const kind = dependencies.service.kindForToken(token);
       if (!kind) throw new Error("This repair preview expired. Preview again.");
       return createJob("apply", kind, token);
     },
-    cancel(id: string): LibraryRepairJob | null {
+    cancel: (id: string): LibraryRepairJob | null => {
       const record = current(id);
       if (!record) return null;
       if (record.job.status === "queued" || record.job.status === "running")
@@ -137,12 +138,12 @@ export function createLibraryRepairJobs(dependencies: {
       // Cancellation requests stop between recoverable units; only settlement is terminal.
       return structuredClone(record.job);
     },
-    get(id: string): LibraryRepairJob | null {
+    get: (id: string): LibraryRepairJob | null => {
       const record = current(id);
       return record ? structuredClone(record.job) : null;
     },
     cancelAll,
-    async stop() {
+    stop: async () => {
       stopping = true;
       await cancelAll();
     },

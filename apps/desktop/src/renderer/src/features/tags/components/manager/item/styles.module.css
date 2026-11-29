@@ -18,14 +18,13 @@
 
   &[data-index] {
     min-height: 34px;
-    padding: 0 var(--ds-space-xs);
+    padding: 0 var(--ds-space-xs) 0 var(--ds-space-lg);
     cursor: pointer;
     background: transparent;
     border-radius: var(--ds-radius-md);
   }
 
-  &[data-index]:hover,
-  &[data-index]:focus-within {
+  &[data-index]:is(:focus-visible, :has(:focus-visible)) {
     background: var(--ds-surface-primary);
   }
 

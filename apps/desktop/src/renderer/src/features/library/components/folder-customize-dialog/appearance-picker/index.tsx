@@ -4,6 +4,7 @@ import {
   Chip,
   ColorField,
   Empty,
+  EmptyPreview,
   Input,
   Popover,
   Tooltip,
@@ -13,11 +14,10 @@ import { useFolderAppearanceRecents } from "@/features/library/state/folder-appe
 import {
   FOLDER_ICONS,
   FOLDER_SWATCHES,
-  type FolderIconId,
-  type FolderIconOption,
   folderSwatchCss,
   searchFolderIcons,
 } from "@/shared/lib/folder-icons";
+import type { FolderIconId, FolderIconOption } from "@/shared/lib/folder-icons";
 import styles from "./styles.module.css";
 
 interface AppearancePickerProps {
@@ -93,7 +93,9 @@ function IconChoice({
   );
 }
 
-function iconOptions(ids: readonly FolderIconId[]): FolderIconOption[] {
+function iconOptions(
+  ids: ReadonlyArray<FolderIconId>,
+): Array<FolderIconOption> {
   return ids.flatMap((id) => FOLDER_ICONS.find((icon) => icon.id === id) ?? []);
 }
 
@@ -129,8 +131,9 @@ function IconChoices({
               event.nativeEvent.isComposing ||
               !query ||
               !first
-            )
+            ) {
               return;
+            }
             event.preventDefault();
             onIconChange(first.id);
           }}
@@ -167,8 +170,19 @@ function IconChoices({
             </div>
           </section>
         ) : (
-          <Empty.Root role="status" className={styles.empty}>
-            <Empty.Title>No results found</Empty.Title>
+          <Empty.Root role="status" size="card" className={styles.empty}>
+            <Empty.Media>
+              <EmptyPreview.Root kind="field" layout="single">
+                <EmptyPreview.Row>
+                  <EmptyPreview.Icon>
+                    <IconMagnifier size={12} />
+                  </EmptyPreview.Icon>
+                  <EmptyPreview.Line width={26} />
+                  <EmptyPreview.Line width={36} tone="mid" />
+                </EmptyPreview.Row>
+              </EmptyPreview.Root>
+            </Empty.Media>
+            <Empty.Title>{`No Results for “${query.trim()}”`}</Empty.Title>
             <Empty.Description>Try another word.</Empty.Description>
           </Empty.Root>
         )}

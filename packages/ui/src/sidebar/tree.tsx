@@ -4,27 +4,13 @@ import {
   TreeItemIndicator,
   TreeItemLabel,
   TreeItem as TreeItemPart,
-  type TreeMode,
   Tree as TreeRoot,
-  type TreeProps as TreeRootProps,
 } from "@ui-sdk/react/tree";
+import type { TreeMode, TreeProps as TreeRootProps } from "@ui-sdk/react/tree";
 import { clsx as cn } from "clsx";
 import type { ComponentProps } from "react";
+import { withClass } from "../shared/state-class";
 import styles from "./styles.module.css";
-
-type StateClassName<State> =
-  | string
-  | ((state: State) => string | undefined)
-  | undefined;
-
-function withClass<State>(
-  base: string | undefined,
-  className: StateClassName<State>,
-) {
-  return className instanceof Function
-    ? (state: State) => cn(base, className(state))
-    : cn(base, className);
-}
 
 type TreeProps<Mode extends TreeMode = "single"> = TreeRootProps<Mode>;
 
@@ -53,6 +39,7 @@ export function TreeRow({ className, ...props }: TreeRowProps) {
   return (
     <TreeItemLabel
       className={withClass(cn(styles.item, styles.row), className)}
+      data-hover-row=""
       {...props}
     />
   );

@@ -4,14 +4,20 @@ import { Store } from "@tanstack/store";
 import {
   advanceQueue,
   jumpQueue,
-  type ReviewOutcome,
-  type ReviewQueue,
   rewindQueue,
   startQueue,
   stepBack,
 } from "@/features/library/lib/review-queue";
+import type {
+  ReviewOutcome,
+  ReviewQueue,
+} from "@/features/library/lib/review-queue";
 
 export type InboxScope = "review" | "snoozed";
+
+interface InboxPicker {
+  selected: string | null;
+}
 
 interface InboxReviewState {
   scope: InboxScope;
@@ -21,6 +27,7 @@ interface InboxReviewState {
 const QUEUE_LIMIT = 500;
 
 const store = new Store<InboxReviewState | null>(null);
+const picker = new Store<InboxPicker>({ selected: null });
 let request = 0;
 
 function update(next: (queue: ReviewQueue) => ReviewQueue): void {
@@ -44,6 +51,7 @@ export const inboxReview = {
   exit(): void {
     request += 1;
     store.setState(() => null);
+    inboxPicker.select(null);
   },
   advance(outcome: ReviewOutcome): void {
     update((queue) => advanceQueue(queue, outcome));
@@ -52,12 +60,33 @@ export const inboxReview = {
     update(stepBack);
   },
   jump(index: number): void {
+    inboxPicker.select(null);
     update((queue) => jumpQueue(queue, index));
   },
   rewind(id: string): void {
     update((queue) => rewindQueue(queue, id));
   },
+  /** Moves the deck to a Save the viewer reached, so closing the viewer shows that Save's card. */
+  land(id: string): void {
+    update((queue) => jumpQueue(queue, queue.ids.indexOf(id)));
+  },
 };
+
+/** A selected notification or running-work row replaces the deck card in the Inbox pane until a Save is picked again. */
+export const inboxPicker = {
+  select(id: string | null): void {
+    picker.setState((state) =>
+      state.selected === id ? state : { selected: id },
+    );
+  },
+  selected(): string | null {
+    return picker.state.selected;
+  },
+};
+
+export function useInboxSelection(): string | null {
+  return useSelector(picker, (state) => state.selected);
+}
 
 export function useInboxReview(): ReviewQueue | null {
   return useSelector(store, (state) => state?.queue ?? null);

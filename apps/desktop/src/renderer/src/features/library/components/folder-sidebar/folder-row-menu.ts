@@ -11,7 +11,6 @@ import {
   IconSortArrows,
 } from "@pond/icons";
 import type { Folder } from "@pond/schema/db";
-import { libraryFolderLink } from "@shared/library-links";
 import { createElement } from "react";
 import {
   buildFolderCanvasItems,
@@ -24,16 +23,20 @@ import {
   exportFolderEaglePackage,
   exportFolderFiles,
   exportFolderPackage,
+  exportFolderSharePage,
+  shareFolder,
 } from "@/features/library/components/folder-context-menu";
 import type { FolderTool } from "@/features/library/components/folder-tools";
+import { copyFolderLink } from "@/features/library/lib/copy-links";
 import {
   folderColorMenuItems,
   folderIconMenuItems,
 } from "@/features/library/lib/folder-appearance-menu";
 import { buildMoveFolderItems } from "@/features/library/lib/move-folders-menu";
 import { saveFolderPresentation } from "@/features/library/state/folder-presentation";
+import { openFolderTemplateDialog } from "@/features/library/state/folder-template-dialog";
 import { folders } from "@/features/library/state/folders";
-import type { LibraryNav } from "@/features/library/state/library-chrome";
+import { getLibraryNav } from "@/features/library/state/library-chrome";
 import { openOrganizationRenameDialog } from "@/features/library/state/organization-rename-dialog";
 import {
   setIncludeSubfolders,
@@ -47,7 +50,7 @@ import { selectLibraryNav } from "./navigation";
 interface FolderRowMenuInput {
   collapsed: boolean;
   creating: boolean;
-  exportIds: string[];
+  exportIds: Array<string>;
   folder: Folder;
   folderIcon?: FolderIconId;
   folderSortDir: "asc" | "desc";
@@ -55,10 +58,9 @@ interface FolderRowMenuInput {
   hasChildren: boolean;
   includeSubfolders: boolean;
   quickAccess?: boolean;
-  nav: LibraryNav;
   sameLevelHasChildren: boolean;
   viewing: boolean;
-  quickAccessFolderIds: string[];
+  quickAccessFolderIds: Array<string>;
   onCreateFolder: (parentId?: string) => void;
   onCustomize: () => void;
   onOpenTool: (tool: FolderTool) => void;
@@ -70,7 +72,7 @@ interface FolderRowMenuInput {
 
 async function moveQuickAccess(
   folderId: string,
-  folderIds: string[],
+  folderIds: Array<string>,
   offset: -1 | 1,
 ): Promise<void> {
   const current = folderIds.indexOf(folderId);
@@ -89,12 +91,16 @@ async function moveQuickAccess(
 
 export function buildQuickAccessFolderMenuItems(input: {
   folder: Folder;
-  folderIds: string[];
+  folderIds: Array<string>;
   onOpen: () => void;
 }) {
   const index = input.folderIds.indexOf(input.folder.id);
   return [
     { label: "Open Folder", onClick: input.onOpen },
+    {
+      label: "Copy Folder Link",
+      onClick: () => copyFolderLink(input.folder.id),
+    },
     {
       label: "Remove from Quick Access",
       onClick: () =>
@@ -126,6 +132,8 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
     creating: input.creating,
     onNewFolder: () => input.onCreateFolder(folder.parentId ?? undefined),
     onNewSubfolder: () => input.onCreateFolder(folder.id),
+    onNewSubfolderFromTemplate: () =>
+      openFolderTemplateDialog({ mode: "apply", parentId: folder.id }),
     moveItems: buildMoveFolderItems([folder.id]),
     onRename: () => input.onStartEditing(folder.id),
     onBatchRename: () => openOrganizationRenameDialog("folders", folder.id),
@@ -143,32 +151,38 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
           await folders.refresh();
           input.onStartEditing(id);
         })
-        .catch((error) =>
+        .catch((cause: unknown) =>
           notify({
             id: "folder-duplicate",
             title: "Couldn't duplicate folder",
-            description: errorCopy(error, "Try again."),
+            description: errorCopy(cause, "Try again."),
           }),
         );
     },
+    onSaveAsTemplate: () =>
+      openFolderTemplateDialog({
+        mode: "save",
+        folderId: folder.id,
+        folderName: folder.name,
+      }),
     onExportFiles: () => void exportFolderFiles(input.exportIds),
+    onExportFilesZip: () =>
+      void exportFolderFiles(input.exportIds, { zip: true }),
     onExportCsv: () => void exportFolderCsv(input.exportIds),
     onExportEaglePackage: () => void exportFolderEaglePackage(input.exportIds),
     onExportPackage: () => void exportFolderPackage(input.exportIds),
+    onExportSharePage: () =>
+      void exportFolderSharePage(folder.id, input.exportIds),
+    onCreateShareLink: () => void shareFolder(folder, input.exportIds),
     onCopyToLibrary: () => void copyFolderToLibrary(input.exportIds),
     onCreateCanvas: () =>
       void createCanvasFromFolderSaves(folder.name, input.exportIds),
     canvasItems: buildFolderCanvasItems(input.exportIds),
-    onCopyLink: () => {
-      void window.pond
-        .query("clipboard.writeText", {
-          text: libraryFolderLink(window.pond.libraryId(), folder.id),
-        })
-        .then(() => notify({ id: "folder-link", title: "Folder link copied" }));
-    },
+    onCopyLink: () => copyFolderLink(folder.id),
     onToggleSubfolders: (next) => {
-      if (input.viewing) setIncludeSubfolders(next);
-      else
+      if (input.viewing) {
+        setIncludeSubfolders(next);
+      } else {
         void saveFolderPresentation(folder.id, {
           includeSubfolders: next,
         }).catch(() =>
@@ -177,6 +191,7 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
             title: "Couldn't save subfolder setting",
           }),
         );
+      }
     },
     onCustomize: input.onCustomize,
     onRemove: () => {
@@ -187,7 +202,8 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
             name: folder.name,
             onRemoved: async () => {
               await folders.refresh();
-              if (input.nav.kind === "folder" && input.nav.id === folder.id) {
+              const nav = getLibraryNav();
+              if (nav?.kind === "folder" && nav.id === folder.id) {
                 selectLibraryNav({ kind: "all" });
               }
             },
@@ -237,12 +253,14 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
         icon: createElement(Icon),
         checked: input.folderSortKey === key,
         onCheckedChange: () => {
-          if (input.viewing) setSort({ key, dir: input.folderSortDir });
-          else
+          if (input.viewing) {
+            setSort({ key, dir: input.folderSortDir });
+          } else {
             void saveFolderPresentation(folder.id, {
               sortKey: key,
               sortDir: input.folderSortDir,
             });
+          }
         },
       })),
     },

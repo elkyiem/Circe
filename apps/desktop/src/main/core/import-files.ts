@@ -5,7 +5,12 @@ import type {
   ManualSaveResult,
   SavesImportFilesResult,
 } from "@shared/saves-import-contracts";
-import { createFolder, folderIdsForSave, setSaveFolders } from "./folders";
+import {
+  createFolder,
+  folderIdsForSave,
+  restoreSaveIntoFolders,
+  setSaveFolders,
+} from "./folders";
 import { runLibraryTransfer } from "./library-transfers";
 import { createManualSave } from "./manual-import";
 
@@ -15,12 +20,16 @@ interface FileImportRuntime {
     parentId: string | null;
   }): Promise<{ id: string }>;
   importFile(input: {
-    filePaths: string[];
-    tags: string[];
+    filePaths: Array<string>;
+    tags: Array<string>;
     importedFrom: ImportOrigin;
   }): Promise<ManualSaveResult>;
-  folderIdsForSave(id: string): Promise<string[]>;
-  assignFolders(id: string, folderIds: string[]): Promise<{ ok: boolean }>;
+  folderIdsForSave(id: string): Promise<Array<string>>;
+  assignFolders(id: string, folderIds: Array<string>): Promise<{ ok: boolean }>;
+  restoreIntoFolders(
+    id: string,
+    folderIds: Array<string> | null,
+  ): Promise<{ ok: boolean }>;
 }
 
 const runtime: FileImportRuntime = {
@@ -28,20 +37,24 @@ const runtime: FileImportRuntime = {
   importFile: createManualSave,
   folderIdsForSave,
   assignFolders: setSaveFolders,
+  restoreIntoFolders: (id, folderIds) =>
+    restoreSaveIntoFolders(id, folderIds, "user:import-restore"),
 };
 
 async function importPaths(
   input: {
-    paths: readonly string[];
-    tags?: string[];
-    folderIds?: string[];
+    paths: ReadonlyArray<string>;
+    tags?: Array<string>;
+    folderIds?: Array<string>;
     useExisting?: Readonly<Record<string, string>>;
+    /** Paths whose existing Save is in Trash, so using it restores it. */
+    restore?: ReadonlySet<string>;
     origin?: ImportOrigin;
   },
   dependencies: FileImportRuntime = runtime,
 ): Promise<SavesImportFilesResult> {
-  const ids: string[] = [];
-  const failedPaths: string[] = [];
+  const ids: Array<string> = [];
+  const failedPaths: Array<string> = [];
   const visited = new Set<string>();
   const tags = input.tags ?? [];
   const folderIds = input.folderIds ?? [];
@@ -59,22 +72,44 @@ async function importPaths(
         });
         const entries = await readdir(path, { withFileTypes: true });
         for (const entry of entries) {
-          if (entry.isDirectory() || entry.isFile())
+          if (entry.isDirectory() || entry.isFile()) {
             await visit(join(path, entry.name), folder.id);
+          }
         }
       } else if (details.isFile() && details.size > 0) {
         const assigned = [
           ...new Set([...folderIds, ...(parentId ? [parentId] : [])]),
         ];
         const existingId = input.useExisting?.[absolute];
+        if (existingId && input.restore?.has(absolute)) {
+          const folders =
+            assigned.length > 0
+              ? [
+                  ...new Set([
+                    ...(await dependencies.folderIdsForSave(existingId)),
+                    ...assigned,
+                  ]),
+                ]
+              : null;
+          const result = await dependencies.restoreIntoFolders(
+            existingId,
+            folders,
+          );
+          if (!result.ok) {
+            throw new Error("Existing file could not be restored.");
+          }
+          ids.push(existingId);
+          return;
+        }
         if (existingId) {
           if (assigned.length > 0) {
             const current = await dependencies.folderIdsForSave(existingId);
             const result = await dependencies.assignFolders(existingId, [
               ...new Set([...current, ...assigned]),
             ]);
-            if (!result.ok)
+            if (!result.ok) {
               throw new Error("Existing file folders could not be assigned.");
+            }
           }
           ids.push(existingId);
           return;
@@ -90,8 +125,9 @@ async function importPaths(
             imported.id,
             assigned,
           );
-          if (!result.ok)
+          if (!result.ok) {
             throw new Error("Imported file folders could not be assigned.");
+          }
         }
         ids.push(imported.id);
       }
@@ -107,10 +143,12 @@ async function importPaths(
 
 export function importFiles(
   input: {
-    paths: readonly string[];
-    tags?: string[];
-    folderIds?: string[];
+    paths: ReadonlyArray<string>;
+    tags?: Array<string>;
+    folderIds?: Array<string>;
     useExisting?: Readonly<Record<string, string>>;
+    /** Paths whose existing Save is in Trash, so using it restores it. */
+    restore?: ReadonlySet<string>;
     origin?: ImportOrigin;
   },
   dependencies: FileImportRuntime = runtime,

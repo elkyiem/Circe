@@ -1,33 +1,33 @@
 const { app } = require("electron");
 const { mkdirSync, writeFileSync } = require("node:fs");
-const { join, resolve } = require("node:path");
+const nodePath = require("node:path");
 const { pathToFileURL } = require("node:url");
 const [work, mode, bundle] = process.argv.slice(2);
 if (!work || !bundle || !["import", "restart"].includes(mode))
   throw new Error("Use the finite smoke-web-package.mjs driver.");
-const userData = join(work, "app");
-const library = join(work, "Fresh.pond");
+const userData = nodePath.join(work, "app");
+const library = nodePath.join(work, "Fresh.pond");
 mkdirSync(userData, { recursive: true });
 mkdirSync(library, { recursive: true });
 app.setPath("userData", userData);
-app.setAppLogsPath(join(work, "logs"));
+app.setAppLogsPath(nodePath.join(work, "logs"));
 app.commandLine.appendSwitch("use-mock-keychain");
 writeFileSync(
-  join(userData, "library-location.json"),
+  nodePath.join(userData, "library-location.json"),
   JSON.stringify({ path: library }),
 );
 const timer = setTimeout(() => {
   console.error("WEB_PACKAGE_FAILED: timed out");
   app.exit(1);
-}, 60000);
+}, 60_000);
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
   try {
     mkdirSync(bundle, { recursive: true });
     if (mode === "import") {
       const { build } = await import("vite");
-      const main = resolve(__dirname, "../src/main");
-      const entry = join(bundle, "entry.js");
+      const main = nodePath.resolve(__dirname, "../src/main");
+      const entry = nodePath.join(bundle, "entry.js");
       writeFileSync(
         entry,
         `
@@ -120,7 +120,9 @@ app.whenReady().then(async () => {
         },
       });
     }
-    const fixture = await import(pathToFileURL(join(bundle, "smoke.mjs")).href);
+    const fixture = await import(
+      pathToFileURL(nodePath.join(bundle, "smoke.mjs")).href
+    );
     console.log(
       "WEB_PACKAGE_HOST_PASSED",
       JSON.stringify(await fixture.run(work, mode, library)),

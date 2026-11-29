@@ -1,16 +1,25 @@
-import * as schema from "@pond/schema/db";
-import * as events from "@pond/schema/events";
+import { saves } from "@pond/schema/db";
 import { EMPTY_QUERY } from "@pond/schema/filters";
 import Database from "better-sqlite3";
+import { count, desc } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { LibraryQueryRequest } from "../../shared/library-query";
 import { recentlyAddedSince } from "../../shared/recently-added";
+import { eventTables, libraryTables } from "../database/tables";
 import { initializePondSchema } from "../db";
 import { queryFolderSummaries } from "./folder-summaries";
-import { queryLibraryIds, queryLibraryPage } from "./library-query";
+import {
+  libraryQueryWhere,
+  queryLibraryIds,
+  queryLibraryPage,
+} from "./library-query";
 import { querySidebarCounts } from "./sidebar-counts";
 import { countSplitPosts, querySplitPosts } from "./split-posts";
+import { syncBaselineWhere } from "./sync/sync-baseline";
 
 function nativeAvailable() {
   try {
@@ -22,23 +31,30 @@ function nativeAvailable() {
     return false;
   }
 }
-const opened: Database.Database[] = [];
+const raw = (sourceId: string, media: Array<number>) =>
+  JSON.stringify({ capture: {}, split: { sourceId, media } });
+
+const opened: Array<Database.Database> = [];
 afterEach(() => {
   for (const db of opened.splice(0)) db.close();
 });
 function setup() {
+  const library = seededLibrary();
+  opened.push(library.sqlite);
+  return library;
+}
+function seededLibrary() {
   const sqlite = new Database(":memory:");
-  opened.push(sqlite);
   initializePondSchema(sqlite, () => false);
   const db = Object.assign(
-    drizzle(sqlite, { schema: { ...schema, ...events } }),
+    drizzle(sqlite, { schema: { ...libraryTables, ...eventTables } }),
     { $raw: sqlite },
   );
   const insert = sqlite.prepare(
     "insert into saves (id, source, source_id, url, title, saved_at, created_at, status, media_type) values (?, 'local', ?, 'pond:test', ?, ?, ?, 'complete', 'text')",
   );
   sqlite.transaction(() => {
-    for (let i = 0; i < 1200; i++)
+    for (let i = 0; i < 1200; i++) {
       insert.run(
         String(i).padStart(4, "0"),
         String(i),
@@ -46,36 +62,51 @@ function setup() {
         i,
         i,
       );
+    }
   })();
   return { db, sqlite };
 }
 
 describe.skipIf(!nativeAvailable())("authoritative library query", () => {
+  let paging: ReturnType<typeof seededLibrary> | null = null;
+
+  beforeAll(() => {
+    paging = seededLibrary();
+    paging.sqlite.exec(`
+      update saves set saved_at = cast(cast(id as integer) / 7 as integer),
+        title = 'Title ' || (cast(id as integer) % 9),
+        rating = case when cast(id as integer)%3=0 then null else 2 end;
+      update saves set deleted_at=1 where id='0003';
+      update saves set status='ingesting' where id='0004';
+      insert into folders(id,name) values ('subset','Subset');
+      insert into save_folders(save_id,folder_id) select id,'subset' from saves where cast(id as integer)%2=0;
+    `);
+  });
+
+  afterAll(() => {
+    paging?.sqlite.close();
+  });
+
   for (const sortKey of ["savedAt", "title", "rating"]) {
     for (const sortDir of ["asc", "desc"] as const) {
       for (const pins of [[], ["0000", "0003", "0004", "1199", "missing"]]) {
         for (const scope of ["all", "folder", "empty"]) {
           it(`differential paging ${sortKey}/${sortDir}/${pins.length}/${scope}`, async () => {
-            const { db, sqlite } = setup();
-            sqlite.exec(`
-              update saves set saved_at = cast(cast(id as integer) / 7 as integer),
-                title = 'Title ' || (cast(id as integer) % 9),
-                rating = case when cast(id as integer)%3=0 then null else 2 end;
-              update saves set deleted_at=1 where id='0003';
-              update saves set status='ingesting' where id='0004';
-              insert into folders(id,name) values ('subset','Subset');
-              insert into save_folders(save_id,folder_id) select id,'subset' from saves where cast(id as integer)%2=0;
-            `);
+            if (!paging) {
+              throw new Error("Paging library was not seeded");
+            }
+            const { db } = paging;
             const request: LibraryQueryRequest = {
               query: EMPTY_QUERY,
               sortKey,
               sortDir,
               limit: 43,
             };
-            if (scope !== "all")
+            if (scope !== "all") {
               request.scope = {
                 folderIds: [scope === "empty" ? "empty" : "subset"],
               };
+            }
             const expected = await queryLibraryIds(
               db,
               "library",
@@ -180,13 +211,49 @@ describe.skipIf(!nativeAvailable())("authoritative library query", () => {
       foldersDownloading: {},
     });
   });
+  it("reads live counts, the default page order and Account counts from narrow indexes", () => {
+    const { db, sqlite } = setup();
+    const plan = (query: SQL) => {
+      const compiled = new SQLiteSyncDialect().sqlToQuery(query);
+      return sqlite
+        .prepare(`explain query plan ${compiled.sql}`)
+        .all(...compiled.params)
+        .map((row) => z.object({ detail: z.string() }).parse(row).detail)
+        .join("\n");
+    };
+    const live = libraryQueryWhere({ query: EMPTY_QUERY });
+    for (const analyzed of [false, true]) {
+      if (analyzed) sqlite.exec("analyze");
+      const counted = plan(
+        db.select({ n: count() }).from(saves).where(live).getSQL(),
+      );
+      expect(counted).toContain("COVERING INDEX saves_live_idx");
+      const ordered = plan(
+        db
+          .select({ id: saves.id })
+          .from(saves)
+          .where(live)
+          .orderBy(desc(saves.savedAt), desc(saves.id))
+          .limit(251)
+          .getSQL(),
+      );
+      expect(ordered).toContain("saves_live_idx");
+      expect(ordered).not.toContain("TEMP B-TREE");
+      const account = plan(
+        db
+          .select({ n: count() })
+          .from(saves)
+          .where(syncBaselineWhere({ id: "account", source: "twitter" }))
+          .getSQL(),
+      );
+      expect(account).toContain("COVERING INDEX saves_live_account_idx");
+    }
+  });
   it("groups split posts and pages one post in post order", async () => {
     const { db, sqlite } = setup();
     const split = sqlite.prepare(
       "update saves set source = ?, raw_slim = ? where id = ?",
     );
-    const raw = (sourceId: string, media: number[]) =>
-      JSON.stringify({ capture: {}, split: { sourceId, media } });
     split.run("instagram", raw("DAbC", [0]), "0010");
     split.run("instagram", raw("DAbC", [2]), "0011");
     split.run("instagram", raw("DAbC", [1]), "0012");
@@ -614,8 +681,9 @@ describe.skipIf(!nativeAvailable())("authoritative library query", () => {
       "notesmarker",
       "ocrmarker",
       "transcriptmarker",
-    ])
+    ]) {
       expect(await idsFor(keyword)).toEqual(["imported"]);
+    }
 
     sqlite
       .prepare(
@@ -628,8 +696,9 @@ describe.skipIf(!nativeAvailable())("authoritative library query", () => {
       "notesmarker",
       "ocrmarker",
       "transcriptmarker",
-    ])
+    ]) {
       expect(await idsFor(keyword)).toEqual([]);
+    }
   });
 
   it("filters by canonical source identity from site name and url", async () => {

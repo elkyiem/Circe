@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 
 exports.verifyBrowserViewers = async function verifyBrowserViewers({
   win,
@@ -129,11 +129,11 @@ exports.verifyBrowserViewers = async function verifyBrowserViewers({
           );
         }
         if (fixture.kind === "generic") {
-          const destination = join(
+          const destination = nodePath.join(
             evidence,
             `generic-original-${width}.iris-fixture`,
           );
-          const downloaded = new Promise((resolveDownload, reject) =>
+          const downloaded = new Promise((resolveDownload, reject) => {
             win.webContents.session.once("will-download", (_event, item) => {
               item.setSavePath(destination);
               item.once("done", (_event, state) =>
@@ -141,8 +141,8 @@ exports.verifyBrowserViewers = async function verifyBrowserViewers({
                   ? resolveDownload()
                   : reject(new Error(`Download ${state}`)),
               );
-            }),
-          );
+            });
+          });
           await click('[aria-label="Download Original"]');
           await downloaded;
           assert.equal(
@@ -161,7 +161,7 @@ exports.verifyBrowserViewers = async function verifyBrowserViewers({
     }
   }
   writeFileSync(
-    join(evidence, "viewer-results.json"),
+    nodePath.join(evidence, "viewer-results.json"),
     JSON.stringify(results, null, 2),
   );
   assert.ok(

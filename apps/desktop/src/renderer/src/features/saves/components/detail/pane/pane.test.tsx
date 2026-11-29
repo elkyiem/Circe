@@ -1,67 +1,43 @@
 import "@/app/effects/save-library-bridge";
+import { PrefsSchema } from "@pond/schema";
 import { EMPTY_QUERY } from "@pond/schema/filters/types";
 import { mediaEmbeddingVersion } from "@shared/embeddings";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { z } from "zod";
-import { libraryChrome } from "@/features/library";
+import { currentLocation, openLibraryAt } from "@/app/test/library-router";
 import {
   getViewState,
   resetFilters,
   setQuery,
 } from "@/features/library/state/view-store";
+import { startViewUrlSync } from "@/features/library/state/view-url";
 import { normalise, SavePatchSchema } from "@/features/saves/lib/reconcile";
 import { pool } from "@/features/saves/state/pool";
 import { setSaveViewerFileIndex } from "@/features/saves/state/save-viewer";
 import { primarySelection } from "@/features/saves/state/selection";
-import { ToastHost } from "@/shared/components/toast-host";
-import { setAppRouter } from "@/shared/lib/app-router";
-import { toastManager } from "@/shared/lib/toast";
+import { bridge } from "@/shared/test/pond-bridge";
+import { wireSave } from "@/shared/test/wire-save";
 import { SaveInspector } from ".";
 
 let host: HTMLDivElement;
 let root: Root;
-const requests: Array<{
-  name: string;
-  input: Record<string, string | string[] | number>;
-}> = [];
-async function stubQuery(
-  name: string,
-  input: Record<string, string | string[] | number>,
-) {
-  requests.push({ name, input });
-  if (
-    name === "folders.list" ||
-    name === "folders.memberships" ||
-    name === "tags.list" ||
-    name === "tagGroups.list"
-  )
-    return [];
-  if (name === "folders.create") return { id: "created" };
-  if (name === "saves.rawJson")
-    return {
-      rawJson:
-        pool.get(z.object({ id: z.string() }).parse(input).id)?.rawJson ?? null,
-    };
-  if (name === "saves.getMany")
-    return [
-      SavePatchSchema.parse({
-        id: "cold",
-        notes: "Other",
-        source: "local",
-        url: "https://other.test",
-        tags: ["Shared"],
-        fileSize: 2048,
-      }),
-    ];
-  return { changed: 2 };
+let stopViewUrlSync: (() => void) | undefined;
+
+const coldRows = [
+  wireSave({
+    id: "cold",
+    notes: "Other",
+    source: "local",
+    url: "https://other.test",
+    tags: ["Shared"],
+    fileSize: 2048,
+  }),
+];
+
+function queryCalls() {
+  return vi.mocked(window.pond.query).mock.calls;
 }
 
 beforeEach(() => {
@@ -70,10 +46,30 @@ beforeEach(() => {
   root = createRoot(host);
   pool.clear();
   setSaveViewerFileIndex(null);
-  requests.length = 0;
-  vi.stubGlobal("pond", {
-    onSyncAction: () => () => {},
-    query: stubQuery,
+  bridge.use({
+    query: {
+      "settings.getPrefs": () => PrefsSchema.parse({}),
+      "folders.list": () => [],
+      "folders.memberships": () => [],
+      "tags.list": () => [],
+      "tagGroups.list": () => [],
+      "folders.create": ({ name }) => ({
+        id: "created",
+        parentId: null,
+        name,
+        color: null,
+        sortOrder: 0,
+        createdAt: new Date(0),
+      }),
+      "folders.assign": () => ({ ok: true, undoId: null }),
+      "saves.bulkEdit": () => ({ changed: 2, undoId: null }),
+      "saves.patchDerived": () => ({ ok: true }),
+      "saves.rawJson": ({ id }) => ({
+        id,
+        rawJson: pool.get(id)?.rawJson ?? null,
+      }),
+      "saves.getMany": () => coldRows,
+    },
   });
   const save = normalise(
     SavePatchSchema.parse({
@@ -98,9 +94,9 @@ afterEach(async () => {
   host.remove();
   pool.clear();
   setSaveViewerFileIndex(null);
-  libraryChrome.setNav({ kind: "all" });
+  stopViewUrlSync?.();
+  stopViewUrlSync = undefined;
   resetFilters();
-  vi.unstubAllGlobals();
 });
 
 function setInput(input: HTMLInputElement, value: string) {
@@ -121,9 +117,8 @@ it("loads the complete selection before displaying mixed notes, tags and total s
       />,
     ),
   );
-  expect(requests).toContainEqual({
-    name: "saves.getMany",
-    input: { ids: ["cold"] },
+  expect(window.pond.query).toHaveBeenCalledWith("saves.getMany", {
+    ids: ["cold"],
   });
   expect(host.textContent).toContain("One1/2");
   expect(host.textContent).toContain("Inspiration1/2");
@@ -143,9 +138,6 @@ it("loads the complete selection before displaying mixed notes, tags and total s
   expect(host.textContent).toContain("2 items selected");
   expect(host.textContent).toContain("3 KiB");
   expect(host.textContent).not.toContain("Dimensions");
-  expect(
-    host.querySelector<HTMLInputElement>('[aria-label="Source URL"]'),
-  ).toBeNull();
 });
 
 it("uses available thumbnails for the multi-selection stack before title fallbacks", async () => {
@@ -191,7 +183,7 @@ it("uses available thumbnails for the multi-selection stack before title fallbac
   expect(host.textContent).not.toContain("Missing preview");
 });
 
-it("shows the name, URL, source card, and note on one card", async () => {
+it("shows the title, note, and property cards in one column", async () => {
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
   pool.upsert({
@@ -199,6 +191,8 @@ it("shows the name, URL, source card, and note on one card", async () => {
     source: "twitter",
     author: "Example Author",
     notes: null,
+    savedAt: Date.UTC(2026, 0, 2),
+    createdAt: Date.UTC(2026, 0, 1),
     rawJson: {
       extractorId: "test",
       extractedAt: "2026-01-01T00:00:00.000Z",
@@ -217,19 +211,9 @@ it("shows the name, URL, source card, and note on one card", async () => {
   expect(title?.readOnly).toBe(false);
   expect(title?.placeholder).toBe("Untitled");
   expect(title?.closest('[data-slot="root"]')).toMatchObject({
-    dataset: { size: "sm", variant: "secondary" },
+    dataset: { size: "sm", variant: "borderless" },
   });
-  expect(host.textContent).toContain("Name");
-  const url = host.querySelector<HTMLInputElement>('[aria-label="Source URL"]');
-  expect(url?.readOnly).toBe(false);
-  expect(url?.value).toBe("https://example.test");
-  expect(host.querySelector('[aria-label="Open Source URL"]')).not.toBeNull();
-
-  const card = host.querySelector('[aria-label="Source"]');
-  expect(card?.textContent).toContain("Example Author");
-  expect(card?.textContent).toContain("Open");
-  expect(card?.textContent).toContain("Captured page description");
-  expect(card?.querySelector('[aria-label="Description"]')).toBeNull();
+  expect(host.querySelector('[aria-label="Source URL"]')).toBeNull();
 
   expect(
     host.querySelector<HTMLTextAreaElement>('[aria-label="Notes"]')
@@ -240,30 +224,25 @@ it("shows the name, URL, source card, and note on one card", async () => {
     [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent),
   ).toEqual(["Details", "Related"]);
   expect(host.querySelector('[aria-label="Save Info"]')).toBeNull();
-  const sectionButtons = [...host.querySelectorAll("button")].filter(
-    (button) => button.getAttribute("aria-expanded") !== null,
+  expect(
+    [...host.querySelectorAll("h3")].map((heading) => heading.textContent),
+  ).toEqual(
+    expect.arrayContaining(["Folders", "Tags", "Note", "Source", "Metadata"]),
   );
-  expect(sectionButtons.map((button) => button.textContent)).toEqual(
-    expect.arrayContaining(["Tags", "Properties", "Activity"]),
-  );
-  expect(sectionButtons.map((button) => button.textContent)).not.toContain(
-    "Source",
-  );
-  expect(host.textContent).toContain("Folders");
   expect(host.querySelector('[aria-label="Add Tag"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="Add Folder"]')).not.toBeNull();
 
-  const tagsTrigger = sectionButtons.find(
-    (button) => button.textContent === "Tags",
-  );
-  if (!tagsTrigger) throw new Error("Missing Tags section trigger");
-  await act(async () => tagsTrigger.click());
-  expect(tagsTrigger.getAttribute("aria-expanded")).toBe("false");
-
   expect(host.textContent).toContain("Likes42");
   expect(host.textContent).toContain("Views120");
-  expect(host.textContent).toContain("Rating");
-  expect(host.textContent).toContain("Saved");
+  expect(
+    host
+      .querySelector('[role="radiogroup"][aria-label="Rating"] [data-filled]')
+      ?.getAttribute("aria-label"),
+  ).toBe("1 Star");
+  expect(
+    host.querySelectorAll('[role="radiogroup"] [data-filled]'),
+  ).toHaveLength(3);
+  expect(host.textContent).toContain("Added");
   expect(host.textContent).toContain("Modified");
   expect(host.textContent).toContain("Dimensions640 × 480");
   expect(host.textContent).toContain("IDa");
@@ -276,38 +255,7 @@ it("shows the name, URL, source card, and note on one card", async () => {
   ).toBe(false);
 });
 
-it("shows Description as read-only text and hides an empty source card", async () => {
-  const current = pool.get("a");
-  if (!current) throw new Error("Missing Save fixture");
-  pool.upsert({ ...current, description: current.title });
-
-  await act(async () => root.render(<SaveInspector saveId="a" />));
-
-  const card = () => host.querySelector('[aria-label="Source"]');
-  expect(card()?.textContent).toContain("Screenshot");
-  expect(card()?.querySelector("textarea")).toBeNull();
-
-  await act(async () => {
-    pool.upsert({ ...current, description: null });
-  });
-  expect(card()).toBeNull();
-
-  await act(async () => {
-    pool.upsert({ ...current, author: "Example Author", description: null });
-  });
-  expect(card()?.textContent).toContain("Example Author");
-  expect(card()?.querySelector("p")).toBeNull();
-
-  await act(async () => {
-    pool.upsert({ ...current, title: null, description: null });
-  });
-  expect(
-    host.querySelector<HTMLTextAreaElement>('[aria-label="Title"]')
-      ?.placeholder,
-  ).toBe("Untitled");
-});
-
-it("hides empty read-only sections and keeps empty addable sections static", async () => {
+it("hides empty read-only sections and keeps empty addable sections", async () => {
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
   pool.upsert({
@@ -319,14 +267,13 @@ it("hides empty read-only sections and keeps empty addable sections static", asy
 
   await act(async () => root.render(<SaveInspector saveId="a" />));
 
-  const sectionButtons = [...host.querySelectorAll("button")].filter(
-    (button) => button.getAttribute("aria-expanded") !== null,
+  const headings = [...host.querySelectorAll("h3")].map(
+    (heading) => heading.textContent,
   );
-  expect(sectionButtons.map((button) => button.textContent)).not.toEqual(
-    expect.arrayContaining(["Tags", "Folders", "Activity"]),
-  );
-  expect(host.textContent).toContain("Tags");
-  expect(host.textContent).toContain("Folders");
+  expect(headings).toEqual(expect.arrayContaining(["Tags", "Folders"]));
+  expect(headings).not.toContain("Activity");
+  expect(host.textContent).toContain("No Tags Selected");
+  expect(host.textContent).toContain("No Folders Selected");
   expect(host.querySelector('[aria-label="Add Tag"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="Add Folder"]')).not.toBeNull();
 });
@@ -348,77 +295,35 @@ it("removes only the clicked folder immediately for every selected Save", async 
       )
       ?.click(),
   );
-  expect(requests).toContainEqual({
-    name: "folders.assign",
-    input: { saveIds: ["a", "cold"], addIds: [], removeIds: ["folder"] },
+  expect(window.pond.query).toHaveBeenCalledWith("folders.assign", {
+    saveIds: ["a", "cold"],
+    addIds: [],
+    removeIds: ["folder"],
   });
   expect(host.textContent).not.toContain("Apply");
 });
 
-it("marks an Inbox Save processed, while folder changes leave it in review", async () => {
+it("leaves Inbox processing to the Inbox", async () => {
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
   pool.upsert({ ...current, inboxState: "review" });
-  await act(async () =>
-    root.render(
-      <SaveInspector
-        saveId="a"
-        folders={[{ id: "folder", name: "Inspiration", count: 1 }]}
-      />,
-    ),
-  );
-  expect(host.textContent).toContain("Needs review");
-  await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Remove folder Inspiration"]',
-      )
-      ?.click(),
-  );
-  expect(requests.map((request) => request.name)).not.toContain(
-    "saves.bulkEdit",
-  );
-  const markProcessed = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "Mark Processed",
-  );
-  await act(async () => markProcessed?.click());
-  expect(requests).toContainEqual({
-    name: "saves.bulkEdit",
-    input: { ids: ["a"], operation: { kind: "inbox", state: "processed" } },
-  });
+  await act(async () => root.render(<SaveInspector saveId="a" />));
+  expect(host.textContent).not.toContain("Mark Processed");
+  expect(host.querySelector('[aria-label="Remove from Inbox"]')).toBeNull();
 });
 
-it("removes an Inbox Save from the Inbox without marking it processed", async () => {
+it("hides Modified when it shows the same date as Added", async () => {
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
-  pool.upsert({ ...current, inboxState: "snoozed", inboxUntil: 4_000_000 });
+  const day = Date.UTC(2026, 0, 1, 12);
+  pool.upsert({ ...current, savedAt: day, createdAt: day + 60_000 });
   await act(async () => root.render(<SaveInspector saveId="a" />));
-  await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>('[aria-label="Remove from Inbox"]')
-      ?.click(),
-  );
-  expect(requests).toContainEqual({
-    name: "saves.bulkEdit",
-    input: { ids: ["a"], operation: { kind: "inbox", state: null } },
-  });
+
+  expect(host.textContent).toContain("Added");
+  expect(host.textContent).not.toContain("Modified");
 });
 
-it("does not expose a local Save's internal identity as a source link", async () => {
-  const current = pool.get("a");
-  if (!current) throw new Error("Missing Save fixture");
-  pool.upsert({ ...current, url: "pond:local/a" });
-  await act(async () => root.render(<SaveInspector saveId="a" />));
-  expect(
-    host.querySelector<HTMLInputElement>('[aria-label="Source URL"]')?.value,
-  ).toBe("");
-  expect(
-    host.querySelector<HTMLInputElement>('[aria-label="Source URL"]')
-      ?.placeholder,
-  ).toBe("No source URL");
-});
-
-it("shows enrichment output and applies suggested tags", async () => {
+it("shows enrichment output and suggested tags", async () => {
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
   pool.upsert({
@@ -432,22 +337,26 @@ it("shows enrichment output and applies suggested tags", async () => {
   });
   await act(async () => root.render(<SaveInspector saveId="a" />));
 
-  expect(host.textContent).toContain("Likely sensitive content");
+  expect(host.textContent).toContain("SensitivityLikely Sensitive");
   expect(host.textContent).toContain("A dashboard with charts");
   expect(host.textContent).toContain("Revenue 42%");
   expect(host.querySelector('[aria-label="Copy Caption"]')).not.toBeNull();
-  expect(host.querySelector('[aria-label="Add tag Dashboard"]')).not.toBeNull();
-  expect(host.querySelector('[aria-label="Add tag One"]')).toBeNull();
+  expect(host.textContent).not.toContain("Dashboard");
 
-  const applyAll = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "Apply All",
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[aria-label="Add Tag"]',
   );
-  if (!applyAll) throw new Error("Missing Apply All");
-  await act(async () => applyAll.click());
-  expect(requests).toContainEqual({
-    name: "saves.bulkEdit",
-    input: { ids: ["a"], operation: { kind: "suggested-tags" } },
-  });
+  if (!trigger) throw new Error("Missing Add Tag");
+  await act(async () => trigger.click());
+  const rows = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role="menuitemcheckbox"]',
+    ),
+  ].map((item) => item.textContent);
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain(
+    "Suggested",
+  );
+  expect(rows[0]).toBe("Dashboard");
 });
 
 it("toggles Favorite from the inspector without touching the rating", async () => {
@@ -459,13 +368,17 @@ it("toggles Favorite from the inspector without touching the rating", async () =
   expect(favorite.getAttribute("aria-pressed")).toBe("false");
   await act(async () => favorite.click());
 
-  expect(requests).toContainEqual({
-    name: "saves.bulkEdit",
-    input: { ids: ["a"], operation: { kind: "favorite", favorite: true } },
+  expect(window.pond.query).toHaveBeenCalledWith("saves.bulkEdit", {
+    ids: ["a"],
+    operation: { kind: "favorite", favorite: true },
   });
   expect(pool.get("a")).toMatchObject({ favorite: true, rating: 3 });
   await vi.waitFor(() =>
-    expect(host.querySelector('[aria-label="Unfavorite"]')).not.toBeNull(),
+    expect(
+      host
+        .querySelector('[aria-label="Favorite"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true"),
   );
 });
 
@@ -484,7 +397,7 @@ it("leaves focus where it was when Favorite is pressed", async () => {
   expect(press.defaultPrevented).toBe(true);
 });
 
-it("clears a sensitive flag from the warning", async () => {
+it("clears a sensitive flag from the Sensitivity property", async () => {
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
   pool.upsert({
@@ -493,9 +406,9 @@ it("clears a sensitive flag from the warning", async () => {
     sensitiveModel: "model@revision",
   });
   await act(async () => root.render(<SaveInspector saveId="a" />));
-  const flag = host.querySelector<HTMLElement>(
-    '[data-band="likely-sensitive"]',
-  );
+  const flag = [...host.querySelectorAll<HTMLElement>("span")].find(
+    (node) => node.textContent === "Sensitivity" && node.children.length === 0,
+  )?.parentElement;
   if (!flag) throw new Error("Missing sensitive flag");
   await act(async () => {
     flag.dispatchEvent(
@@ -516,14 +429,11 @@ it("clears a sensitive flag from the warning", async () => {
   await act(async () => action.click());
   expect(pool.get("a")?.sensitiveScore).toBe(0);
   expect(pool.get("a")?.sensitiveModel).toBe("manual:not-sensitive");
-  expect(requests).toContainEqual({
-    name: "saves.patchDerived",
-    input: {
-      id: "a",
-      patch: {
-        sensitiveScore: 0,
-        sensitiveModel: "manual:not-sensitive",
-      },
+  expect(window.pond.query).toHaveBeenCalledWith("saves.patchDerived", {
+    id: "a",
+    patch: {
+      sensitiveScore: 0,
+      sensitiveModel: "manual:not-sensitive",
     },
   });
 });
@@ -550,13 +460,14 @@ it("assigns a mixed folder immediately from the inspector menu", async () => {
   expect(checkbox.dataset.selection).toBe("mixed");
   expect(checkbox.getAttribute("aria-description")).toBe("Some selected");
   await act(async () => checkbox.click());
-  expect(requests).toContainEqual({
-    name: "folders.assign",
-    input: { saveIds: ["a", "cold"], addIds: ["folder"], removeIds: [] },
+  expect(window.pond.query).toHaveBeenCalledWith("folders.assign", {
+    saveIds: ["a", "cold"],
+    addIds: ["folder"],
+    removeIds: [],
   });
 });
 
-it("stages multiple folders and assigns them together from the inspector menu", async () => {
+it("adds each folder you tick while the menu stays open", async () => {
   await act(async () =>
     root.render(
       <SaveInspector
@@ -573,82 +484,6 @@ it("stages multiple folders and assigns them together from the inspector menu", 
   );
   if (!trigger) throw new Error("Missing Add Folder");
   await act(async () => trigger.click());
-  const multiple = [
-    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-  ].find((item) => item.textContent === "Select Multiple");
-  if (!multiple) throw new Error("Missing Select Multiple action");
-  await act(async () => multiple.click());
-
-  const folderRow = (name: string) =>
-    [
-      ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
-    ].find((item) => item.textContent?.includes(name));
-  const inspiration = folderRow("Inspiration");
-  const reference = folderRow("Reference");
-  if (!inspiration || !reference) throw new Error("Missing folder rows");
-  await act(async () => inspiration.click());
-  await act(async () => reference.click());
-
-  expect(requests.some((request) => request.name === "folders.assign")).toBe(
-    false,
-  );
-  const apply = document.querySelector<HTMLButtonElement>(
-    '[aria-label="Add to 2 Folders"]',
-  );
-  if (!apply) throw new Error("Missing Add to Folders action");
-  expect(apply.disabled).toBe(false);
-  await act(async () => apply.click());
-  expect(requests).toContainEqual({
-    name: "folders.assign",
-    input: {
-      saveIds: ["a"],
-      addIds: ["inspiration", "reference"],
-      removeIds: [],
-    },
-  });
-});
-
-it("undoes a staged multi-folder assignment as one step from its toast", async () => {
-  const undone: string[] = [];
-  vi.stubGlobal("pond", {
-    onSyncAction: () => () => {},
-    query: async (
-      name: string,
-      input: Record<string, string | string[] | number>,
-    ) => {
-      if (name !== "folders.assign") return stubQuery(name, input);
-      requests.push({ name, input });
-      return { ok: true, undoId: "step-7" };
-    },
-    undoStep: async (step: string) => {
-      undone.push(step);
-      return { outcome: "done", canUndo: false, canRedo: true };
-    },
-  });
-  await act(async () =>
-    root.render(
-      <>
-        <ToastHost />
-        <SaveInspector
-          saveId="a"
-          folders={[
-            { id: "inspiration", name: "Inspiration", count: 0 },
-            { id: "reference", name: "Reference", count: 0 },
-          ]}
-        />
-      </>,
-    ),
-  );
-  const trigger = host.querySelector<HTMLButtonElement>(
-    '[aria-label="Add Folder"]',
-  );
-  if (!trigger) throw new Error("Missing Add Folder");
-  await act(async () => trigger.click());
-  const multiple = [
-    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-  ].find((item) => item.textContent === "Select Multiple");
-  if (!multiple) throw new Error("Missing Select Multiple action");
-  await act(async () => multiple.click());
   for (const name of ["Inspiration", "Reference"]) {
     const row = [
       ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
@@ -656,149 +491,43 @@ it("undoes a staged multi-folder assignment as one step from its toast", async (
     if (!row) throw new Error(`Missing ${name}`);
     await act(async () => row.click());
   }
-  const apply = document.querySelector<HTMLButtonElement>(
-    '[aria-label="Add to 2 Folders"]',
-  );
-  if (!apply) throw new Error("Missing Add to Folders action");
-  await act(async () => apply.click());
 
-  const toasts = () =>
-    document.body.querySelector("[data-slot='toasts']")?.textContent ?? "";
-  await vi.waitFor(() => expect(toasts()).toContain("Added to 2 Folders"));
-  const undo = [
-    ...document.querySelectorAll<HTMLButtonElement>(
-      "[data-slot='toasts'] button",
-    ),
-  ].find((button) => button.textContent === "Undo");
-  if (!undo) throw new Error("Missing Undo");
-  await act(async () => undo.click());
-  expect(undone).toEqual(["step-7"]);
-  await vi.waitFor(() => expect(toasts()).toContain("Assignment undone"));
-  toastManager.close();
-});
-
-it("cancels staged folder assignment without mutating the Save", async () => {
-  await act(async () =>
-    root.render(
-      <SaveInspector
-        saveId="a"
-        folders={[{ id: "inspiration", name: "Inspiration", count: 0 }]}
-      />,
-    ),
-  );
-  const trigger = host.querySelector<HTMLButtonElement>(
-    '[aria-label="Add Folder"]',
-  );
-  if (!trigger) throw new Error("Missing Add Folder");
-  await act(async () => trigger.click());
-  const multiple = [
-    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-  ].find((item) => item.textContent === "Select Multiple");
-  if (!multiple) throw new Error("Missing Select Multiple action");
-  await act(async () => multiple.click());
-  const inspiration = [
-    ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
-  ].find((item) => item.textContent?.includes("Inspiration"));
-  if (!inspiration) throw new Error("Missing Inspiration folder");
-  await act(async () => inspiration.click());
-  const cancel = [
-    ...document.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Cancel");
-  if (!cancel) throw new Error("Missing Cancel action");
-  await act(async () => cancel.click());
-
-  expect(requests.some((request) => request.name === "folders.assign")).toBe(
-    false,
-  );
-  expect(document.querySelector('[aria-label="Add to 1 Folder"]')).toBeNull();
-});
-
-it("drives staged folder assignment from the keyboard", async () => {
-  await act(async () =>
-    root.render(
-      <SaveInspector
-        saveId="a"
-        folders={[
-          { id: "inspiration", name: "Inspiration", count: 0 },
-          { id: "reference", name: "Reference", count: 0 },
-        ]}
-      />,
-    ),
-  );
-  const trigger = host.querySelector<HTMLButtonElement>(
-    '[aria-label="Add Folder"]',
-  );
-  if (!trigger) throw new Error("Missing Add Folder");
-  await act(async () => trigger.click());
-  const startStaging = async () => {
-    const multiple = [
-      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ].find((item) => item.textContent === "Select Multiple");
-    if (!multiple) throw new Error("Missing Select Multiple action");
-    await act(async () => multiple.click());
-    const inspiration = [
-      ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
-    ].find((item) => item.textContent?.includes("Inspiration"));
-    if (!inspiration) throw new Error("Missing Inspiration folder");
-    await act(async () => inspiration.click());
-  };
-  const search = () => {
-    const input = document.querySelector<HTMLInputElement>(
-      '[aria-label="Search Folders"]',
-    );
-    if (!input) throw new Error("Missing folder search");
-    return input;
-  };
-  const key = (init: KeyboardEventInit) =>
-    act(async () => {
-      search().dispatchEvent(
-        new KeyboardEvent("keydown", {
-          bubbles: true,
-          cancelable: true,
-          ...init,
-        }),
-      );
-    });
-
-  await startStaging();
-  const apply = document.querySelector<HTMLButtonElement>(
-    '[aria-label="Add to 1 Folder"]',
-  );
-  if (!apply) throw new Error("Missing Add to Folder action");
-  const cancel = [
-    ...document.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Cancel");
-  expect(cancel?.tabIndex).toBe(0);
-  expect(apply.tabIndex).toBe(0);
-
-  await key({ key: "Escape" });
-  expect(document.querySelector('[aria-label="Add to 1 Folder"]')).toBeNull();
-  expect(search().isConnected).toBe(true);
-
-  await startStaging();
-  await key({ key: "Enter", metaKey: true });
-  expect(
-    requests.filter((request) => request.name === "folders.assign"),
-  ).toEqual([
-    {
-      name: "folders.assign",
-      input: { saveIds: ["a"], addIds: ["inspiration"], removeIds: [] },
-    },
+  expect(queryCalls().filter(([name]) => name === "folders.assign")).toEqual([
+    [
+      "folders.assign",
+      { saveIds: ["a"], addIds: ["inspiration"], removeIds: [] },
+    ],
+    [
+      "folders.assign",
+      { saveIds: ["a"], addIds: ["reference"], removeIds: [] },
+    ],
   ]);
+  expect(
+    document.querySelector('[aria-label="Search Folders"]')?.isConnected,
+  ).toBe(true);
+  expect(
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].some(
+      (item) => item.textContent === "Select Multiple",
+    ),
+  ).toBe(false);
 });
 
-it("stages a folder created while selecting multiple folders", async () => {
+it("assigns a folder created from the folder search", async () => {
+  const assigned = Promise.withResolvers<void>();
+  bridge.use({
+    query: {
+      "folders.assign": () => {
+        assigned.resolve();
+        return { ok: true, undoId: null };
+      },
+    },
+  });
   await act(async () => root.render(<SaveInspector saveId="a" folders={[]} />));
   const trigger = host.querySelector<HTMLButtonElement>(
     '[aria-label="Add Folder"]',
   );
   if (!trigger) throw new Error("Missing Add Folder");
   await act(async () => trigger.click());
-  const multiple = [
-    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-  ].find((item) => item.textContent === "Select Multiple");
-  if (!multiple) throw new Error("Missing Select Multiple action");
-  await act(async () => multiple.click());
   const search = document.querySelector<HTMLInputElement>(
     '[aria-label="Search Folders"]',
   );
@@ -810,24 +539,14 @@ it("stages a folder created while selecting multiple folders", async () => {
   if (!create) throw new Error("Missing create row");
   await act(async () => create.click());
 
-  expect(requests).toContainEqual({
-    name: "folders.create",
-    input: { name: "Moodboard" },
+  expect(window.pond.query).toHaveBeenCalledWith("folders.create", {
+    name: "Moodboard",
   });
-  const apply = await vi.waitFor(() => {
-    const button = document.querySelector<HTMLButtonElement>(
-      '[aria-label="Add to 1 Folder"]',
-    );
-    if (!button) throw new Error("Missing Add to Folder action");
-    return button;
-  });
-  expect(requests.some((request) => request.name === "folders.assign")).toBe(
-    false,
-  );
-  await act(async () => apply.click());
-  expect(requests).toContainEqual({
-    name: "folders.assign",
-    input: { saveIds: ["a"], addIds: ["created"], removeIds: [] },
+  await act(async () => assigned.promise);
+  expect(window.pond.query).toHaveBeenCalledWith("folders.assign", {
+    saveIds: ["a"],
+    addIds: ["created"],
+    removeIds: [],
   });
 });
 
@@ -854,6 +573,10 @@ it("shows an assigned nested folder as one breadcrumb with its full path", async
   ).not.toBeNull();
 });
 
+const folderRows = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+];
+
 it("lists folders with their parent as a breadcrumb and filters by search", async () => {
   await act(async () =>
     root.render(
@@ -877,18 +600,15 @@ it("lists folders with their parent as a breadcrumb and filters by search", asyn
   );
   if (!trigger) throw new Error("Missing Add Folder");
   await act(async () => trigger.click());
-  const rows = () => [
-    ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
-  ];
-  expect(rows()).toHaveLength(3);
+  expect(folderRows()).toHaveLength(3);
 
   const search = document.querySelector<HTMLInputElement>(
     '[aria-label="Search Folders"]',
   );
   if (!search) throw new Error("Missing folder search");
   await act(async () => setInput(search, "collection"));
-  expect(rows()).toHaveLength(1);
-  expect(rows()[0]?.querySelector("[title]")?.getAttribute("title")).toBe(
+  expect(folderRows()).toHaveLength(1);
+  expect(folderRows()[0]?.querySelector("[title]")?.getAttribute("title")).toBe(
     "Reference › A very long collection name that needs truncation",
   );
 });
@@ -917,9 +637,8 @@ it("creates a folder from the search text", async () => {
   ].find((item) => item.textContent === "Create “Moodboard”");
   if (!create) throw new Error("Missing create row");
   await act(async () => create.click());
-  expect(requests).toContainEqual({
-    name: "folders.create",
-    input: { name: "Moodboard" },
+  expect(window.pond.query).toHaveBeenCalledWith("folders.create", {
+    name: "Moodboard",
   });
 });
 
@@ -930,11 +649,10 @@ it("explains why Related is empty before the save is indexed", async () => {
   ].find((entry) => entry.textContent === "Related");
   if (!tab) throw new Error("Missing Related tab");
   await act(async () => tab.click());
-  expect(host.querySelector('[role="status"]')?.textContent).toContain(
-    "Not indexed yet",
-  );
-  expect(requests.some((request) => request.name === "saves.related")).toBe(
-    false,
+  expect(host.textContent).toContain("Not Indexed Yet");
+  expect(window.pond.query).not.toHaveBeenCalledWith(
+    "saves.related",
+    expect.anything(),
   );
 });
 
@@ -942,48 +660,41 @@ it("loads Related Saves only when its tab opens and opens a selected Save", asyn
   const current = pool.get("a");
   if (!current) throw new Error("Missing Save fixture");
   pool.upsert({ ...current, clipModel: mediaEmbeddingVersion() });
-  const query = vi.fn(
-    async (name: string, input: Record<string, string | string[] | number>) => {
-      requests.push({ name, input });
-      if (name === "saves.related") {
-        return {
-          items: [
-            {
-              id: "related",
-              score: 0.9,
-              reason: "semantically-related",
-            },
-          ],
-        };
-      }
-      if (name === "saves.getMany") {
-        return [
-          SavePatchSchema.parse({
-            id: "related",
-            title: "Related Save",
-            source: "local",
-            url: "pond:local/related",
-            mediaType: "image",
-            files: [
-              {
-                kind: "original",
-                path: "related.jpg",
-                mimeType: "image/jpeg",
-                sha256: "0123456789abcdef",
-                size: 1024,
-              },
-            ],
-          }),
-        ];
-      }
-      if (name === "saves.rawJson") return { rawJson: null };
-      return [];
+  const relatedRows = [
+    wireSave({
+      id: "related",
+      title: "Related Save",
+      source: "local",
+      url: "pond:local/related",
+      mediaType: "image",
+      files: [
+        {
+          kind: "original",
+          path: "related.jpg",
+          mimeType: "image/jpeg",
+          sha256: "0123456789abcdef",
+          size: 1024,
+        },
+      ],
+    }),
+  ];
+  bridge.use({
+    query: {
+      "saves.related": () => ({
+        items: [{ id: "related", score: 0.9, reason: "semantically-related" }],
+      }),
+      "saves.getMany": () => relatedRows,
+      "saves.rawJson": ({ id }) => ({ id, rawJson: null }),
     },
-  );
-  vi.stubGlobal("pond", { query });
+    /** The related Save's image card paces its motion by the host's thermal state. */
+    machinePace: async () => ({ thermal: "nominal", onBattery: false }),
+  });
 
   await act(async () => root.render(<SaveInspector saveId="a" />));
-  expect(query).not.toHaveBeenCalledWith("saves.related", expect.anything());
+  expect(window.pond.query).not.toHaveBeenCalledWith(
+    "saves.related",
+    expect.anything(),
+  );
 
   const trigger = [
     ...host.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
@@ -992,11 +703,16 @@ it("loads Related Saves only when its tab opens and opens a selected Save", asyn
   expect(trigger.getAttribute("aria-selected")).toBe("false");
   await act(async () => trigger.click());
   expect(trigger.getAttribute("aria-selected")).toBe("true");
-  expect(host.textContent).not.toContain("Properties");
-
-  expect(query).toHaveBeenCalledWith("saves.related", { id: "a", limit: 12 });
   expect(
-    query.mock.calls.every(([name]) =>
+    host.querySelector('[aria-label="Notes"]')?.closest("[hidden]"),
+  ).not.toBeNull();
+
+  expect(window.pond.query).toHaveBeenCalledWith("saves.related", {
+    id: "a",
+    limit: 12,
+  });
+  expect(
+    queryCalls().every(([name]) =>
       ["saves.rawJson", "saves.related", "saves.getMany"].includes(name),
     ),
   ).toBe(true);
@@ -1009,24 +725,8 @@ it("loads Related Saves only when its tab opens and opens a selected Save", asyn
 });
 
 it("opens tagged saves from a tag chip without removing the tag", async () => {
-  const rootRoute = createRootRoute();
-  const indexRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: "/",
-    component: () => null,
-  });
-  const saveRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: "/save/$id",
-    component: () => null,
-  });
-  const router = createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, saveRoute]),
-    history: createMemoryHistory({ initialEntries: ["/save/a"] }),
-  });
-  await router.load();
-  setAppRouter(router);
-  libraryChrome.setNav({ kind: "all" });
+  const router = await openLibraryAt("/?save=a");
+  stopViewUrlSync = startViewUrlSync(router);
   setQuery({
     combinator: "and",
     rules: [{ field: "tags", operator: "some", value: ["Other"] }],
@@ -1042,43 +742,16 @@ it("opens tagged saves from a tag chip without removing the tag", async () => {
   if (!remove || !tag) throw new Error("Missing tag One");
 
   await act(async () => remove.click());
-  expect(requests).toContainEqual({
-    name: "saves.bulkEdit",
-    input: {
-      ids: ["a"],
-      operation: { kind: "tags", tags: ["One"], mode: "remove" },
-    },
+  expect(window.pond.query).toHaveBeenCalledWith("saves.bulkEdit", {
+    ids: ["a"],
+    operation: { kind: "tags", tags: ["One"], mode: "remove" },
   });
-  expect(libraryChrome.getState().nav).toEqual({ kind: "all" });
-  expect(router.state.location.pathname).toBe("/save/a");
+  expect(currentLocation(router).pathname).toBe("/");
+  expect(currentLocation(router).search).toMatchObject({ save: "a" });
 
-  const callsBeforeOpen = requests.length;
+  const callsBeforeOpen = queryCalls().length;
   await act(async () => tag.click());
-  expect(requests).toHaveLength(callsBeforeOpen);
-  expect(libraryChrome.getState().nav).toEqual({ kind: "tag", name: "One" });
-  expect(router.history.location.pathname).toBe("/");
+  expect(window.pond.query).toHaveBeenCalledTimes(callsBeforeOpen);
+  expect(currentLocation(router).pathname).toBe("/tags/One");
   expect(getViewState().query).toEqual(EMPTY_QUERY);
-});
-
-it("clamps a long source description behind Read More and sizes the source icon", async () => {
-  const scroll = vi
-    .spyOn(HTMLParagraphElement.prototype, "scrollHeight", "get")
-    .mockReturnValue(400);
-  await act(async () => root.render(<SaveInspector saveId="a" />));
-
-  const card = host.querySelector('[aria-label="Source"]');
-  const body = [...(card?.querySelectorAll("p") ?? [])].find(
-    (paragraph) => paragraph.textContent === "Captured page description",
-  );
-  const more = [...(card?.querySelectorAll("button") ?? [])].find(
-    (button) => button.textContent === "Read More",
-  );
-  expect(body?.hasAttribute("data-clamped")).toBe(true);
-  expect(card?.querySelector("footer svg")?.getAttribute("width")).toBe("14");
-
-  await act(async () => more?.click());
-
-  expect(body?.hasAttribute("data-clamped")).toBe(false);
-  expect(card?.textContent).not.toContain("Read More");
-  scroll.mockRestore();
 });

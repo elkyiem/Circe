@@ -1,9 +1,7 @@
 import { DEFAULT_PREFS } from "@pond/schema";
 import { expect, it } from "vitest";
-import {
-  type EnrichmentTaskRow,
-  invalidateEnrichmentTask,
-} from "./enrichment-tasks";
+import { invalidateEnrichmentTask } from "./enrichment-tasks";
+import type { EnrichmentTaskRow } from "./enrichment-tasks";
 
 const row = (): EnrichmentTaskRow => ({
   id: "save",
@@ -17,10 +15,8 @@ const row = (): EnrichmentTaskRow => ({
 });
 it("acknowledges a rerun only after invalidation is durable and survives fresh reads", async () => {
   let stored = row();
-  let release = () => {};
-  const persistence = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const persisting = Promise.withResolvers<void>();
+  const persistence = Promise.withResolvers<void>();
   let acknowledged = false;
   const operation = invalidateEnrichmentTask(
     { kind: "caption", ids: ["save"] },
@@ -32,7 +28,8 @@ it("acknowledges a rerun only after invalidation is durable and survives fresh r
       },
       persist: async (id, patch) => {
         expect(id).toBe("save");
-        await persistence;
+        persisting.resolve();
+        await persistence.promise;
         stored = { ...stored, ...patch };
         return true;
       },
@@ -41,10 +38,10 @@ it("acknowledges a rerun only after invalidation is durable and survives fresh r
     acknowledged = true;
     return result;
   });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await persisting.promise;
   expect(acknowledged).toBe(false);
   expect(stored.captionModel).toBe("current");
-  release();
+  persistence.resolve();
   await expect(operation).resolves.toMatchObject({ ok: true, count: 1 });
   expect({ ...stored }.captionModel).toBe(null);
 });

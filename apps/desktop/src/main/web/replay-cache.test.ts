@@ -12,10 +12,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import { createReplayCache } from "./replay-cache";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true });
@@ -34,6 +34,10 @@ function deadProcess() {
     throw new Error("The finite PID fixture failed.");
   return child.pid;
 }
+let deadPid = 0;
+beforeAll(() => {
+  deadPid = deadProcess();
+});
 async function marked(directory: string, owner: string) {
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, "owner.json"), owner);
@@ -53,16 +57,23 @@ it("creates a private owned directory and removes it idempotently without touchi
   expect(JSON.parse(await readFile(join(owned, "owner.json"), "utf8"))).toEqual(
     { kind: "circe-replay", version: 1, pid: process.pid },
   );
-  if (process.platform !== "win32") {
-    expect((await stat(owned)).mode & 0o777).toBe(0o700);
-    expect((await stat(join(owned, "owner.json"))).mode & 0o777).toBe(0o600);
-  }
   await writeFile(join(owned, "source.warc.gz"), "private derivative");
   await cache.remove(owned);
   await cache.remove(owned);
   expect(await readdir(directory)).toEqual(["unrelated.txt"]);
   expect(await readFile(unrelated, "utf8")).toBe("another owner");
 });
+
+it.skipIf(process.platform === "win32")(
+  "creates its owned directory and marker with owner-only permissions",
+  async () => {
+    const cache = createReplayCache(await root());
+    const owned = await cache.create();
+    expect((await stat(owned)).mode & 0o777).toBe(0o700);
+    expect((await stat(join(owned, "owner.json"))).mode & 0o777).toBe(0o600);
+    await cache.remove(owned);
+  },
+);
 
 it("does not remove another live cache instance's directory even when its marker has the same PID", async () => {
   const directory = await root();
@@ -89,7 +100,7 @@ it("reaps only a proven dead owner and preserves a live owner and unrelated fold
   const unrelated = join(directory, "unrelated-library");
   await marked(
     stale,
-    JSON.stringify({ kind: "circe-replay", version: 1, pid: deadProcess() }),
+    JSON.stringify({ kind: "circe-replay", version: 1, pid: deadPid }),
   );
   await marked(
     live,
@@ -97,7 +108,7 @@ it("reaps only a proven dead owner and preserves a live owner and unrelated fold
   );
   await marked(
     unrelated,
-    JSON.stringify({ kind: "circe-replay", version: 1, pid: deadProcess() }),
+    JSON.stringify({ kind: "circe-replay", version: 1, pid: deadPid }),
   );
   const cache = createReplayCache(directory);
   const owned = await cache.create();
@@ -121,7 +132,7 @@ it.each([
   async (kind) => {
     const directory = await root();
     const unproven = join(directory, "replay-Qu12Et");
-    const pid = deadProcess();
+    const pid = deadPid;
     let marker = JSON.stringify({ kind: "circe-replay", version: 1, pid });
     if (kind === "malformed") marker = "not JSON";
     if (kind === "foreign-kind")
@@ -156,7 +167,7 @@ it.skipIf(process.platform === "win32")(
     const target = join(directory, "outside-owner");
     await marked(
       target,
-      JSON.stringify({ kind: "circe-replay", version: 1, pid: deadProcess() }),
+      JSON.stringify({ kind: "circe-replay", version: 1, pid: deadPid }),
     );
     const linkedDirectory = join(directory, "replay-Sy12Ln");
     await symlink(target, linkedDirectory);
@@ -166,7 +177,7 @@ it.skipIf(process.platform === "win32")(
     const stale = join(directory, "replay-St12Al");
     await marked(
       stale,
-      JSON.stringify({ kind: "circe-replay", version: 1, pid: deadProcess() }),
+      JSON.stringify({ kind: "circe-replay", version: 1, pid: deadPid }),
     );
     await symlink(target, join(stale, "linked-payload"));
     const cache = createReplayCache(directory);

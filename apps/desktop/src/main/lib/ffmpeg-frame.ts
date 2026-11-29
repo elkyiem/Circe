@@ -18,7 +18,7 @@ export interface ExtractedFrame {
 
 export interface ExtractedFrames {
   frames: Array<Omit<ExtractedFrame, "cleanup">>;
-  timestamps: number[];
+  timestamps: Array<number>;
   durationSec: number;
   cleanup: () => Promise<void>;
 }
@@ -26,8 +26,10 @@ export interface ExtractedFrames {
 export function sampleFrameTimestamps(
   durationSec: number,
   maxFrames: number,
-): number[] {
-  if (!Number.isFinite(durationSec) || durationSec <= 0) return [];
+): Array<number> {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    return [];
+  }
   const cap = Math.min(12, Math.max(3, Math.floor(maxFrames)));
   const count = Math.min(cap, Math.max(3, Math.ceil(durationSec / 30) + 2));
   return Array.from({ length: count }, (_, index) =>
@@ -38,8 +40,10 @@ export function sampleFrameTimestamps(
 export function embeddingFrameTimestamps(
   durationSec: number,
   maxFrames = 32,
-): number[] {
-  if (!Number.isFinite(durationSec) || durationSec <= 0) return [];
+): Array<number> {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    return [];
+  }
   const cappedDuration = Math.min(durationSec, 32);
   const count = Math.min(
     Math.max(1, Math.floor(maxFrames)),
@@ -77,9 +81,13 @@ export async function extractSampledFrames(
     log.debug("[pond ffmpeg-frame] binary unavailable, skipping", videoPath);
     return null;
   }
-  if (signal?.aborted) return null;
+  if (signal?.aborted) {
+    return null;
+  }
   const durationSec = await probeDuration(ffmpeg, videoPath, signal);
-  if (durationSec == null) return null;
+  if (durationSec === null) {
+    return null;
+  }
   const timestamps =
     strategy === "embedding"
       ? embeddingFrameTimestamps(durationSec, maxFrames)
@@ -96,8 +104,8 @@ export async function extractSampledFrames(
     if (outputDir) {
       try {
         await rm(outputDir, { recursive: true, force: true });
-      } catch (err) {
-        log.warn("[pond ffmpeg-frame] tmpdir cleanup failed", outputDir, err);
+      } catch (error) {
+        log.warn("[pond ffmpeg-frame] tmpdir cleanup failed", outputDir, error);
       }
     }
   };
@@ -180,8 +188,8 @@ export async function extractSampledFrames(
       durationSec: sampledDurationSec,
       cleanup,
     };
-  } catch (err) {
-    log.warn("[pond ffmpeg-frame] sample extraction error", videoPath, err);
+  } catch (error) {
+    log.warn("[pond ffmpeg-frame] sample extraction error", videoPath, error);
     await cleanup();
     return null;
   }
@@ -191,7 +199,7 @@ function jpegArgv(
   videoPath: string,
   outPath: string,
   seek: ["before" | "after", string],
-): string[] {
+): Array<string> {
   const head =
     seek[0] === "before"
       ? ["-ss", seek[1], "-i", videoPath]
@@ -214,7 +222,7 @@ function jpegArgv(
 
 async function extractJpeg(
   videoPath: string,
-  argvFor: (outPath: string) => string[],
+  argvFor: (outPath: string) => Array<string>,
 ): Promise<ExtractedFrame | null> {
   const { ffmpeg } = binariesAvailable();
   if (!ffmpeg) {
@@ -230,8 +238,8 @@ async function extractJpeg(
     if (outputDir) {
       try {
         await rm(outputDir, { recursive: true, force: true });
-      } catch (err) {
-        log.warn("[pond ffmpeg-frame] tmpdir cleanup failed", outputDir, err);
+      } catch (error) {
+        log.warn("[pond ffmpeg-frame] tmpdir cleanup failed", outputDir, error);
       }
     }
   };
@@ -275,11 +283,137 @@ async function extractJpeg(
       size,
       cleanup,
     };
-  } catch (err) {
-    log.warn("[pond ffmpeg-frame] unexpected error", videoPath, err);
+  } catch (error) {
+    log.warn("[pond ffmpeg-frame] unexpected error", videoPath, error);
     await cleanup();
     return null;
   }
+}
+
+export async function probeMediaDuration(path: string): Promise<number | null> {
+  const { ffmpeg } = binariesAvailable();
+  return ffmpeg ? probeDuration(ffmpeg, path) : null;
+}
+
+const GRAY_TIMEOUT_MS = 120_000;
+
+/** Decodes evenly spaced frames straight to tiny greyscale buffers over a pipe, so nothing touches disk. */
+export async function sampleGrayFrames(
+  videoPath: string,
+  options: {
+    windowSeconds: number;
+    count: number;
+    width: number;
+    height: number;
+  },
+): Promise<Array<Uint8Array> | null> {
+  const { ffmpeg } = binariesAvailable();
+  if (!ffmpeg) return null;
+  const { windowSeconds, count, width, height } = options;
+  if (!(windowSeconds > 0) || count < 1) return null;
+  const frameBytes = width * height;
+  const outcome = await runCapturingStdout(
+    ffmpeg,
+    [
+      "-nostdin",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-threads",
+      "1",
+      "-i",
+      videoPath,
+      "-t",
+      String(windowSeconds),
+      "-an",
+      "-sn",
+      "-dn",
+      "-vf",
+      `fps=${(count / windowSeconds).toFixed(6)},scale=${width}:${height}:flags=area,format=gray`,
+      "-frames:v",
+      String(count),
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "gray",
+      "pipe:1",
+    ],
+    GRAY_TIMEOUT_MS,
+    (count + 1) * frameBytes,
+  );
+  if (outcome.code !== 0) {
+    log.warn(
+      "[pond ffmpeg-frame] gray sampling failed",
+      outcome.code,
+      videoPath,
+      outcome.stderr.slice(-400),
+    );
+    return null;
+  }
+  const frames: Array<Uint8Array> = [];
+  for (
+    let offset = 0;
+    offset + frameBytes <= outcome.stdout.length && frames.length < count;
+    offset += frameBytes
+  ) {
+    frames.push(
+      Uint8Array.from(outcome.stdout.subarray(offset, offset + frameBytes)),
+    );
+  }
+  return frames;
+}
+
+function runCapturingStdout(
+  bin: string,
+  argv: Array<string>,
+  timeoutMs: number,
+  byteLimit: number,
+): Promise<ProcOutcome & { stdout: Buffer }> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, argv, {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const chunks: Array<Buffer> = [];
+    let bytes = 0;
+    let stderr = "";
+    let settled = false;
+    const finish = (code: number, note = "") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        code,
+        stderr: note ? `${stderr}\n${note}` : stderr,
+        stdout: Buffer.concat(chunks, Math.min(bytes, byteLimit)),
+      });
+    };
+    const kill = (code: number, note: string) => {
+      try {
+        killProcessTree(child, "SIGKILL");
+      } catch {
+        /** The process may already have exited. */
+      }
+      finish(code, note);
+    };
+    const timer = setTimeout(
+      () => kill(124, "[pond ffmpeg-frame] timeout"),
+      timeoutMs,
+    );
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (bytes + chunk.length > byteLimit) {
+        kill(125, "[pond ffmpeg-frame] output budget exceeded");
+        return;
+      }
+      bytes += chunk.length;
+      chunks.push(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-8000);
+    });
+    child.on("error", (err) => finish(-1, String(err)));
+    child.on("close", (code) => finish(code ?? -1));
+  });
 }
 
 async function probeDuration(
@@ -309,15 +443,16 @@ interface ProcOutcome {
 
 function runWithTimeout(
   bin: string,
-  argv: string[],
+  argv: Array<string>,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<ProcOutcome> {
-  if (signal?.aborted)
+  if (signal?.aborted) {
     return Promise.resolve({
       code: 130,
       stderr: "Frame extraction cancelled.",
     });
+  }
   return new Promise((resolve) => {
     const child = spawn(bin, argv, {
       stdio: ["ignore", "ignore", "pipe"],
@@ -329,7 +464,9 @@ function runWithTimeout(
       if (settled) return;
       try {
         killProcessTree(child, "SIGKILL");
-      } catch {}
+      } catch {
+        /** The process may already have exited. */
+      }
     };
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
@@ -340,7 +477,9 @@ function runWithTimeout(
       signal?.removeEventListener("abort", abort);
       try {
         killProcessTree(child, "SIGKILL");
-      } catch {}
+      } catch {
+        /** The process may already have exited. */
+      }
       resolve({ code: 124, stderr: `${stderr}\n[pond ffmpeg-frame] timeout` });
     }, timeoutMs);
 

@@ -1,6 +1,7 @@
 import { extname } from "node:path";
 import type { Save, SaveFile } from "@pond/schema/db";
-import { type RawJson, walkCaptureMedia } from "@pond/schema/raw";
+import { walkCaptureMedia } from "@pond/schema/raw";
+import type { RawJson } from "@pond/schema/raw";
 import {
   IMAGE_KIND,
   inferKindFromFilename,
@@ -8,24 +9,32 @@ import {
   VIDEO_KIND,
 } from "@shared/save-file-names";
 import { isAvatarUrl } from "@shared/tweet-card";
+import { session } from "electron";
 import log from "electron-log/main.js";
 import { fetchMediaBatch } from "../../../lib/blob";
-import type { TransferOptions } from "../../../lib/download-transfer";
+import type {
+  MediaFetcher,
+  TransferOptions,
+} from "../../../lib/download-transfer";
 import { probeImageDims, processImage } from "../../../lib/image-process";
 import { persistSave } from "../../persist-save";
 import { getImageDownloadPrefs, getVideoDownloadPrefs } from "../../prefs";
+import { browserUserAgent } from "../../refresh/harvest-window/constants";
 import { isGithubGeneratedOpenGraph } from "../../refresh/harvest/github/open-graph";
 import {
   ensureSaveThumbnail,
   repairMismatchedThumbnail,
 } from "../../save-thumbnail";
+import { partitionForIngest } from "../../sync/accounts";
 import { TerminalError, TransientError } from "../extractors/errors";
 import {
   QueueWorkerImageDimsSchema,
   QueueWorkerImageResultSchema,
 } from "../worker-contract";
 import { runQueueWorkerJob } from "../worker-host";
-import { readSave, type WriteFileArgs } from "./apply";
+import { readSave } from "./apply";
+import type { WriteFileArgs } from "./apply";
+import { fileSizeAfterMediaWrite } from "./media-file-size";
 import { fetchSourceIcon } from "./source-icon";
 
 interface FetchBlobsContext extends TransferOptions {
@@ -44,11 +53,11 @@ export async function runFetchBlobs(
 
   const icon =
     save.source === "web"
-      ? fetchSourceIcon(saveId, save).catch((err) => {
+      ? fetchSourceIcon(saveId, save).catch((cause: unknown) => {
           log.warn(
             "[pond pipeline:fetch-blobs] source icon failed",
             saveId,
-            err,
+            cause,
           );
         })
       : undefined;
@@ -87,24 +96,37 @@ async function fetchMissingMedia(
     ? imagePrefs.maxFileSizeMb * 1024 * 1024
     : null;
 
-  const results = await fetchMediaBatch(missing, { imageMaxBytes, ...ctx });
-  const settlement = settleMediaFetches(results, {
-    optionalGeneratedCard: save.source === "github",
-    finalAttempt:
-      ctx.attempt != null &&
-      ctx.maxAttempts != null &&
-      ctx.attempt >= ctx.maxAttempts,
+  const results = await fetchMediaBatch(missing, {
+    imageMaxBytes,
+    challengeFetcher: harvestSessionFetcher(save),
+    ...ctx,
   });
+  let settlement: MediaFetchSettlement;
+  try {
+    settlement = settleMediaFetches(results, {
+      optionalGeneratedCard: save.source === "github",
+      finalAttempt:
+        ctx.attempt !== undefined &&
+        ctx.maxAttempts !== undefined &&
+        ctx.attempt >= ctx.maxAttempts,
+    });
+  } catch (error) {
+    if (error instanceof TerminalError) {
+      await recordExhaustedMedia(saveId, exhaustedMediaUrls(results));
+    }
+    throw error;
+  }
   if (settlement.generatedCardMissed) {
     ctx.signal?.throwIfAborted();
+    await recordExhaustedMedia(saveId, unfetchedMediaUrls(results));
     try {
       const { runRenderTextCover } = await import("./render-text-cover");
       await runRenderTextCover(saveId, { imageFallback: true });
-    } catch (err) {
+    } catch (error) {
       log.warn(
         "[pond pipeline:fetch-blobs] text cover fallback failed",
         saveId,
-        err,
+        error,
       );
     }
     log.debug(
@@ -134,7 +156,7 @@ async function fetchMissingMedia(
       let dims: { width: number; height: number } | null = null;
       if (kind !== "video") {
         const processed =
-          ctx.leaseToken && ctx.cancellationFence != null
+          ctx.leaseToken && ctx.cancellationFence !== undefined
             ? QueueWorkerImageResultSchema.nullable().parse(
                 await runQueueWorkerJob(
                   {
@@ -164,7 +186,7 @@ async function fetchMissingMedia(
           }
         }
         dims ??=
-          ctx.leaseToken && ctx.cancellationFence != null
+          ctx.leaseToken && ctx.cancellationFence !== undefined
             ? QueueWorkerImageDimsSchema.nullable().parse(
                 await runQueueWorkerJob(
                   {
@@ -214,7 +236,13 @@ async function fetchMissingMedia(
   ctx.reportActivity?.({ phase: "saving" });
   await persistSave(
     saveId,
-    { fileSize: newFiles[0]?.bytes.byteLength ?? null },
+    {
+      fileSize: fileSizeAfterMediaWrite(
+        existingFiles,
+        newFiles,
+        replaceStale ? replaceKinds : [],
+      ),
+    },
     {
       actorReason: "pipeline:fetch-blobs",
       newFiles,
@@ -234,6 +262,57 @@ async function fetchMissingMedia(
       `fetch-blobs: ${transientMisses}/${missing.length} media still pending`,
     );
   }
+  await recordExhaustedMedia(saveId, exhaustedMediaUrls(results));
+}
+
+/** A retry re-fetches every missing url, so only a settled task can call a miss final. */
+export function exhaustedMediaUrls(results: MediaBatchResults): Array<string> {
+  return results
+    .filter((result) => !result.file && result.miss !== "transient")
+    .map((result) => result.url);
+}
+
+/** The generated-card fallback fires on the final attempt, so even a transient-looking miss is exhausted there. */
+export function unfetchedMediaUrls(results: MediaBatchResults): Array<string> {
+  return results.filter((result) => !result.file).map((result) => result.url);
+}
+
+/** Once the task settles, missing files are indistinguishable from a medialess post unless the capture records that the download gave up. */
+async function recordExhaustedMedia(
+  saveId: string,
+  urls: Array<string>,
+): Promise<void> {
+  if (urls.length === 0) return;
+  try {
+    const save = await readSave(saveId);
+    if (!save?.rawJson?.capture) return;
+    const rawJson = structuredClone(save.rawJson);
+    rawJson.capture.extras = {
+      ...rawJson.capture.extras,
+      mediaFetchExhausted: { at: new Date().toISOString(), urls },
+    };
+    await persistSave(
+      saveId,
+      { rawJson },
+      { actorReason: "pipeline:fetch-blobs:media-exhausted" },
+    );
+  } catch (error) {
+    log.warn(
+      "[pond pipeline:fetch-blobs] could not record exhausted media",
+      saveId,
+      error,
+    );
+  }
+}
+
+/** The harvest window passes a site's bot challenge in this partition, so its cookies and user agent let the media request through. */
+function harvestSessionFetcher(save: Save): MediaFetcher {
+  return async (url, init) => {
+    const partition = await partitionForIngest(save.source, save.accountId);
+    const headers = new Headers(init.headers);
+    headers.set("user-agent", browserUserAgent());
+    return session.fromPartition(partition).fetch(url, { ...init, headers });
+  };
 }
 
 type MediaBatchResults = Awaited<ReturnType<typeof fetchMediaBatch>>;
@@ -266,6 +345,14 @@ export function requireFetchedMedia(
   if (oversized > 0) {
     throw new TerminalError(
       `fetch-blobs: ${oversized}/${requestedCount} media exceed the download size limit`,
+    );
+  }
+  const challenged = results.filter(
+    (result) => result.miss === "challenged",
+  ).length;
+  if (challenged > 0) {
+    throw new TerminalError(
+      `fetch-blobs: ${challenged}/${requestedCount} media blocked by bot protection`,
     );
   }
   throw new TerminalError(
@@ -307,9 +394,8 @@ export function settleMediaFetches(
         generatedCardMissed: false,
       };
     }
-    const transientMisses = generated.filter(
-      (result) => result.miss === "transient",
-    ).length;
+    /* GitHub renders these cards on demand, so any miss is a generation or rate-limit window rather than evidence the card is gone for good. */
+    const transientMisses = generated.filter((result) => !result.file).length;
     if (transientMisses > 0 && opts.finalAttempt !== true) {
       return { fetched: [], transientMisses, generatedCardMissed: false };
     }
@@ -334,15 +420,16 @@ function fetchedFiles(
 export function collectMediaUrls(
   rawJson: RawJson | null,
   opts: { includeVideo: boolean },
-): string[] {
-  const out: string[] = [];
+): Array<string> {
+  const out: Array<string> = [];
   const seen = new Set<string>();
   for (const m of walkCaptureMedia(rawJson?.capture)) {
     if (
       m.type === "video" &&
       (!opts.includeVideo || !hasDirectVideoExtension(m.url))
-    )
+    ) {
       continue;
+    }
     /* A harvest can store the author's avatar as tweet media; it is not part of the post, and a failed avatar fetch must not fail the save. */
     if (isAvatarUrl(m.url)) continue;
     if (seen.has(m.url)) continue;
@@ -366,10 +453,12 @@ function hasDirectVideoExtension(url: string): boolean {
 }
 
 function missingMediaUrls(
-  urls: string[],
+  urls: Array<string>,
   files: ReadonlyArray<SaveFile>,
-): string[] {
-  if (urls.length === 0) return [];
+): Array<string> {
+  if (urls.length === 0) {
+    return [];
+  }
   const mediaFiles = files.filter(
     (f) =>
       isOriginalImageKind(f.kind) ||
@@ -377,9 +466,13 @@ function missingMediaUrls(
       inferKindFromFilename(f.path) === VIDEO_KIND,
   );
   const mapped = new Set(
-    mediaFiles
-      .map((f) => f.sourceUrl)
-      .filter((u): u is string => u != null && u.length > 0),
+    mediaFiles.flatMap((f) =>
+      f.sourceUrl !== null &&
+      f.sourceUrl !== undefined &&
+      f.sourceUrl.length > 0
+        ? [f.sourceUrl]
+        : [],
+    ),
   );
   if (mapped.size > 0) {
     return urls.filter((u) => !mapped.has(u));

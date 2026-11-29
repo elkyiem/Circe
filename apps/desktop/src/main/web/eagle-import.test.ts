@@ -7,7 +7,7 @@ import type { QueryResult } from "../../shared/query-contracts";
 import { createWebEagleImport } from "./eagle-import";
 import { createWebUploads } from "./uploads";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true });
@@ -55,7 +55,7 @@ async function fixture() {
 it("assembles exact nested names and bytes, reports native progress, and removes only its private tree", async () => {
   const test = await fixture();
   const progressId = randomUUID();
-  const progress: string[] = [];
+  const progress: Array<string> = [];
   let directory = "";
   const run = createWebEagleImport({
     ...test,
@@ -81,8 +81,6 @@ it("assembles exact nested names and bytes, reports native progress, and removes
           ),
         ).id,
       ).toBe("item");
-      if (process.platform !== "win32")
-        expect((await stat(directory)).mode & 0o777).toBe(0o700);
       report({
         id: progressId,
         processed: 1,
@@ -106,6 +104,26 @@ it("assembles exact nested names and bytes, reports native progress, and removes
   );
   expect(await readFile(original.path, "utf8")).toBe("original bytes");
 });
+
+it.skipIf(process.platform === "win32")(
+  "assembles the private Eagle tree with owner-only permissions",
+  async () => {
+    const test = await fixture();
+    let mode = 0;
+    const run = createWebEagleImport({
+      ...test,
+      progress() {},
+      importLibrary: async (params) => {
+        mode = (await stat(params.path)).mode & 0o777;
+        return success;
+      },
+    });
+    await expect(run({ files: test.files }, "library")).resolves.toEqual(
+      success,
+    );
+    expect(mode).toBe(0o700);
+  },
+);
 
 it("rejects traversal, mixed roots, duplicate names and foreign Library tickets before native import", async () => {
   const test = await fixture();

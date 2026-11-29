@@ -9,36 +9,29 @@ import {
 import { sourceLabel } from "@pond/schema/sources";
 import { Button, Keyboard, Tooltip } from "@pond/ui";
 import type { QueueSourceGate } from "@shared/queue-contracts";
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import type { z } from "zod";
-import {
-  DownloadsCompletedHidden,
-  DownloadsEmpty,
-} from "@/features/downloads/components/empty";
+import { DownloadsCompletedHidden } from "@/features/downloads/components/empty";
+import { DownloadsIntro } from "@/features/downloads/components/intro";
 import {
   canTrashDownload,
   clearUnfinishedDownloads,
 } from "@/features/downloads/components/lib/actions";
 import { useLiveDownloadHydration } from "@/features/downloads/hooks/use-live-download-hydration";
+import { usePipelinePause } from "@/features/downloads/hooks/use-pipeline-pause";
 import {
   downloadFiltersActive,
   downloadRowSource,
-  type HistoryCursor,
   HistoryPageSchema,
   historyToDownloadRow,
   matchesDownloadFilters,
-  PipelineStatusSchema,
   projectLiveDownloads,
   STATUS_FILTER_OPTIONS,
-  type StatusFilter,
   showsCompletedDownloads,
-  statusFeed,
+} from "@/features/downloads/lib/status-feed";
+import type {
+  HistoryCursor,
+  StatusFilter,
 } from "@/features/downloads/lib/status-feed";
 import { downloadDialog } from "@/features/downloads/state/download-dialog";
 import {
@@ -46,6 +39,7 @@ import {
   useDownloadsFilters,
 } from "@/features/downloads/state/downloads-filters";
 import { downloadsSelection } from "@/features/downloads/state/downloads-selection";
+import { useCommandContext } from "@/features/library";
 import { useSaves } from "@/features/saves/pool";
 import { MatchesEmpty } from "@/shared/components/matches-empty";
 import { SearchChrome } from "@/shared/components/search-chrome";
@@ -58,23 +52,19 @@ import { uniqueFilterOptions } from "@/shared/components/table-filters/chip-labe
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
 import { useDownloadActivity } from "../../hooks/use-download-activity";
 import { useSourceGates } from "../../hooks/use-source-gates";
-import { TransferJobsPanel } from "../transfers";
+import { transferActive, transferToDownloadRow } from "../../lib/transfer-rows";
+import { buildDownloadMenuItems } from "./context-menu";
 import { DownloadOptionsMenu } from "./options";
 import { DownloadSelectionBar } from "./selection-bar";
-import styles from "./styles.module.css";
+import { TRANSFER_JOBS_KEY } from "./transfer-menu";
 import { DownloadsView } from "./view";
+import styles from "./styles.module.css";
 
 const initialHistoryCursor: HistoryCursor = null;
-const NO_GATES: readonly QueueSourceGate[] = [];
-type PipelineStatus = z.infer<typeof PipelineStatusSchema>;
-
-function DownloadsMatchesEmpty({ onReset }: { onReset: () => void }) {
-  return <MatchesEmpty onReset={onReset} />;
-}
+const NO_GATES: ReadonlyArray<QueueSourceGate> = [];
 
 export function DownloadsPage() {
   const saves = useSaves();
-  const qc = useQueryClient();
   useLiveDownloadHydration();
   const filters = useDownloadsFilters();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -93,8 +83,18 @@ export function DownloadsPage() {
         }),
       ),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
-    refetchInterval: 5_000,
+    refetchInterval: 5000,
   });
+  const transferJobs = useQuery({
+    queryKey: TRANSFER_JOBS_KEY,
+    queryFn: () => window.pond.query("transferJobs.list", {}),
+    refetchInterval: (query) =>
+      query.state.data?.some(transferActive) ? 1000 : 5000,
+  });
+  const transfers = useMemo(
+    () => (transferJobs.data ?? []).map(transferToDownloadRow),
+    [transferJobs.data],
+  );
   const completed = useMemo(() => {
     const seen = new Set(live.map((row) => row.saveId));
     return (history.data?.pages ?? [])
@@ -111,13 +111,18 @@ export function DownloadsPage() {
     [filters],
   );
   const scopedLive = useMemo(
-    () => live.filter((row) => matchesDownloadFilters(row, statuslessFilters)),
-    [live, statuslessFilters],
+    () =>
+      [...transfers.filter((row) => row.live), ...live].filter((row) =>
+        matchesDownloadFilters(row, statuslessFilters),
+      ),
+    [transfers, live, statuslessFilters],
   );
   const scopedCompleted = useMemo(
     () =>
-      completed.filter((row) => matchesDownloadFilters(row, statuslessFilters)),
-    [completed, statuslessFilters],
+      [...transfers.filter((row) => !row.live), ...completed].filter((row) =>
+        matchesDownloadFilters(row, statuslessFilters),
+      ),
+    [transfers, completed, statuslessFilters],
   );
   const rows = useMemo(
     () => scopedLive.filter((row) => matchesDownloadFilters(row, filters)),
@@ -149,22 +154,26 @@ export function DownloadsPage() {
     );
   }, [rows, visibleCompleted]);
   useEffect(() => () => downloadsSelection.clear(), []);
+  const selectedCount = downloadsSelection.useSize();
+  useCommandContext(
+    "Selected Downloads",
+    selectedCount > 0
+      ? () => buildDownloadMenuItems(downloadsSelection.snapshot())
+      : null,
+  );
 
-  const pipeline = useQuery({
-    queryKey: ["pipeline.status"],
-    queryFn: async () =>
-      PipelineStatusSchema.parse(
-        await window.pond.query("pipeline.status", {}),
-      ),
-  });
-  const paused = pipeline.data?.paused === true;
+  const pause = usePipelinePause();
+  const paused = pause.paused;
   const tableFiltersActive = downloadFiltersActive(filters);
   const filtering = filters.q.trim() !== "" || tableFiltersActive;
   const showCompleted = showsCompletedDownloads(filters);
   const nothingVisible =
     rows.length === 0 && visibleCompleted.length === 0 && !history.isPending;
   const showPlaceEmpty =
-    live.length === 0 && completed.length === 0 && !filtering;
+    live.length === 0 &&
+    completed.length === 0 &&
+    transfers.length === 0 &&
+    !filtering;
   const showCompletedHidden =
     nothingVisible &&
     !showPlaceEmpty &&
@@ -173,19 +182,17 @@ export function DownloadsPage() {
   const showMatchesEmpty =
     nothingVisible && !showPlaceEmpty && !showCompletedHidden;
 
-  const pause = useMutation({
-    mutationFn: () => window.pond.pipelinePause(!paused),
-    onSuccess: (result) =>
-      qc.setQueryData<PipelineStatus>(["pipeline.status"], {
-        paused: result.paused,
-      }),
-    onError: () =>
-      statusFeed.error(
-        "Pause downloads",
-        "Couldn't change the queue. Try again.",
-      ),
-  });
   const clearUnfinished = useMutation({ mutationFn: clearUnfinishedDownloads });
+
+  if (
+    showPlaceEmpty &&
+    !history.isPending &&
+    !history.isError &&
+    transferJobs.isSuccess
+  ) {
+    return <DownloadsIntro />;
+  }
+
   const toolbar = (
     <SearchChrome.Root
       actions={
@@ -250,9 +257,9 @@ export function DownloadsPage() {
               icon
               size="sm"
               variant="ghost"
-              disabled={!pipeline.data || pause.isPending}
-              loading={pause.isPending}
-              onClick={() => pause.mutate()}
+              disabled={!pause.ready || pause.pending}
+              loading={pause.pending}
+              onClick={pause.toggle}
               aria-label={paused ? "Resume Queue" : "Pause Queue"}
             >
               {paused ? <IconMediaPlay /> : <IconMediaPause />}
@@ -271,23 +278,21 @@ export function DownloadsPage() {
             icon={<IconCircleCheck />}
             options={STATUS_FILTER_OPTIONS}
             selected={filters.statuses}
-            onChange={downloadsFilters.setStatuses}
+            onChange={(statuses) => downloadsFilters.setStatuses(statuses)}
           />
           <TableFilterChip
             name="Source"
             icon={<IconLink2 />}
             options={sourceOptions}
             selected={filters.sources}
-            onChange={downloadsFilters.setSources}
+            onChange={(sources) => downloadsFilters.setSources(sources)}
           />
         </TableFilterBar>
       }
     >
-      <SearchChrome.Input
+      <SearchChrome.Field
         value={filters.q}
         onChange={(e) => downloadsFilters.setQ(e.target.value)}
-        spellCheck={false}
-        placeholder="Search…"
         aria-label="Search Downloads"
         data-downloads-search=""
       />
@@ -309,7 +314,6 @@ export function DownloadsPage() {
           </Button>
         </p>
       ) : null}
-      <TransferJobsPanel search={filters.q} />
       <DownloadsView
         rows={rows}
         completed={visibleCompleted}
@@ -323,11 +327,7 @@ export function DownloadsPage() {
         onLoadMore={() => void history.fetchNextPage()}
         onRetryHistory={() => void history.refetch()}
         empty={
-          showPlaceEmpty ? (
-            <div className={styles.empty}>
-              <DownloadsEmpty />
-            </div>
-          ) : showCompletedHidden ? (
+          showPlaceEmpty ? null : showCompletedHidden ? (
             <div className={styles.empty}>
               <DownloadsCompletedHidden
                 onShowCompleted={() =>
@@ -339,7 +339,11 @@ export function DownloadsPage() {
             </div>
           ) : showMatchesEmpty ? (
             <div className={styles.empty}>
-              <DownloadsMatchesEmpty onReset={downloadsFilters.reset} />
+              <MatchesEmpty
+                query={filters.q}
+                filtered={tableFiltersActive}
+                onReset={() => downloadsFilters.reset()}
+              />
             </div>
           ) : null
         }

@@ -44,11 +44,7 @@ export function ConnectionVisual({ source, state }: ConnectionVisualProps) {
           className={styles.result}
           data-glow-origin={state === "connected" || undefined}
         >
-          {state === "connected" ? (
-            <IconCheck strokeWidth={2.5} />
-          ) : (
-            <IconXmark strokeWidth={2.5} />
-          )}
+          {state === "connected" ? <IconCheck /> : <IconXmark />}
         </span>
       ) : null}
     </div>

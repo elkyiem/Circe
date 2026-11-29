@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  type FileHandle,
   mkdir,
   open,
   readdir,
@@ -11,6 +10,7 @@ import {
   statfs,
   writeFile,
 } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { isPathInside } from "../lib/path-identity";
@@ -26,7 +26,7 @@ const Metadata = z.strictObject({
 
 export function visitingFilename(value: string) {
   const filename = basename(value.replaceAll("\\", "/"))
-    .replace(/\p{Cc}/gu, "_")
+    .replaceAll(/\p{Cc}/gu, "_")
     .slice(0, 200);
   if (!filename || filename === "." || filename === "..")
     throw new WebRequestError("Choose a file with a name.", 422);

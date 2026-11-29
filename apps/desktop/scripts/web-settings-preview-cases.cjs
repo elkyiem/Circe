@@ -9,19 +9,15 @@ const {
   rmSync,
   writeFileSync,
 } = require("node:fs");
-const {
-  basename,
-  dirname,
-  join,
-  relative,
-  resolve,
-  sep,
-} = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+const exactLabel = (title) =>
+  String.raw`node.getAttribute('aria-label')===${JSON.stringify(title)} || (node.getAttribute('aria-labelledby')||'').split(/\s+/).some(id=>document.getElementById(id)?.textContent.trim()===${JSON.stringify(title)})`;
 
 /** Only the existing host runs. Device zoom and owned fixtures are restored on every exit. */
 exports.verifyBrowserSettingsPreview =
@@ -39,7 +35,7 @@ exports.verifyBrowserSettingsPreview =
   }) {
     const recoveryOnly = process.argv.includes("--settings-preview-restore");
     const menuProbeOnly = process.argv.includes("--settings-menu-probe");
-    const recordPath = join(evidence, "settings-preview-restore.json");
+    const recordPath = nodePath.join(evidence, "settings-preview-restore.json");
     const saved = recoveryOnly ? json(recordPath) : null;
     assert.match(
       win.webContents.session.getStoragePath() ?? "",
@@ -48,8 +44,12 @@ exports.verifyBrowserSettingsPreview =
     );
     const original = saved?.original ?? (await query("library.info"));
     const originalId =
-      saved?.originalId ?? json(join(original.path, "metadata.json")).id;
-    assert.equal(json(join(original.path, "metadata.json")).id, originalId);
+      saved?.originalId ??
+      json(nodePath.join(original.path, "metadata.json")).id;
+    assert.equal(
+      json(nodePath.join(original.path, "metadata.json")).id,
+      originalId,
+    );
     const originalPrefs =
       saved?.originalPrefs ?? (await query("settings.getPrefs"));
     assert.equal(
@@ -69,13 +69,14 @@ exports.verifyBrowserSettingsPreview =
       1,
       "CSS zoom coordinates require an unzoomed test WebContents.",
     );
-    const parent = dirname(resolve(original.path));
+    const parent = nodePath.dirname(nodePath.resolve(original.path));
     const ownedName =
       saved?.ownedName ?? `Circe settings preview ${process.pid}-${Date.now()}`;
-    const ownedPath = saved?.ownedPath ?? join(parent, `${ownedName}.pond`);
+    const ownedPath =
+      saved?.ownedPath ?? nodePath.join(parent, `${ownedName}.pond`);
     const pointer = [
-      join(sandbox, "app-data/library-location.json"),
-      join(sandbox, "library-location.json"),
+      nodePath.join(sandbox, "app-data/library-location.json"),
+      nodePath.join(sandbox, "library-location.json"),
     ].find(existsSync);
     const record = saved ?? {
       original,
@@ -99,9 +100,9 @@ exports.verifyBrowserSettingsPreview =
       chmodSync(recordPath, 0o600);
     };
     saveRecord();
-    const deadline = Date.now() + 220000;
+    const deadline = Date.now() + 220_000;
     let restoring = false;
-    const until = async (read, label, timeout = 30000) => {
+    const until = async (read, label, timeout = 30_000) => {
       const end = restoring
         ? Date.now() + timeout
         : Math.min(deadline, Date.now() + timeout);
@@ -123,7 +124,7 @@ exports.verifyBrowserSettingsPreview =
       const label = `settings-preview-${ownedName.split(" ").at(-1)}-${name}`;
       await snapshot(label);
       for (const extension of ["png", "txt"])
-        chmodSync(join(evidence, `${label}.${extension}`), 0o600);
+        chmodSync(nodePath.join(evidence, `${label}.${extension}`), 0o600);
     };
     const headers = async () => {
       const cookies = await win.webContents.session.cookies.get({
@@ -134,7 +135,7 @@ exports.verifyBrowserSettingsPreview =
       const cookie = `iris_session=${cookies[0].value}`;
       const response = await fetch(`${origin}/web/session`, {
         headers: { cookie },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(15_000),
       });
       assert.equal(response.status, 200);
       return {
@@ -156,7 +157,7 @@ exports.verifyBrowserSettingsPreview =
         method: filename ? "PUT" : "POST",
         headers: requestHeaders,
         body: filename ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(30_000),
       });
       assert.equal(
         response.status,
@@ -171,13 +172,14 @@ exports.verifyBrowserSettingsPreview =
       let current = roots
         .filter(
           (entry) =>
-            resolve(path) === entry.path ||
-            resolve(path).startsWith(`${entry.path}${sep}`),
+            nodePath.resolve(path) === entry.path ||
+            nodePath.resolve(path).startsWith(`${entry.path}${nodePath.sep}`),
         )
         .sort((a, b) => b.path.length - a.path.length)[0];
       assert.ok(current);
-      for (const name of relative(current.path, resolve(path))
-        .split(sep)
+      for (const name of nodePath
+        .relative(current.path, nodePath.resolve(path))
+        .split(nodePath.sep)
         .filter(Boolean)) {
         current = (
           await api("locations", {
@@ -239,7 +241,7 @@ exports.verifyBrowserSettingsPreview =
         await until(
           async () => (await instance()) !== previous,
           "replacement host",
-          60000,
+          60_000,
         );
       await win.loadURL(origin);
       await until(
@@ -248,7 +250,7 @@ exports.verifyBrowserSettingsPreview =
             "Boolean(document.querySelector('#host-key-file,[data-slot=window],[data-library-search]'))",
           ),
         "login or app",
-        60000,
+        60_000,
       );
       if (await run("Boolean(document.querySelector('#host-key-file'))")) {
         let listener;
@@ -256,7 +258,7 @@ exports.verifyBrowserSettingsPreview =
         const opened = new Promise((resolveChooser, reject) => {
           timer = setTimeout(
             () => reject(new Error("Actual access-key chooser did not open.")),
-            15000,
+            15_000,
           );
           listener = (_event, method, params) => {
             if (method === "Page.fileChooserOpened") resolveChooser(params);
@@ -270,7 +272,7 @@ exports.verifyBrowserSettingsPreview =
           ]);
           await debuggerApi.sendCommand("DOM.setFileInputFiles", {
             backendNodeId: chosen.backendNodeId,
-            files: [join(sandbox, "web-access-key")],
+            files: [nodePath.join(sandbox, "web-access-key")],
           });
         } finally {
           clearTimeout(timer);
@@ -283,7 +285,7 @@ exports.verifyBrowserSettingsPreview =
             "Boolean(document.querySelector('[data-slot=window],[data-library-search]'))",
           ),
         "authenticated app",
-        60000,
+        60_000,
       );
       await refreshSession({ allowLibraryChange: true });
       return query("library.info");
@@ -296,7 +298,7 @@ exports.verifyBrowserSettingsPreview =
       if (name === "library.createAt") {
         const stat = lstatSync(ownedPath);
         assert.equal(stat.isDirectory() && !stat.isSymbolicLink(), true);
-        record.ownedId = json(join(ownedPath, "metadata.json")).id;
+        record.ownedId = json(nodePath.join(ownedPath, "metadata.json")).id;
         record.ownedIdentity = { dev: stat.dev, ino: stat.ino };
         assert.notEqual(record.ownedId, originalId);
         saveRecord();
@@ -312,7 +314,10 @@ exports.verifyBrowserSettingsPreview =
     const assertOwned = async () => {
       assert.equal((await query("library.info")).path, ownedPath);
       assert.ok(record.ownedId);
-      assert.equal(json(join(ownedPath, "metadata.json")).id, record.ownedId);
+      assert.equal(
+        json(nodePath.join(ownedPath, "metadata.json")).id,
+        record.ownedId,
+      );
       assert.notEqual(record.ownedId, originalId);
     };
     const removeUpload = async () => {
@@ -323,7 +328,7 @@ exports.verifyBrowserSettingsPreview =
         {
           method: "DELETE",
           headers: await headers(),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(15_000),
         },
       );
       assert.equal(response.status, 200);
@@ -340,8 +345,6 @@ exports.verifyBrowserSettingsPreview =
       );
       return '[data-settings-preview-control="target"]';
     };
-    const exactLabel = (title) =>
-      String.raw`node.getAttribute('aria-label')===${JSON.stringify(title)} || (node.getAttribute('aria-labelledby')||'').split(/\s+/).some(id=>document.getElementById(id)?.textContent.trim()===${JSON.stringify(title)})`;
     const press = async (keyCode) => {
       for (const type of ["keyDown", "keyUp"])
         win.webContents.sendInputEvent({ type, keyCode });
@@ -1370,17 +1373,23 @@ exports.verifyBrowserSettingsPreview =
         );
         const current = await query("library.info");
         assert.deepEqual(current, original);
-        assert.equal(json(join(current.path, "metadata.json")).id, originalId);
+        assert.equal(
+          json(nodePath.join(current.path, "metadata.json")).id,
+          originalId,
+        );
         assert.deepEqual(await query("settings.getPrefs"), originalPrefs);
         if (pointer) assert.equal(json(pointer).path, original.path);
         record.restored = true;
         saveRecord();
-        assert.equal(dirname(ownedPath), parent);
+        assert.equal(nodePath.dirname(ownedPath), parent);
         assert.match(
-          basename(ownedPath),
+          nodePath.basename(ownedPath),
           /^Circe settings preview \d+-\d+\.pond$/,
         );
-        assert.notEqual(realpathSync(original.path), resolve(ownedPath));
+        assert.notEqual(
+          realpathSync(original.path),
+          nodePath.resolve(ownedPath),
+        );
         if (existsSync(ownedPath)) {
           const stat = lstatSync(ownedPath);
           assert.ok(record.ownedIdentity);
@@ -1388,7 +1397,7 @@ exports.verifyBrowserSettingsPreview =
           assert.equal(stat.dev, record.ownedIdentity.dev);
           assert.equal(stat.ino, record.ownedIdentity.ino);
           assert.equal(
-            json(join(ownedPath, "metadata.json")).id,
+            json(nodePath.join(ownedPath, "metadata.json")).id,
             record.ownedId,
           );
           await query("library.recent.remove", { path: ownedPath });

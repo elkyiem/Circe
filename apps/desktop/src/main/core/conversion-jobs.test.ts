@@ -8,9 +8,9 @@ it("cancels and drains export and compression work before returning from shutdow
   let count = 0;
   const stop = async (signal: AbortSignal) => {
     if (++count === 2) began.resolve();
-    await new Promise<void>((resolve) =>
-      signal.addEventListener("abort", () => resolve(), { once: true }),
-    );
+    await new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
     await cleanup.promise;
     throw new Error("cancelled");
   };
@@ -25,6 +25,16 @@ it("cancels and drains export and compression work before returning from shutdow
       if (!signal) throw new Error("Missing cancellation signal");
       await stop(signal);
       return { changed: 0, skipped: 0, bytesBefore: 0, bytesAfter: 0 };
+    },
+    async compressVideos({ signal }) {
+      await stop(signal);
+      return {
+        changed: 0,
+        skipped: 0,
+        failed: 0,
+        bytesBefore: 0,
+        bytesAfter: 0,
+      };
     },
   });
   const exporting = jobs.start({
@@ -52,6 +62,43 @@ it("cancels and drains export and compression work before returning from shutdow
   expect(jobs.status(compressing.id)?.status).toBe("cancelled");
 });
 
+it("cancels and drains video compression before returning from shutdown", async () => {
+  const began = Promise.withResolvers<void>();
+  const cleanup = Promise.withResolvers<void>();
+  const jobs = createConversionJobs({
+    scope: () => "fixture",
+    resolve: async (id) => id,
+    async convert() {
+      return "unused";
+    },
+    async compress() {
+      return { changed: 0, skipped: 0, bytesBefore: 0, bytesAfter: 0 };
+    },
+    async compressVideos({ signal }) {
+      began.resolve();
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      await cleanup.promise;
+      throw new Error("cancelled");
+    },
+  });
+  const compressing = jobs.startVideoCompression({
+    ids: ["c"],
+    quality: "balanced",
+  });
+  await began.promise;
+  let drained = false;
+  const draining = jobs.cancelAll().then(() => {
+    drained = true;
+  });
+  await Promise.resolve();
+  expect(drained).toBe(false);
+  cleanup.resolve();
+  await draining;
+  expect(jobs.status(compressing.id)?.status).toBe("cancelled");
+});
+
 const preset = ConversionPresetSchema.parse({
   id: "web",
   name: "Web",
@@ -60,7 +107,7 @@ const preset = ConversionPresetSchema.parse({
 it("cancels a running conversion and never starts the remaining selection", async () => {
   const began = Promise.withResolvers<void>();
   const finished = Promise.withResolvers<void>();
-  const resolved: string[] = [];
+  const resolved: Array<string> = [];
   const jobs = createConversionJobs({
     scope: () => "fixture",
     async resolve(id) {
@@ -69,7 +116,7 @@ it("cancels a running conversion and never starts the remaining selection", asyn
     },
     async convert({ signal }) {
       began.resolve();
-      await new Promise<void>((_, reject) =>
+      await new Promise<void>((_, reject) => {
         signal.addEventListener(
           "abort",
           () => {
@@ -77,12 +124,21 @@ it("cancels a running conversion and never starts the remaining selection", asyn
             reject(new Error("Cancelled"));
           },
           { once: true },
-        ),
-      );
+        );
+      });
       return "unused";
     },
     async compress() {
       return { changed: 0, skipped: 0, bytesBefore: 0, bytesAfter: 0 };
+    },
+    async compressVideos() {
+      return {
+        changed: 0,
+        skipped: 0,
+        failed: 0,
+        bytesBefore: 0,
+        bytesAfter: 0,
+      };
     },
   });
   const job = jobs.start({
@@ -116,6 +172,15 @@ it("reports completed outputs separately from a failed file", async () => {
     },
     async compress() {
       return { changed: 0, skipped: 0, bytesBefore: 0, bytesAfter: 0 };
+    },
+    async compressVideos() {
+      return {
+        changed: 0,
+        skipped: 0,
+        failed: 0,
+        bytesBefore: 0,
+        bytesAfter: 0,
+      };
     },
   });
   const job = jobs.start({
@@ -151,8 +216,17 @@ it("reports transactional compression progress and byte savings", async () => {
       return {
         changed: 2,
         skipped: 0,
-        bytesBefore: 1_000,
+        bytesBefore: 1000,
         bytesAfter: 600,
+      };
+    },
+    async compressVideos() {
+      return {
+        changed: 0,
+        skipped: 0,
+        failed: 0,
+        bytesBefore: 0,
+        bytesAfter: 0,
       };
     },
   });
@@ -170,7 +244,52 @@ it("reports transactional compression progress and byte savings", async () => {
     completed: 2,
     total: 2,
     progress: 1,
-    bytesBefore: 1_000,
+    bytesBefore: 1000,
     bytesAfter: 600,
+  });
+});
+
+it("runs video compression as a compression job with its own savings", async () => {
+  const finished = Promise.withResolvers<void>();
+  const requested: Array<Array<string>> = [];
+  const jobs = createConversionJobs({
+    scope: () => "fixture",
+    async resolve(id) {
+      return id;
+    },
+    async convert({ source }) {
+      return source;
+    },
+    async compress() {
+      throw new Error("Image compression must not run for videos.");
+    },
+    async compressVideos({ ids, quality, onProgress }) {
+      requested.push([...ids, quality]);
+      onProgress?.(1, 1);
+      finished.resolve();
+      return {
+        changed: 1,
+        skipped: 0,
+        failed: 1,
+        bytesBefore: 10_000,
+        bytesAfter: 4000,
+      };
+    },
+  });
+  const job = jobs.startVideoCompression({
+    ids: ["a", "a"],
+    quality: "balanced",
+  });
+  await finished.promise;
+  await Promise.resolve();
+  expect(requested).toEqual([["a", "balanced"]]);
+  expect(jobs.status(job.id)).toMatchObject({
+    kind: "compression",
+    status: "complete",
+    total: 1,
+    changed: 1,
+    failed: 1,
+    bytesBefore: 10_000,
+    bytesAfter: 4000,
   });
 });

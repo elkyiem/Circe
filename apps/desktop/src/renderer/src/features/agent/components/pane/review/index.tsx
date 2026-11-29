@@ -1,20 +1,20 @@
-import { Button, Reveal, Swap } from "@pond/ui";
-import { Prompt } from "@pond/ui/prompt";
+import { Button } from "@pond/ui";
 import type { AssistantChange } from "@shared/assistant";
-import {
-  type ReviewPerform,
-  review,
-  useReview,
-} from "@/features/agent/state/review";
+import { review, useReview } from "@/features/agent/state/review";
+import type { ReviewPerform } from "@/features/agent/state/review";
 import { useFolders } from "@/features/library";
+import { cardKeys } from "../card-keys";
+import { QuestionCard } from "../question-card";
 import { useSourceCovers } from "../save-preview";
+import { Confirm } from "./confirm";
 import {
   isPurgeTrash,
+  proposalClauses,
   reviewOutcome,
   reviewQuestion,
   reviewSummary,
 } from "./lib";
-import { ChangeRow } from "./row";
+import { Proposal } from "./proposal";
 import styles from "./styles.module.css";
 
 function useFolderName() {
@@ -23,7 +23,7 @@ function useFolderName() {
     folders.find((folder) => folder.id === id)?.name ?? "Deleted Folder";
 }
 
-function useChangeCovers(changes: readonly AssistantChange[]) {
+function useChangeCovers(changes: ReadonlyArray<AssistantChange>) {
   useSourceCovers(changes.flatMap((change) => change.saveId || []));
 }
 
@@ -34,7 +34,7 @@ export function ChangeReview({
   perform,
 }: {
   messageId: string;
-  changes: AssistantChange[];
+  changes: Array<AssistantChange>;
   disabled?: boolean;
   perform?: ReviewPerform;
 }) {
@@ -42,9 +42,7 @@ export function ChangeReview({
   useChangeCovers(changes);
   const busy = disabled || working.length > 0;
   const purges = changes.filter(isPurgeTrash);
-  const rest = changes.filter(
-    (change) => !isPurgeTrash(change) || change.status !== "pending",
-  );
+  const rest = changes.filter((change) => !isPurgeTrash(change));
   return (
     <div className={styles.review}>
       {purges.map((change) => (
@@ -73,6 +71,7 @@ export function ChangeReview({
   );
 }
 
+/** The fish says what it will change, citing each Save, then asks you to approve it or say what to do instead. */
 function LibraryReview({
   messageId,
   changes,
@@ -80,68 +79,56 @@ function LibraryReview({
   perform,
 }: {
   messageId: string;
-  changes: AssistantChange[];
+  changes: Array<AssistantChange>;
   busy: boolean;
   perform?: ReviewPerform;
 }) {
   const folderName = useFolderName();
-  const { working } = useReview();
   const pending = changes.filter((change) => change.status === "pending");
-  const [first] = pending;
-  const title = first
-    ? reviewQuestion(pending.length)
-    : reviewOutcome(changes).text;
-  const summary = reviewSummary(first ? pending : changes);
-  const all = pending.length > 1;
+  const outcome = reviewOutcome(changes);
+  const undoable = changes.filter(
+    (change) => change.status === "applied" && change.undoable !== false,
+  );
+  const approve = () => void review.run(messageId, pending, "apply", perform);
   return (
-    <Prompt.Root aria-label={title}>
-      <Prompt.Body>
-        <Prompt.Title>
-          <Swap value={title}>{title}</Swap>
-        </Prompt.Title>
-        <Prompt.Description>
-          <Swap value={summary}>{summary}</Swap>
-        </Prompt.Description>
-        <ul className={styles.rows} data-closed={first ? undefined : true}>
-          {changes.map((change) => (
-            <ChangeRow
-              key={change.id}
-              change={change}
-              busy={busy}
-              working={working.includes(change.id)}
-              folderName={folderName}
-              onAction={(action) =>
-                void review.run(messageId, [change], action, perform)
-              }
-              actions={all}
-            />
-          ))}
-        </ul>
-      </Prompt.Body>
-      <Reveal visible={Boolean(first)} initial={false}>
-        <Prompt.Footer>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() =>
-              void review.run(messageId, pending, "dismiss", perform)
-            }
-          >
-            {all ? "Dismiss All" : "Dismiss"}
-          </Button>
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              void review.run(messageId, pending, "apply", perform)
-            }
-          >
-            {all ? "Apply All" : "Apply"}
-          </Button>
-        </Prompt.Footer>
-      </Reveal>
-    </Prompt.Root>
+    <div className={styles.library}>
+      <Proposal clauses={proposalClauses(changes, folderName)} />
+      {/* Enters on its own; a height reveal would clip the card's shadow. */}
+      {pending.length ? (
+        <Confirm
+          title={reviewQuestion(pending.length)}
+          description={reviewSummary(pending)}
+          busy={busy}
+          onApprove={approve}
+          onDismiss={() =>
+            void review.run(messageId, pending, "dismiss", perform)
+          }
+        />
+      ) : null}
+      {pending.length === 0 ? (
+        <QuestionCard.Summary
+          className={styles.card}
+          aria-label={outcome.text}
+          label={outcome.text}
+          detail={reviewSummary(changes)}
+          muted={outcome.tone === "muted"}
+          action={
+            undoable.length ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void review.run(messageId, undoable, "undo", perform)
+                }
+              >
+                Undo
+              </Button>
+            ) : null
+          }
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -156,26 +143,38 @@ function TrashPrompt({
   busy: boolean;
   perform?: ReviewPerform;
 }) {
+  const pending = change.status === "pending";
+  const emptied = change.status === "applied";
+  const act = (action: "apply" | "dismiss") =>
+    void review.run(messageId, [change], action, perform);
+  const onKeyDown = cardKeys(
+    pending && !busy
+      ? { submit: () => act("apply"), cancel: () => act("dismiss") }
+      : {},
+  );
+  if (!pending) {
+    return (
+      <QuestionCard.Summary
+        label={emptied ? "Emptied Trash" : "Kept Trash"}
+        detail={
+          emptied ? "Every Save in Trash was deleted" : "Nothing was deleted"
+        }
+        muted={!emptied}
+      />
+    );
+  }
   return (
-    <Prompt.Root
-      tone="destructive"
-      aria-label="Empty Trash?"
-      visible={change.status === "pending"}
-    >
-      <Prompt.Body>
-        <Prompt.Title>Empty Trash?</Prompt.Title>
-        <Prompt.Description>
-          Every Save in Trash is deleted for good. You can't undo this.
-        </Prompt.Description>
-      </Prompt.Body>
-      <Prompt.Footer>
+    <QuestionCard.Root aria-label="Empty Trash?" onKeyDown={onKeyDown}>
+      <QuestionCard.Header
+        title="Empty Trash?"
+        description="Every Save in Trash is deleted for good. You can't undo this."
+      />
+      <QuestionCard.Footer>
         <Button
           size="sm"
-          variant="ghost"
+          variant="secondary"
           disabled={busy}
-          onClick={() =>
-            void review.run(messageId, [change], "dismiss", perform)
-          }
+          onClick={() => act("dismiss")}
         >
           Keep Trash
         </Button>
@@ -183,11 +182,11 @@ function TrashPrompt({
           size="sm"
           variant="destructive"
           disabled={busy}
-          onClick={() => void review.run(messageId, [change], "apply", perform)}
+          onClick={() => act("apply")}
         >
           Empty Trash
         </Button>
-      </Prompt.Footer>
-    </Prompt.Root>
+      </QuestionCard.Footer>
+    </QuestionCard.Root>
   );
 }

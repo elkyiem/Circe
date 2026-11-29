@@ -70,7 +70,7 @@ export async function unzipWebDirectory(
                 result.bytesRead ? bytes.subarray(0, result.bytesRead) : null,
               );
             },
-            (cause) =>
+            (cause: unknown) =>
               this.destroy(
                 cause instanceof Error ? cause : new Error(String(cause)),
               ),
@@ -81,7 +81,7 @@ export async function unzipWebDirectory(
     close(callback: (error: Error | null) => void) {
       void file.close().then(
         () => callback(null),
-        (cause) =>
+        (cause: unknown) =>
           callback(cause instanceof Error ? cause : new Error(String(cause))),
       );
     }
@@ -116,7 +116,7 @@ export async function unzipWebDirectory(
     while (entry) {
       checkTransferCancellation();
       controller.signal.throwIfAborted();
-      if (++entries > 1000000)
+      if (++entries > 1_000_000)
         throw new WebRequestError("This package contains too many files.", 422);
       const name = entry.fileName;
       const target = resolve(directory, name.replaceAll("\\", "/"));
@@ -124,7 +124,7 @@ export async function unzipWebDirectory(
         isAbsolute(name) ||
         /^[A-Za-z]:/.test(name) ||
         !isPathInside(resolve(directory), target) ||
-        ((entry.externalFileAttributes >>> 16) & 0o170000) === 0o120000
+        ((entry.externalFileAttributes >>> 16) & 0o17_0000) === 0o12_0000
       )
         throw new WebRequestError("This package contains an unsafe path.", 422);
       if (name.endsWith("/"))
@@ -143,13 +143,11 @@ export async function unzipWebDirectory(
           );
         await mkdir(dirname(target), { recursive: true, mode: 0o700 });
         const current = entry;
-        const stream = await new Promise<import("node:stream").Readable>(
-          (resolveStream, reject) => {
-            zip.openReadStream(current, (error, opened) =>
-              error ? reject(error) : resolveStream(opened),
-            );
-          },
-        );
+        const stream = await new Promise<Readable>((resolveStream, reject) => {
+          zip.openReadStream(current, (error, opened) =>
+            error ? reject(error) : resolveStream(opened),
+          );
+        });
         let checkedAt = written;
         const limit = new Transform({
           transform(chunk: Buffer, _encoding, callback) {
@@ -179,7 +177,7 @@ export async function unzipWebDirectory(
             };
             void accept().then(
               () => callback(null, chunk),
-              (cause) =>
+              (cause: unknown) =>
                 callback(
                   cause instanceof Error ? cause : new Error(String(cause)),
                 ),
@@ -211,7 +209,7 @@ export async function unzipWebDirectory(
       );
   } finally {
     zip.close();
-    await file.close().catch((cause) => {
+    await file.close().catch((cause: unknown) => {
       failure ??= cause instanceof Error ? cause : new Error(String(cause));
     });
   }

@@ -79,6 +79,35 @@ starting another host. No dev or watch command belongs in E2E verification.
   clearing when its Save leaves the grid, card-capture design tokens, and the
   repair of links in posts synced from X (it needs signed-in Source Sync). Each
   has upstream unit tests.
+- Pond 2.8.3.1 additions (upstream `main` after the v2.8.3 tag) run as shared
+  scenarios (`e2e/upstream-2-8-cases.cjs`): Rules (create, test, preview, Save
+  search, rename, disable, duplicate, Apply to Existing Saves as one Undo step with
+  its activity, cancel), folder templates (save from a folder with subfolders,
+  duplicate, apply with fresh folder IDs, delete), Inbox Notifications (post, read,
+  snooze and return, resolve, delete), Fish sections and arrangement, Duplicates
+  (exact pair found, Keep Separate stored, index rebuild and status, a trashed match
+  restored by an explicit "restore" decision on re-import, Group Saves into one
+  gallery that trashes its members) with Storage insights (largest Saves and files,
+  attribution, duplicate bytes), clipboard import through staging and duplicate
+  review plus Copy Prompt, and Export Share Page (a folder with `index.html` on
+  desktop, one `Share Page.zip` download in the browser) with Share Links refusing
+  to publish without a Share Host. Source incoming tags and folders are now Rules
+  (`newSave` on the Watch), asserted after the Save settles. A UI tour screenshots
+  a folder's own route (`/folders/<id>` in the browser), an old Circé browser link
+  (`/?folder=<id>`) moving to that route, Settings › Rules and › Storage, and the
+  Sources intro (no Get Extension in the browser, which connects through the host).
+  The harness answers only the "Export Share Page" folder prompt, records Finder
+  reveals, and runs main with the development host's app path (`apps/desktop`) so
+  it finds `packages/share-page/dist`. Library Transfers are checked as rows in the
+  Downloads table (desktop folder-rules smoke) and in Settings › Backups (2.3.1
+  parity). Not covered end to end: Share Links against a real Share Host, video
+  compression to HEVC (`conversion.compressVideos`), Regenerate in chat, Show in
+  Finder for exports (`transferJobs.reveal`, desktop-only and hidden in the
+  browser), LinkedIn Sources and other signed-in Sources, global quick capture, the
+  Finder Quick Action, the drag to file ring, trackpad haptics, the translucent
+  window, the MCP server and Claude Desktop install, hover-play and Quick Preview
+  gestures, and the card renderer. Each has upstream unit tests; the browser omits
+  the macOS-only ones.
 - Existing upstream parity scenarios cover carousel and batch splitting, media
   filename encoding, sensitivity overrides, video seeking, keyboard playback,
   arrow-key volume, click-to-pause, setting a carousel image as the thumbnail,

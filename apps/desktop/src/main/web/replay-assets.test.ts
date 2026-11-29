@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { replayAssets } from "./replay-assets";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 const entryKinds: Array<"worker" | "bootstrap"> = ["worker", "bootstrap"];
 afterEach(async () => {
   for (const root of roots.splice(0))

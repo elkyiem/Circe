@@ -4,7 +4,7 @@ const AnimationSchema = z.looseObject({ layers: z.array(z.json()) });
 
 /** Both transports export the same portable animation envelope. */
 export function parseLottieAnimation(source: Buffer) {
-  let parsed: z.infer<ReturnType<typeof z.json>>;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(source.toString("utf8"));
   } catch {

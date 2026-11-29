@@ -38,11 +38,13 @@ export function createAutoImportConfiguration(dependencies: {
             throw new AggregateError(
               [startupError, recoveryError, pauseError],
               "Could not start or restore the watched folder, and could not save its paused state.",
+              { cause: pauseError },
             );
           }
           throw new AggregateError(
             [startupError, recoveryError],
             "Could not start or restore the watched folder. Watching is paused; choose the folder again.",
+            { cause: recoveryError },
           );
         }
         throw startupError;

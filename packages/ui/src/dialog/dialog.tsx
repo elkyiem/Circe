@@ -1,6 +1,6 @@
 import { AlertDialog as Alert } from "@base-ui/react/alert-dialog";
 import { Dialog as Base } from "@base-ui/react/dialog";
-import { IconAlertQuestion, IconChevronLeft, IconXmark } from "@pond/icons";
+import { IconChevronLeft, IconCircleQuestion, IconXmark } from "@pond/icons";
 import { clsx as cn } from "clsx";
 import {
   AnimatePresence,
@@ -9,14 +9,8 @@ import {
   useReducedMotion,
 } from "motion/react";
 import {
-  type ComponentPropsWithoutRef,
-  type CSSProperties,
   createContext,
-  type Dispatch,
-  type ForwardedRef,
   forwardRef,
-  type ReactNode,
-  type SetStateAction,
   use,
   useCallback,
   useEffect,
@@ -25,12 +19,33 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button, type ButtonProps } from "../button";
+import type {
+  ComponentPropsWithoutRef,
+  CSSProperties,
+  Dispatch,
+  ForwardedRef,
+  ReactNode,
+  SetStateAction,
+} from "react";
+import { Button, ButtonDefaults } from "../button";
+import type { ButtonProps } from "../button";
+import { isHTMLElement } from "../dom";
 import { Tooltip } from "../tooltip";
 import { DialogPageContext, useDialogPage } from "./context";
 import styles from "./styles.module.css";
 
 const PAGE_EASE = [0.26, 0.08, 0.25, 1] as const;
+
+type PopupStyle = Base.Popup.Props["style"];
+
+/** Base UI also accepts a style callback, which the popup's size variables can't merge into. */
+function isStaticStyle(
+  style: PopupStyle,
+): style is Exclude<PopupStyle, (...args: never) => void> {
+  return typeof style !== "function";
+}
+
+const FOOTER_BUTTONS = { size: "xs" } as const;
 
 type PortalContainer = HTMLElement | null;
 
@@ -153,17 +168,24 @@ function Backdrop({ className, ...props }: Base.Backdrop.Props) {
 
 type PopupProps = Base.Popup.Props &
   (
-    | { pageId: string; depth: number; variant?: never }
-    | { pageId?: never; depth?: never; variant?: "card" | "media" }
+    | { pageId: string; depth: number; variant?: never; size?: never }
+    | {
+        pageId?: never;
+        depth?: never;
+        variant?: "card" | "media";
+        size?: "default" | "full";
+      }
   );
 
 function Popup(props: PopupProps) {
-  if (props.pageId !== undefined)
+  if (props.pageId !== undefined) {
     return <PagedPopup {...props} pageId={props.pageId} depth={props.depth} />;
+  }
   const {
     pageId: _pageId,
     depth: _depth,
     variant = "card",
+    size,
     className,
     ...rest
   } = props;
@@ -171,6 +193,7 @@ function Popup(props: PopupProps) {
     <Base.Popup
       className={cn(styles.popup, className)}
       data-variant={variant}
+      data-size={size === "full" ? "full" : undefined}
       {...rest}
     />
   );
@@ -219,7 +242,7 @@ function PagedPopup({
     "--width"?: string;
     "--height"?: string;
   } = {
-    ...style,
+    ...(isStaticStyle(style) ? style : undefined),
   };
   if (size) {
     popupStyle["--width"] = `${size.width}px`;
@@ -238,13 +261,13 @@ function PagedPopup({
   );
 }
 
-interface HeaderProps extends ComponentPropsWithoutRef<"header"> {}
+type HeaderProps = ComponentPropsWithoutRef<"header">;
 
 function Header({ className, ...props }: HeaderProps) {
   return <header className={cn(styles.header, className)} {...props} />;
 }
 
-interface PreviewProps extends ComponentPropsWithoutRef<"div"> {}
+type PreviewProps = ComponentPropsWithoutRef<"div">;
 
 /** Popup chrome without a dialog root, for inert specimens in docs and galleries. */
 function Preview({ className, ...props }: PreviewProps) {
@@ -258,14 +281,16 @@ function Preview({ className, ...props }: PreviewProps) {
 function Title({ className, children, ...props }: Base.Title.Props) {
   const page = use(DialogPageContext);
   const preview = use(DialogPreviewContext);
-  if (preview)
+  if (preview) {
     return <h2 className={cn(styles.title, className)}>{children}</h2>;
-  if (!page)
+  }
+  if (!page) {
     return (
       <Base.Title className={cn(styles.title, className)} {...props}>
         {children}
       </Base.Title>
     );
+  }
   const { pageId, reduceMotion } = page;
   return (
     <Base.Title className={cn(styles.title, className)} {...props}>
@@ -288,14 +313,15 @@ function Title({ className, children, ...props }: Base.Title.Props) {
   );
 }
 
-interface DescriptionProps extends ComponentPropsWithoutRef<"p"> {}
+type DescriptionProps = ComponentPropsWithoutRef<"p">;
 
 /** An exiting page keeps a plain paragraph so its unmount can't clear the incoming page's `aria-describedby`. */
 function Description({ className, ...props }: DescriptionProps) {
   const preview = use(DialogPreviewContext);
   const present = useIsPresent();
-  if (preview || !present)
+  if (preview || !present) {
     return <p className={cn(styles.description, className)} {...props} />;
+  }
   return (
     <Base.Description
       className={cn(styles.description, className)}
@@ -304,7 +330,7 @@ function Description({ className, ...props }: DescriptionProps) {
   );
 }
 
-interface ViewportProps extends ComponentPropsWithoutRef<"div"> {}
+type ViewportProps = ComponentPropsWithoutRef<"div">;
 
 function Viewport({ className, children, ...props }: ViewportProps) {
   const { pageId, deeper } = useDialogPage();
@@ -343,7 +369,7 @@ function Page({ children }: { children: React.ReactNode }) {
     const viewport = node.parentElement;
     const chrome = Array.from(viewport?.parentElement?.children ?? []).filter(
       (element): element is HTMLElement =>
-        element !== viewport && element instanceof HTMLElement,
+        element !== viewport && isHTMLElement(element),
     );
     const measure = () =>
       setSize(
@@ -400,7 +426,7 @@ function Action({ className, position = "start", ...props }: ActionProps) {
 function Back(props: ComponentPropsWithoutRef<"button">) {
   return (
     <Action aria-label="Back" {...props}>
-      <IconChevronLeft size={12} strokeWidth={2} />
+      <IconChevronLeft size={12} />
     </Action>
   );
 }
@@ -408,7 +434,7 @@ function Back(props: ComponentPropsWithoutRef<"button">) {
 function Help(props: ComponentPropsWithoutRef<"button">) {
   return (
     <Action aria-label="Help" {...props}>
-      <IconAlertQuestion size={12} strokeWidth={2} />
+      <IconCircleQuestion size={12} />
     </Action>
   );
 }
@@ -423,7 +449,7 @@ function Close(props: Base.Close.Props) {
           data-position="end"
           aria-label="Close"
         >
-          <IconXmark size={12} strokeWidth={2} />
+          <IconXmark size={12} />
         </button>
       }
       {...props}
@@ -461,7 +487,9 @@ function Footer({
       {...props}
     >
       {leading ? <div className={styles.leading}>{leading}</div> : null}
-      <div className={styles.actions}>{children}</div>
+      <div className={styles.actions}>
+        <ButtonDefaults value={FOOTER_BUTTONS}>{children}</ButtonDefaults>
+      </div>
     </div>
   );
 }

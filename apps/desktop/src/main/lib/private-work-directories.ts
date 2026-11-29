@@ -24,6 +24,16 @@ function processAlive(pid: number): boolean {
   }
 }
 
+async function removeOwned(directory: string) {
+  // Retain the ownership marker until payload cleanup finishes, including after a crash.
+  for (const name of await readdir(directory)) {
+    if (name !== "owner.json")
+      await rm(join(directory, name), { recursive: true, force: true });
+  }
+  await rm(join(directory, "owner.json"), { force: true });
+  await rmdir(directory);
+}
+
 /** Cache ownership is explicit; cleanup never traverses a Library or another live host's directory. */
 export function createPrivateWorkDirectories(
   root: string,
@@ -38,15 +48,6 @@ export function createPrivateWorkDirectories(
   });
   const owned = new Set<string>();
   let initialized: Promise<void> | null = null;
-  async function removeOwned(directory: string) {
-    // Retain the ownership marker until payload cleanup finishes, including after a crash.
-    for (const name of await readdir(directory)) {
-      if (name !== "owner.json")
-        await rm(join(directory, name), { recursive: true, force: true });
-    }
-    await rm(join(directory, "owner.json"), { force: true });
-    await rmdir(directory);
-  }
   async function initialize() {
     await mkdir(root, { recursive: true, mode: 0o700 });
     for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -70,9 +71,9 @@ export function createPrivateWorkDirectories(
   }
   return {
     async create() {
-      initialized ??= initialize().catch((error: Error) => {
+      initialized ??= initialize().catch((cause: unknown) => {
         initialized = null;
-        throw error;
+        throw cause;
       });
       await initialized;
       const directory = await mkdtemp(join(root, prefix));

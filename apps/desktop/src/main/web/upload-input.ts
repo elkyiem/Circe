@@ -17,8 +17,8 @@ export async function consumeWebUpload<T>(input: {
   } finally {
     await input.uploads
       .remove(input.token, input.library)
-      .catch((error: Error) =>
-        log.warn("[circe web] staged upload cleanup deferred", error),
+      .catch((cause: unknown) =>
+        log.warn("[circe web] staged upload cleanup deferred", cause),
       );
   }
 }

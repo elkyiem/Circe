@@ -52,7 +52,7 @@ async function main() {
   const tailscale = "/usr/local/bin/tailscale";
   const serve = spawnSync(tailscale, ["serve", "status", "--json"], {
     encoding: "utf8",
-    timeout: 10000,
+    timeout: 10_000,
   });
   if (serve.error) throw serve.error;
   assert.equal(
@@ -95,9 +95,10 @@ async function main() {
       await stat(destination);
       throw new Error(
         "Refusing to replace an app without a Circé launcher manifest",
+        { cause: error },
       );
-    } catch (missing) {
-      if (missing.code !== "ENOENT") throw missing;
+    } catch (error_) {
+      if (error_.code !== "ENOENT") throw error_;
     }
   }
   try {
@@ -189,7 +190,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+function fail(error) {
   console.error(error);
   process.exitCode = 1;
-});
+}
+
+main().catch(fail);

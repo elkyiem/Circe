@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 
 exports.verifyBrowserEditing = async function verifyBrowserEditing({
   win,
@@ -16,20 +16,25 @@ exports.verifyBrowserEditing = async function verifyBrowserEditing({
 }) {
   const proofs = [];
   const persisted = async (id, expected) => {
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       const save = await query("saves.get", { id });
       if (
         Object.entries(expected).every(([key, value]) => save?.[key] === value)
       )
         return save;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
     }
     assert.fail(`Note ${id} did not persist ${JSON.stringify(expected)}`);
   };
   if (afterRestart) {
     const saved = JSON.parse(
-      readFileSync(join(sandbox, "editing-verification-state.json"), "utf8"),
+      readFileSync(
+        nodePath.join(sandbox, "editing-verification-state.json"),
+        "utf8",
+      ),
     );
     assert.equal(saved.length, 2);
     for (const note of saved) {
@@ -126,9 +131,9 @@ exports.verifyBrowserEditing = async function verifyBrowserEditing({
     await win.webContents.insertText(body);
     await persisted(note.id, { title, description: body });
     await snapshot(`note-edited-${width}`);
-    const reloaded = new Promise((resolve) =>
-      win.webContents.once("did-finish-load", resolve),
-    );
+    const reloaded = new Promise((resolve) => {
+      win.webContents.once("did-finish-load", resolve);
+    });
     win.reload();
     await reloaded;
     await waitFor(
@@ -142,11 +147,11 @@ exports.verifyBrowserEditing = async function verifyBrowserEditing({
     proofs.push({ id: note.id, title, description: body, width });
   }
   writeFileSync(
-    join(sandbox, "editing-verification-state.json"),
+    nodePath.join(sandbox, "editing-verification-state.json"),
     JSON.stringify(proofs, null, 2),
   );
   writeFileSync(
-    join(evidence, "editing-results.json"),
+    nodePath.join(evidence, "editing-results.json"),
     JSON.stringify(proofs, null, 2),
   );
   console.log(

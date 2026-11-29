@@ -25,7 +25,8 @@ import { subscribeBroadcast } from "../lib/broadcast";
 import { resolveMainOut } from "../lib/resolve-preload";
 import { libraryId, libraryRoot } from "../paths";
 import { webAgentStream } from "./agent";
-import { createWebApp, type WebHost } from "./app";
+import { createWebApp } from "./app";
+import type { WebHost } from "./app";
 import { webAccessKey } from "./auth";
 import { runWebCommand, WebCommandSchema } from "./commands";
 import { webHostConfig } from "./config";
@@ -47,6 +48,16 @@ import { createReplayRoutes } from "./replay-routes";
 import { openStoredWebSessions } from "./session-storage";
 import { createWebVideo } from "./video";
 import { createWebWatchedFolder } from "./watched-folder";
+
+function historyState() {
+  return {
+    revision: undoRevision(),
+    canUndo: canUndo(),
+    canRedo: canRedo(),
+  };
+}
+
+export type RunningWebHost = Awaited<ReturnType<typeof startWebHost>>;
 
 export async function startWebHost() {
   const sandbox = process.env.POND_SANDBOX;
@@ -225,30 +236,24 @@ export async function startWebHost() {
       });
     },
     history: async (action) => {
-      const state = () => ({
-        revision: undoRevision(),
-        canUndo: canUndo(),
-        canRedo: canRedo(),
-      });
-      if (!action) return state();
+      if (!action) return historyState();
       if ("step" in action) {
         const outcome = await (action.kind === "undoStep"
           ? undoStep(action.step)
           : redoStep(action.step));
-        return { outcome, ...state() };
+        return { outcome, ...historyState() };
       }
       const result = await (action.kind === "undo"
         ? undoLatest(action.revision)
         : redoLatest(action.revision));
-      return { ...result, ...state() };
+      return { ...result, ...historyState() };
     },
     mutate: applyWebTransactions,
     command: async (input) =>
       new Response(
         stringifyWebValue(
-          await runWebCommand(
-            WebCommandSchema.parse(input),
-            extension.connectSource,
+          await runWebCommand(WebCommandSchema.parse(input), (source) =>
+            extension.connectSource(source),
           ),
         ),
         { headers: { "content-type": "application/json" } },
@@ -257,10 +262,11 @@ export async function startWebHost() {
     removeUpload: files.removeUpload,
     upload: async (request, filename, expected) =>
       Response.json(await files.upload(request, filename, expected)),
-    files: files.query,
-    download: files.download,
-    video: video.query,
-    preview: video.media,
+    files: (input, expected) => files.query(input, expected),
+    download: (request, id, expected) => files.download(request, id, expected),
+    video: (input, expected) => video.query(input, expected),
+    preview: (request, saveId, filename) =>
+      video.media(request, saveId, filename),
     subscribeStatus: (listener) =>
       subscribeBroadcast((channel, payload) => {
         const names = new Map<string, string>([
@@ -280,6 +286,8 @@ export async function startWebHost() {
           [IPC.agentFilter, "agent-filter"],
           [IPC.agentCite, "agent-cite"],
           [IPC.agentOverlay, "agent-overlay"],
+          [IPC.notifications, "notifications"],
+          [IPC.librarySwitch, "library-switch"],
         ]);
         const name = names.get(channel);
         if (name) listener({ name, data: stringifyWebValue(payload) });
@@ -297,8 +305,9 @@ export async function startWebHost() {
   const app = createWebApp(config);
   const server = serve({
     fetch: async (request, env) => {
+      let response: Response | Promise<Response>;
       try {
-        return (await replay.handle(request)) ?? app.fetch(request, env);
+        response = (await replay.handle(request)) ?? app.fetch(request, env);
       } catch (error) {
         log.warn("[circe] archive request failed", error);
         return new Response(
@@ -313,18 +322,19 @@ export async function startWebHost() {
           },
         );
       }
+      return response;
     },
     hostname: "127.0.0.1",
     port,
   });
-  server.once("close", extension.close);
+  server.once("close", () => extension.close());
   server.once(
     "close",
     () =>
       void replay
         .close()
-        .catch((error: Error) =>
-          log.warn("[circe] archive close failed", error),
+        .catch((cause: unknown) =>
+          log.warn("[circe] archive close failed", cause),
         ),
   );
   const unregisterTransfers = registerTransferDelivery(files.transferJobs);
@@ -335,7 +345,7 @@ export async function startWebHost() {
     await Promise.all([sessions.close(), replay.close()]);
   };
   server.once("close", () => {
-    void closeOwners().catch((cause) =>
+    void closeOwners().catch((cause: unknown) =>
       log.warn("[circe] web owner close failed", cause),
     );
   });

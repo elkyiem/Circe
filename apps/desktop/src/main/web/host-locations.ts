@@ -53,19 +53,19 @@ function locationIdentity(path: string): string | null {
     throw error;
   }
 }
+const scopeKey = (scope: HostLocationScope) =>
+  createHash("sha256")
+    .update(`${scope.library}\0${scope.session}`)
+    .digest("hex");
 /** Display paths confer no authority; only canonical, scoped selections cross into native operations. */
 export function createHostLocations(input: {
-  roots(): Promise<HostLocationRoot[]>;
+  roots(): Promise<Array<HostLocationRoot>>;
   now?: () => number;
 }) {
   const now = input.now ?? Date.now;
   const grants = new Map<string, LocationGrant>();
   const byPath = new Map<string, string>();
   const ttl = 10 * 60 * 1000;
-  const scopeKey = (scope: HostLocationScope) =>
-    createHash("sha256")
-      .update(`${scope.library}\0${scope.session}`)
-      .digest("hex");
   function prune() {
     for (const [token, grant] of grants)
       if (grant.expires <= now()) {
@@ -114,7 +114,7 @@ export function createHostLocations(input: {
     )
       return existing.entry;
     if (previous) grants.delete(previous);
-    if (grants.size >= 16384) throw new LocationGrantLimitError();
+    if (grants.size >= 16_384) throw new LocationGrantLimitError();
     const handle = randomUUID();
     const entry = {
       handle,
@@ -182,7 +182,7 @@ export function createHostLocations(input: {
       scope: HostLocationScope,
     ): Promise<HostLocationListing> {
       if (!request.handle) {
-        const entries: HostLocationEntry[] = [];
+        const entries: Array<HostLocationEntry> = [];
         const paths = new Set<string>();
         for (const root of await input.roots()) {
           try {
@@ -224,7 +224,7 @@ export function createHostLocations(input: {
               .includes(request.filter.toLocaleLowerCase()),
         )
         .sort((a, b) => a.localeCompare(b));
-      const entries: HostLocationEntry[] = [];
+      const entries: Array<HostLocationEntry> = [];
       for (const name of names.slice(request.offset, request.offset + 500)) {
         try {
           entries.push(
@@ -317,9 +317,14 @@ export function createHostLocations(input: {
       const copyMarker =
         purpose === "copy"
           ? await lstat(join(grant.path, "pond-backup-manifest.json")).catch(
-              (error: NodeJS.ErrnoException) => {
-                if (error.code === "ENOENT") return null;
-                throw error;
+              (cause: unknown) => {
+                if (
+                  cause instanceof Error &&
+                  "code" in cause &&
+                  cause.code === "ENOENT"
+                )
+                  return null;
+                throw cause;
               },
             )
           : null;

@@ -12,7 +12,6 @@ import {
 import { libraryEmptyKind } from "@/features/library/components/empty/kind";
 import { FolderBrowser } from "@/features/library/components/folder-browser";
 import { HoverPreview } from "@/features/library/components/hover-preview";
-import { InboxHeader } from "@/features/library/components/inbox-header";
 import { LibraryGrid } from "@/features/library/components/layouts/grid";
 import { LayoutSwitcher } from "@/features/library/components/layouts/switcher";
 import { useFolderDownloading } from "@/features/library/hooks/use-folder-downloading";
@@ -25,7 +24,6 @@ import { useFolders } from "@/features/library/state/folders";
 import { useLibraryNav } from "@/features/library/state/library-chrome";
 import { resetFilters } from "@/features/library/state/view-store";
 import {
-  clearSaveSelection,
   createSelectionReconciler,
   isLibraryBackgroundTarget,
   libraryViewContext,
@@ -36,11 +34,14 @@ import { resultNavigation } from "@/features/saves/navigation";
 import { useSavePaging } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
 import { MatchesEmpty } from "@/shared/components/matches-empty";
+import type { LibraryNav } from "@/shared/lib/library-nav";
 import { usePrefs } from "@/shared/state/prefs";
 import { buildEmptyGalleryMenu } from "./empty-gallery-menu";
 import { importFolderFor } from "./import-folder";
 
 const NO_SAVES: ReadonlyArray<Save> = [];
+
+const ALL: LibraryNav = { kind: "all" };
 
 function LibraryEmptyState({
   mode,
@@ -48,14 +49,16 @@ function LibraryEmptyState({
   folderId,
   hasActiveSearch,
   hasActiveFilter,
+  searchText,
   libraryTotal,
   downloading,
 }: {
   mode: ReturnType<typeof useLibraryState>["mode"];
-  navKind: ReturnType<typeof useLibraryNav>["kind"];
+  navKind: LibraryNav["kind"];
   folderId: string | undefined;
   hasActiveSearch: boolean;
   hasActiveFilter: boolean;
+  searchText: string;
   libraryTotal: number;
   downloading: number;
 }) {
@@ -66,27 +69,44 @@ function LibraryEmptyState({
     hasActiveFilter,
     libraryTotal,
   });
-  if (kind === "trash") return <TrashEmpty />;
-  if (kind === "folder")
+  if (kind === "trash") {
+    return <TrashEmpty />;
+  }
+  if (kind === "folder") {
     return <FolderEmpty folderId={folderId} downloading={downloading} />;
-  if (kind === "library") return <LibraryEmpty />;
-  if (kind === "uncategorized") return <UncategorizedEmpty />;
-  if (kind === "inbox") return <InboxEmpty />;
+  }
+  if (kind === "library") {
+    return <LibraryEmpty />;
+  }
+  if (kind === "uncategorized") {
+    return <UncategorizedEmpty />;
+  }
+  if (kind === "inbox") {
+    return <InboxEmpty />;
+  }
   if (kind === "section" && mode !== "library" && mode !== "trash") {
     return <LibrarySectionEmpty mode={mode} />;
   }
-  return <MatchesEmpty onReset={resetFilters} />;
+  return (
+    <MatchesEmpty
+      query={searchText}
+      filtered={hasActiveFilter}
+      onReset={resetFilters}
+    />
+  );
 }
 
 export function LibraryView() {
   const data = useLibraryState();
   const marquee = useRectangleSelection();
-  const nav = useLibraryNav();
+  const nav = useLibraryNav() ?? ALL;
   const folders = useFolders();
   const paging = useSavePaging();
   const [folderViews] = usePrefs("folderViews");
   const folderId = nav.kind === "folder" ? nav.id : null;
+  const reviewing = nav.kind === "inbox";
   const pinnedIds = data.paging.pinnedIds;
+  const { allIds: pagedAllIds, loadMore: loadMorePages } = data.paging;
   const sections = useMemo(
     () => splitPinned(data.filtered, pinnedIds),
     [data.filtered, pinnedIds],
@@ -106,14 +126,17 @@ export function LibraryView() {
     [data.filteredIds, lead, pinnedCount, sections.contents],
   );
   const allIds = useMemo(() => {
-    if (!collapsed) return data.paging.allIds;
+    if (!collapsed) {
+      return pagedAllIds;
+    }
     const hidden = new Set(pinnedIds);
     return async () =>
-      (await data.paging.allIds())?.filter((id) => !hidden.has(id)) ?? null;
-  }, [collapsed, data.paging.allIds, pinnedIds]);
+      (await pagedAllIds())?.filter((id) => !hidden.has(id)) ?? null;
+  }, [collapsed, pagedAllIds, pinnedIds]);
   const togglePinned = useCallback(() => {
-    if (folderId)
+    if (folderId) {
       void saveFolderPresentation(folderId, { pinnedCollapsed: !collapsed });
+    }
   }, [collapsed, folderId]);
   const actions = useCardActions(
     visibleIds,
@@ -132,12 +155,14 @@ export function LibraryView() {
     nav.kind === "folder" ? nav.id : null,
   );
   const onEndReached = useCallback(() => {
-    void data.paging.loadMore();
-  }, [data.paging.loadMore]);
+    void loadMorePages();
+  }, [loadMorePages]);
   // A new scope clears its page before the first answer arrives. Publishing
   // that empty list under the new key makes an open preview treat the Save as gone.
   const publishedKey = useRef<string | null>(null);
   const [reconcileSelection] = useState(createSelectionReconciler);
+
+  useEffect(() => () => resultNavigation.clearSource(), []);
 
   useEffect(() => {
     const key = data.paging.queryKey;
@@ -149,14 +174,17 @@ export function LibraryView() {
     if (unsettled) return;
     publishedKey.current = key;
     libraryViewContext.set(data.filteredIds, data.mode);
-    resultNavigation.setSource({
-      key,
-      total: data.paging.total - (collapsed ? pinnedCount : 0),
-      loadedIds: data.paging.loadedIds,
-      ids: visibleIds,
-      allIds,
-      loadMore: data.paging.loadMore,
-    });
+    /** Inbox review covers this grid and publishes its own queue, so the viewer steps through that instead. */
+    if (!reviewing) {
+      resultNavigation.setSource({
+        key,
+        total: data.paging.total - (collapsed ? pinnedCount : 0),
+        loadedIds: data.paging.loadedIds,
+        ids: visibleIds,
+        allIds,
+        loadMore: data.paging.loadMore,
+      });
+    }
     /** After setSource, so an open preview has already followed a departed Save to its neighbor. */
     reconcileSelection({
       key,
@@ -176,6 +204,7 @@ export function LibraryView() {
     data.paging.loadedIds,
     pinnedCount,
     reconcileSelection,
+    reviewing,
     visibleIds,
   ]);
 
@@ -186,19 +215,9 @@ export function LibraryView() {
     >
       <LibraryGrid.Root
         data-library-grid=""
-        onPointerDown={marquee.onPointerDown}
-        onMouseDown={(event) => {
-          if (event.defaultPrevented || event.button !== 0) return;
-          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-          if (!isLibraryBackgroundTarget(event.target)) return;
-          clearSaveSelection();
-        }}
         onDragOver={actions.onDragOver}
         onDrop={(e) => void actions.onDrop(e)}
       >
-        {nav.kind === "inbox" ? (
-          <InboxHeader snoozed={nav.snoozed ?? false} />
-        ) : null}
         {data.paging.error ? (
           <div role="alert">
             {data.paging.error}{" "}
@@ -223,6 +242,7 @@ export function LibraryView() {
             folderId={nav.kind === "folder" ? nav.id : undefined}
             hasActiveSearch={data.hasActiveSearch}
             hasActiveFilter={data.hasActiveFilter}
+            searchText={data.searchText}
             libraryTotal={paging.total}
             downloading={downloading}
           />

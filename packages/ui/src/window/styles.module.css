@@ -1,155 +1,253 @@
 .root {
   --window-inset: 16px;
   --window-chrome-start: 12px;
-  /* Traffic-light padding plus the four 28px titlebar controls. */
-  --window-left-min: calc(var(--window-chrome-start) + 28px * 4 + 2px * 3);
-  --window-right-width: 0px;
-  --window-left-width: var(--window-left-min);
-  --window-right-track: 352px;
+  /* Matches the left pane's content inset, so toolbar buttons end where panel header actions do. */
+  --window-chrome-end: var(--ds-space-md);
+  /* Matches the pane header's end padding, so the trailing toolbar buttons line up with header actions below. */
+  --window-chrome-trailing: var(--ds-space-md);
+  --window-bar-height: 44px;
+  --window-header-height: 44px;
   --window-left-track: 352px;
+  --window-right-track: 352px;
+  --window-rail-width: 0px;
   --window-background: var(--ds-background-primary);
+  --window-surface: var(--ds-background-primary);
   --window-edge-duration: var(--ds-duration-medium);
   --window-edge-easing: var(--ds-easing-decelerate);
+  --window-gutter: 0px;
+  --window-gutter-start: 0px;
 
   position: relative;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  grid-template-columns: auto 1fr auto;
-  grid-template-areas:
-    "top top top"
-    "left center right"
-    "bottom bottom bottom";
+  grid-template-rows: var(--window-bar-height) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
+  padding: 0 var(--window-gutter) var(--window-gutter)
+    var(--window-gutter-start);
   overflow: hidden;
   background: var(--window-background);
-  interpolate-size: allow-keywords;
-  transition:
-    --window-left-width var(--window-edge-duration) var(--window-edge-easing),
-    --window-right-width var(--window-edge-duration) var(--window-edge-easing);
 }
 
-.root[data-right-open] {
-  --window-right-width: var(--window-right-track);
+.root[data-surface="island"] {
+  --window-gutter: var(--ds-space-md);
+  /* The panes' border shifts the left column past the toolbar cell, so the toolbar insets less by the same width. */
+  --window-chrome-end: calc(var(--ds-space-md) - var(--ds-border-width));
+  /* The panes' border insets the header actions, so the trailing toolbar insets by the same width. */
+  --window-chrome-trailing: calc(var(--ds-space-md) + var(--ds-border-width));
+
+  &:not(:has(> .rail)) {
+    --window-gutter-start: var(--window-gutter);
+  }
 }
 
-.root[data-left-open] {
-  --window-left-width: var(--window-left-track);
+/* Fixed chrome before the panes, like a section rail, that stays put when the sidebar closes. */
+.rail {
+  display: grid;
+  grid-row: 2;
+  grid-column: 1;
+  min-height: 0;
 }
 
-/* Drawn on the root so the dividers cross the top row and run the full window height. */
-.root[data-left-open]::before,
-.root[data-right-open]::after {
-  position: absolute;
-  inset-block: 0;
-  z-index: 1;
-  width: 1px;
-  pointer-events: none;
-  content: "";
-  background: var(--ds-border-subtle);
-}
-
-.root[data-left-open]::before {
-  left: calc(var(--window-left-width) - 1px);
-}
-
-.root[data-right-open]::after {
-  right: calc(var(--window-right-width) - 1px);
-}
-
-.top {
-  z-index: 2;
-  grid-area: top;
-  flex-shrink: 0;
-  height: 0;
+/* The one container for sidebar, center and details, so a single clip shapes all three. */
+.panes {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    var(--window-left-width)
+    minmax(0, 1fr)
+    var(--window-right-width);
+  grid-row: 2;
+  grid-column: 2;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  background: transparent;
-  opacity: 0;
-  transition:
-    height var(--window-edge-duration) var(--window-edge-easing),
-    opacity var(--window-edge-duration) var(--window-edge-easing);
+  background: var(--window-surface);
+  border-top: var(--ds-border-width) solid var(--ds-border-subtle);
+}
+
+/* Every column lays out the same two rows, so headers and bodies line up across the panes. */
+.grid {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+
+  > * {
+    grid-row: 1 / -1;
+    grid-column: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+}
+
+.side {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  pointer-events: none;
+
+  &[data-open] {
+    pointer-events: auto;
+  }
+
+  /* Pinned to the divider, so opening pushes the column in with its edge. */
+  > .grid {
+    position: absolute;
+    inset-block: 0;
+  }
+
+  /* Rides the column edge, so the panes clip hides it once the column has closed. */
+  &::after {
+    position: absolute;
+    inset-block: 0;
+    z-index: 2;
+    width: var(--ds-border-width);
+    pointer-events: none;
+    content: "";
+    background: var(--ds-border-subtle);
+  }
+
+  &[data-slot="left"] {
+    grid-column: 1;
+
+    > .grid {
+      right: 0;
+      width: var(--window-left-track);
+    }
+
+    &::after {
+      right: 0;
+    }
+  }
+
+  &[data-slot="right"] {
+    grid-column: 3;
+
+    > .grid {
+      left: 0;
+      width: var(--window-right-track);
+    }
+
+    &::after {
+      left: 0;
+    }
+  }
+}
+
+/* Isolated so page layers with a z-index never paint over the column handles that straddle its edges. */
+.center {
+  position: relative;
+  grid-column: 2;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* The top row: a cell over the rail, then one cell per pane, each at least as wide as its controls. */
+.toolbar {
+  display: grid;
+  grid-template-columns:
+    var(--window-rail-width)
+    minmax(min-content, var(--window-left-width))
+    minmax(0, 1fr)
+    minmax(min-content, var(--window-right-width));
+  grid-row: 1;
+  grid-column: 1 / -1;
+  min-width: 0;
   -webkit-app-region: drag;
 }
 
-.top[data-open] {
-  height: auto;
-  overflow: visible;
-  opacity: 1;
-}
+/* The widths don't inherit, so each animation frame restyles these two rows instead of the whole window. */
+.toolbar,
+.panes {
+  --window-left-width: 0px;
+  --window-right-width: 0px;
 
-.left,
-.right {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  /* Clip the closed track so the absolute card cannot paint over Center. */
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.left {
-  grid-area: left;
-  width: var(--window-left-width);
-  min-width: var(--window-left-min);
-}
-
-.right {
-  grid-area: right;
-  width: var(--window-right-width);
-}
-
-.left[data-open],
-.right[data-open] {
-  overflow: visible;
-  pointer-events: auto;
-}
-
-.edge-content {
-  position: absolute;
-  inset-block: 0;
-  min-height: 0;
-  contain: layout;
-  opacity: 0;
   transition:
-    opacity var(--ds-duration-fast) var(--ds-easing-standard),
-    transform var(--ds-duration-snap) var(--ds-easing-decelerate);
+    --window-left-width var(--window-edge-duration) var(--window-edge-easing),
+    --window-right-width var(--window-edge-duration) var(--window-edge-easing);
+
+  .root[data-left-open] > & {
+    --window-left-width: var(--window-left-track);
+  }
+
+  .root[data-right-open] > & {
+    --window-right-width: var(--window-right-track);
+  }
+
+  .root:is([data-resizing], [data-instant]) > & {
+    transition: none;
+  }
 }
 
-.left > .edge-content {
-  left: 0;
-  width: var(--window-left-track);
-  min-width: var(--window-left-track);
-  transform: translateX(-6px);
+.root[data-surface="island"] > .panes {
+  border: var(--ds-border-width) solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-xl);
 }
 
-.right > .edge-content {
-  right: 0;
+.leading,
+.bar,
+.trailing {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+
+  > * {
+    -webkit-app-region: no-drag;
+  }
+}
+
+/* Clears the traffic lights that sit over the rail. */
+.leading {
+  grid-column: 2;
+  gap: var(--ds-space-md);
+  justify-content: space-between;
+  padding-inline: max(
+      0px,
+      var(--window-chrome-start) - var(--window-gutter-start) -
+        var(--window-rail-width)
+    )
+    var(--window-chrome-end);
+}
+
+.bar {
+  grid-column: 3;
+  gap: var(--ds-space-md);
+  padding-inline: var(--window-inset);
+}
+
+.trailing {
+  grid-column: 4;
+  gap: var(--ds-space-xs);
+  justify-content: flex-end;
+  padding-inline-end: var(--window-chrome-trailing);
+}
+
+.header {
   display: flex;
   flex-direction: column;
-  width: var(--window-right-track);
-  min-width: var(--window-right-track);
-  transform: translateX(6px);
+
+  /* A page that leaves the row empty gives its height back to the body. */
+  &:not(:has(:not(:empty))) {
+    display: none;
+  }
 }
 
-.left[data-open] > .edge-content,
-.right[data-open] > .edge-content {
-  opacity: 1;
-  transform: translateX(0);
-  transition-delay: var(--ds-duration-fast), 0ms;
-}
-
-.center {
+.body {
   position: relative;
   display: flex;
   flex-direction: column;
-  grid-area: center;
-  min-width: 0;
-  min-height: 0;
   overflow: hidden;
+}
+
+.grid > .header {
+  grid-row: 1;
+}
+
+.grid > .body {
+  grid-row: 2;
 }
 
 /* Straddles the column edge so the grab area is wider than the pill. */
@@ -158,10 +256,10 @@
   --pill-height: 28px;
 
   position: absolute;
-  top: 0;
+  top: var(--window-header-height);
+  bottom: 0;
   z-index: 3;
   width: var(--handle-hit);
-  height: 100%;
   touch-action: none;
   cursor: col-resize;
   -webkit-app-region: no-drag;
@@ -191,12 +289,13 @@
       background var(--ds-duration-fast) var(--ds-easing-standard);
   }
 
+  /* The divider sits inside the column edge, so center on its midline. */
   &[data-edge="left"] {
-    right: calc(var(--handle-hit) / -2);
+    right: calc(var(--handle-hit) / -2 + var(--ds-border-width) / 2);
   }
 
   &[data-edge="right"] {
-    left: calc(var(--handle-hit) / -2);
+    left: calc(var(--handle-hit) / -2 + var(--ds-border-width) / 2);
   }
 
   &:is(:hover, :focus-visible)::after,
@@ -218,40 +317,10 @@
     outline: none;
   }
 }
-.left[data-resizing],
-.right[data-resizing],
-.root[data-resizing],
-.root[data-resizing] .left,
-.root[data-resizing] .right,
-.root[data-instant],
-.root[data-instant] .edge-content {
-  transition: none;
-}
-
-.bottom {
-  grid-area: bottom;
-  height: 0;
-  padding-right: var(--window-inset);
-  padding-left: var(--window-inset);
-  overflow: hidden;
-  opacity: 0;
-  transition:
-    height var(--window-edge-duration) var(--window-edge-easing),
-    opacity var(--window-edge-duration) var(--window-edge-easing);
-}
-
-.bottom[data-open] {
-  height: auto;
-  opacity: 1;
-}
 
 @media (prefers-reduced-motion: reduce) {
-  .root,
-  .top,
-  .left,
-  .right,
-  .edge-content,
-  .bottom,
+  .toolbar,
+  .panes,
   .handle::after {
     transition: none;
   }

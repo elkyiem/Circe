@@ -1,12 +1,12 @@
 import { Button, DatePicker, Dialog, Field, Input } from "@pond/ui";
 import { useState } from "react";
 import { snoozeSaves } from "@/features/saves/lib/inbox-actions";
-import { snoozeOptions, snoozeUntil } from "@/features/saves/lib/snooze";
 import {
   closeSnoozeDialog,
   useSnoozeDialog,
 } from "@/features/saves/state/snooze-dialog";
 import { useRetainedDialogPayload } from "@/shared/hooks/use-retained-dialog-payload";
+import { snoozeOptions, snoozeUntil } from "@/shared/lib/snooze";
 import styles from "./styles.module.css";
 
 function localDay(time: number): string {
@@ -39,11 +39,12 @@ function SnoozeDialog({
   saveIds,
 }: {
   open: boolean;
-  saveIds: readonly string[];
+  saveIds: ReadonlyArray<string>;
 }) {
   const [day, setDay] = useState(defaultDay);
   const [time, setTime] = useState("09:00");
   const [presets] = useState(() => snoozeOptions());
+  const [today] = useState(() => localDay(Date.now()));
   const until = snoozeUntil(day, time);
 
   function snooze(at: number) {
@@ -87,7 +88,7 @@ function SnoozeDialog({
                 <Field.Label>Date</Field.Label>
                 <DatePicker
                   value={day}
-                  min={localDay(Date.now())}
+                  min={today}
                   onValueChange={setDay}
                   aria-label="Date"
                 />

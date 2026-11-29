@@ -14,12 +14,10 @@ import { useIncludeSubfolders } from "@/features/library/state/view-store";
 import {
   applyNavFilter,
   descendantFolderIds,
-  isSaveCollectionPath,
-  listPathForLocation,
-  parseMode,
   useRecents,
 } from "@/features/saves";
 import type { Save } from "@/features/saves/types";
+import { useOnCollection } from "./use-on-collection";
 
 export interface ViewScope {
   name: string;
@@ -28,7 +26,7 @@ export interface ViewScope {
   /** The same scope the Library grid queries, so the menu can search inside the view. */
   request: NonNullable<LibraryQueryRequest["scope"]>;
   /** The Saves from this list that the current view shows. */
-  pick: (saves: readonly Save[]) => Save[];
+  pick: (saves: ReadonlyArray<Save>) => Array<Save>;
 }
 
 /** The narrowed Library view you're on, if any, so its Saves can rank ahead of the rest. */
@@ -38,15 +36,15 @@ export function useViewScope(pathname: string): ViewScope | null {
   const memberships = useFolderMemberships();
   const includeSubfolders = useIncludeSubfolders();
   const recents = useRecents();
+  const onCollection = useOnCollection(pathname);
 
   return useMemo(() => {
-    if (!isSaveCollectionPath(pathname)) return null;
-    const mode = parseMode(listPathForLocation(pathname)) ?? "library";
-    const view = searchViewFor(mode, nav);
+    if (!onCollection || !nav) return null;
+    const view = searchViewFor(nav);
     if (view.kind === "library") return null;
     const name = searchViewName(view, folderRows);
     const base = { name, deleted: false };
-    const navPick = (saves: readonly Save[]) =>
+    const navPick = (saves: ReadonlyArray<Save>) =>
       applyNavFilter(saves, nav, memberships, folderRows, includeSubfolders);
     switch (view.kind) {
       case "trash":
@@ -94,5 +92,5 @@ export function useViewScope(pathname: string): ViewScope | null {
       case "uncategorized":
         return { ...base, request: { uncategorized: true }, pick: navPick };
     }
-  }, [pathname, nav, folderRows, memberships, includeSubfolders, recents]);
+  }, [onCollection, nav, folderRows, memberships, includeSubfolders, recents]);
 }

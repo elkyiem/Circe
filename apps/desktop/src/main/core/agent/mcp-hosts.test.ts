@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   hostSetupCommands,
+  isMcpInstallHost,
   MCP_HOST_CATALOG,
   mcpHostConfigPath,
   pondLaunchLine,
@@ -41,10 +42,10 @@ describe("mcp hosts", () => {
     const vscode = MCP_HOST_CATALOG.find((host) => host.id === "vscode");
     if (!claude || !vscode) throw new Error("Missing MCP host fixture");
     expect(mcpHostConfigPath(claude, "Win32")).toBe(
-      "%APPDATA%\\Claude\\claude_desktop_config.json",
+      String.raw`%APPDATA%\Claude\claude_desktop_config.json`,
     );
     expect(mcpHostConfigPath(vscode, "Win32")).toBe(
-      "%APPDATA%\\Code\\User\\mcp.json",
+      String.raw`%APPDATA%\Code\User\mcp.json`,
     );
   });
 
@@ -56,6 +57,27 @@ describe("mcp hosts", () => {
 
   it("serializes the Pond stdio snippet", () => {
     expect(pondMcpSnippet("/bin/pond", ["--mcp"]).json).toContain("--mcp");
+  });
+
+  it("builds an OpenCode setup command from the launch", () => {
+    const commands = hostSetupCommands(
+      "opencode",
+      "/Applications/Pond.app/Contents/MacOS/Pond",
+      ["--mcp"],
+    );
+    expect(commands[0]?.value).toBe(
+      "opencode mcp add pond -- /Applications/Pond.app/Contents/MacOS/Pond --mcp",
+    );
+    expect(commands[1]?.value).toBe("opencode mcp list");
+  });
+
+  it("serializes the OpenCode snippet with the launch inside the command array", () => {
+    const snippet = pondMcpSnippet("/bin/pond", ["--mcp"], "opencode");
+    expect(JSON.parse(snippet.json)).toEqual({
+      mcp: {
+        servers: { pond: { type: "local", command: ["/bin/pond", "--mcp"] } },
+      },
+    });
   });
 
   it("finds Pond in a client config by name or launch path", () => {
@@ -75,6 +97,12 @@ describe("mcp hosts", () => {
       configListsPond(JSON.stringify({ mcpServers: { linear: {} } })),
     ).toBe(false);
     expect(configListsPond("")).toBe(false);
+  });
+
+  it("installs Claude Desktop in one click", () => {
+    expect(isMcpInstallHost("claude-desktop")).toBe(true);
+    expect(isMcpInstallHost("cursor")).toBe(true);
+    expect(isMcpInstallHost("codex")).toBe(false);
   });
 });
 
@@ -114,11 +142,11 @@ it("uses the resident unpackaged Mac app, sandbox and keychain mode for snippets
 it("keeps a packaged native launch free of unpackaged app paths and sandbox mode", () => {
   expect(
     mcpLaunchDescriptor({
-      executable: "C:\\Pond\\Pond.exe",
+      executable: String.raw`C:\Pond\Pond.exe`,
       appPath: "ignored",
       packaged: true,
       platform: "win32",
       mockKeychain: false,
     }),
-  ).toEqual({ command: "C:\\Pond\\Pond.exe", args: ["--mcp"] });
+  ).toEqual({ command: String.raw`C:\Pond\Pond.exe`, args: ["--mcp"] });
 });

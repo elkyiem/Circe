@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { NewSave, Save, SaveFile, Source } from "@pond/schema/db";
+import type { NewSave, Save, SaveFile } from "@pond/schema/db";
 import type { RawJson } from "@pond/schema/raw";
 import { isVideoFile } from "@shared/media-index";
 import log from "electron-log/main.js";
@@ -9,16 +9,16 @@ import { buildFirstFramePoster } from "../../../lib/poster-from-frame";
 import {
   hasMediaDims,
   needsPosterRepair,
-  type PosterWrite,
+  posterAspectMismatch,
   posterFilename,
   posterRepairIndexes,
   remotePosterUrl,
   usesPlatformPoster,
+  platformPosterUrl,
   videoPosterSlots,
-  youtubeThumbnailUrl,
 } from "../../../lib/poster-policy";
+import type { PosterWrite } from "../../../lib/poster-policy";
 import { probeVideoDims } from "../../../lib/video-dims";
-import { youtubeShortPosterPlan } from "../../../lib/youtube-thumbnail";
 import { saveDir } from "../../../paths";
 import { persistSave } from "../../persist-save";
 import { ensureSaveThumbnail } from "../../save-thumbnail";
@@ -101,7 +101,7 @@ async function ensurePoster(
   const forcePlatform =
     Boolean(opts.forcePlatform) &&
     usesPlatformPoster(save.source) &&
-    youtubeThumbnailUrl(save.rawJson) != null;
+    platformPosterUrl(save.rawJson) !== null;
   if (!opts.force && !forcePlatform && !needsPosterRepair(files)) {
     log.debug(
       "[pond pipeline:ensure-poster] posters already satisfy policy",
@@ -116,7 +116,9 @@ async function ensurePoster(
       ? videos.map((_, index) => index)
       : posterRepairIndexes(files),
   );
-  const replacing = [...repairIndexes].some((index) => posters[index] != null);
+  const replacing = [...repairIndexes].some(
+    (index) => posters[index] !== undefined,
+  );
   const targets = replacing
     ? videos.map((video, index) => ({ video, index }))
     : [...repairIndexes].map((index) => ({
@@ -124,7 +126,8 @@ async function ensurePoster(
         index,
       }));
 
-  const newFiles: PosterWrite[] = [];
+  const newFiles: Array<PosterWrite> = [];
+  let wrote = false;
   for (const { video, index } of targets) {
     if (!video) continue;
     if (replacing && !repairIndexes.has(index)) {
@@ -135,23 +138,41 @@ async function ensurePoster(
       }
     }
 
-    const produced = await producePoster({
-      saveId,
-      video,
-      index,
-      source: save.source,
-      rawJson: save.rawJson,
-      worker: opts.worker,
-    });
-    if (!produced) {
-      throw new TransientError(
-        `ensure-poster: no poster produced for ${saveId}/${video.path}`,
-      );
+    const choice = await chooseVideoPoster(
+      {
+        video,
+        hasPoster: posters[index] !== undefined,
+        usePlatform: usesPlatformPoster(save.source),
+      },
+      {
+        platformPoster: () => platformPosterFromSave(save.rawJson, index),
+        framePoster: () =>
+          framePoster({ saveId, video, index, worker: opts.worker }),
+      },
+    );
+    if (choice.kind === "write") {
+      newFiles.push(choice.poster);
+      wrote = true;
+      continue;
     }
-    newFiles.push(produced);
+    if (choice.kind === "keep") {
+      const kept = await readExistingPoster(saveId, posters[index], index);
+      if (kept) {
+        log.info(
+          "[pond pipeline:ensure-poster] no poster matches the video aspect; keeping the current one",
+          saveId,
+          index,
+        );
+        newFiles.push(kept);
+        continue;
+      }
+    }
+    throw new TransientError(
+      `ensure-poster: no poster produced for ${saveId}/${video.path}`,
+    );
   }
 
-  if (newFiles.length === 0) return;
+  if (!wrote) return;
 
   const options: Parameters<typeof persistSave>[2] = {
     actorReason: "pipeline:ensure-poster",
@@ -171,8 +192,8 @@ async function ensurePoster(
 
 async function hydrateVideoDims(
   saveId: string,
-  files: SaveFile[],
-): Promise<{ files: SaveFile[]; changed: boolean }> {
+  files: Array<SaveFile>,
+): Promise<{ files: Array<SaveFile>; changed: boolean }> {
   const probed = await Promise.all(
     files.map(async (file) => {
       if (!isVideoFile(file) || hasMediaDims(file)) {
@@ -189,18 +210,51 @@ async function hydrateVideoDims(
   };
 }
 
-async function producePoster(args: {
+type VideoPosterChoice =
+  | { kind: "write"; poster: PosterWrite }
+  | { kind: "keep" }
+  | { kind: "none" };
+
+interface VideoPosterCandidates {
+  platformPoster: () => Promise<PosterWrite | null>;
+  framePoster: () => Promise<PosterWrite | null>;
+}
+
+/**
+ * Picks the poster for one video slot. A platform cover must agree with the
+ * video's aspect, or the video's first frame replaces it. When neither agrees,
+ * an empty slot takes the best poster there is, and a slot that has a poster
+ * keeps it: swapping one wrong poster for another repairs nothing, and the
+ * written poster would be flagged for repair again on the next pass.
+ */
+export async function chooseVideoPoster(
+  slot: {
+    video: Pick<SaveFile, "width" | "height">;
+    hasPoster: boolean;
+    usePlatform: boolean;
+  },
+  candidates: VideoPosterCandidates,
+): Promise<VideoPosterChoice> {
+  const platform = slot.usePlatform ? await candidates.platformPoster() : null;
+  if (platform && !posterAspectMismatch(slot.video, platform)) {
+    return { kind: "write", poster: platform };
+  }
+  const frame = await candidates.framePoster();
+  if (frame && !posterAspectMismatch(slot.video, frame)) {
+    return { kind: "write", poster: frame };
+  }
+  const fallback = platform ?? frame;
+  if (!fallback) return { kind: "none" };
+  if (slot.hasPoster) return { kind: "keep" };
+  return { kind: "write", poster: fallback };
+}
+
+async function framePoster(args: {
   saveId: string;
   video: SaveFile;
   index: number;
-  source: Source | null;
-  rawJson: RawJson | null;
   worker?: PosterWorkerContext;
 }): Promise<PosterWrite | null> {
-  if (usesPlatformPoster(args.source)) {
-    const platform = await platformPosterFromSave(args.rawJson, args.index);
-    if (platform) return platform;
-  }
   const source = join(saveDir(args.saveId), args.video.path);
   const filename = posterFilename(args.index, ".jpg");
   if (!args.worker) return buildFirstFramePoster(source, filename);
@@ -253,7 +307,7 @@ async function platformPosterFromSave(
 ): Promise<PosterWrite | null> {
   return loadPoster(
     rawJson,
-    youtubeThumbnailUrl(rawJson),
+    platformPosterUrl(rawJson, index),
     index,
     fetchAvatarToTxFile,
   );
@@ -265,6 +319,9 @@ async function loadPoster(
   index: number,
   fetchImage: typeof fetchAvatarToTxFile,
 ): Promise<PosterWrite | null> {
+  /** Loaded on first use so the Shorts cover rules stay out of the startup graph. */
+  const { youtubeShortPosterPlan } =
+    await import("../../../lib/youtube-thumbnail");
   const plan = youtubeShortPosterPlan(rawJson, fallbackUrl);
   if (!plan) {
     return fallbackUrl ? posterFromUrl(fallbackUrl, index, fetchImage) : null;
@@ -281,8 +338,8 @@ async function loadPoster(
 
 function isPortraitPoster(poster: PosterWrite): boolean {
   return (
-    poster.width != null &&
-    poster.height != null &&
+    poster.width !== undefined &&
+    poster.height !== undefined &&
     poster.width > 0 &&
     poster.height > poster.width
   );
@@ -305,6 +362,7 @@ async function posterFromUrl(
     filename: posterFilename(index, ext),
     bytes,
     mimeType: outcome.file.mimeType ?? "image/jpeg",
+    sourceUrl: url,
     ...dims,
   };
 }
@@ -331,6 +389,7 @@ async function readExistingPoster(
       write.width = poster.width;
       write.height = poster.height;
     }
+    if (poster.sourceUrl) write.sourceUrl = poster.sourceUrl;
     return write;
   } catch {
     return null;

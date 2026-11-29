@@ -1,14 +1,15 @@
 import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { saves, settings as settingsTable } from "@pond/schema/db";
 import type { Transaction } from "@pond/schema/tx";
 import { eq, isNotNull, isNull } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { getDb, getGlobalDb } from "../db";
-import { readSaveMetadata } from "../lib/library";
+import { listSaveFolderIds, readSaveMetadata } from "../lib/library";
 import { readOrCreateLibraryId } from "../lib/library-id";
 import { checkPointerSafety, readLibraryPointer } from "../lib/library-pointer";
+import { isLibrarySidecar } from "../lib/library-sidecars";
 import { isSamePath, normalizeLibraryPath } from "../lib/path-identity";
 import { libraryRoot, resolvePaths, trashRoot } from "../paths";
 import { executeBatch } from "./executor";
@@ -17,8 +18,8 @@ import { commitLibraryPointer } from "./recent-libraries";
 import { recordForUndo } from "./undo";
 
 interface IntegrityReport {
-  orphans: string[];
-  missing: string[];
+  orphans: Array<string>;
+  missing: Array<string>;
   errors: Record<string, string>;
   totalIndexed: number;
   totalOnDisk: number;
@@ -32,13 +33,10 @@ export async function verifyLibraryIntegrity(): Promise<IntegrityReport> {
   const indexedSet = new Set(indexed);
 
   const paths = resolvePaths();
-  const entries = await readdir(paths.savesDir);
-  const onDiskIds = entries
-    .filter((e) => e.endsWith(".info"))
-    .map((e) => e.slice(0, -".info".length));
+  const onDiskIds = await listSaveFolderIds(paths.savesDir);
   const onDiskSet = new Set(onDiskIds);
 
-  const orphans: string[] = [];
+  const orphans: Array<string> = [];
   const errors: Record<string, string> = {};
   for (const id of onDiskIds) {
     if (!indexedSet.has(id)) {
@@ -108,6 +106,7 @@ export async function relocateLibrary(
 
   if (mode === "copy") {
     for (const entry of await readdir(srcResolved)) {
+      if (isLibrarySidecar(entry)) continue;
       const from = join(srcResolved, entry);
       const to = join(destResolved, entry);
       if (existsSync(to)) {
@@ -115,7 +114,10 @@ export async function relocateLibrary(
         skipped += 1;
         continue;
       }
-      await cp(from, to, { recursive: true });
+      await cp(from, to, {
+        recursive: true,
+        filter: (source) => !isLibrarySidecar(basename(source)),
+      });
       copied += 1;
     }
   }
@@ -123,7 +125,7 @@ export async function relocateLibrary(
   readOrCreateLibraryId(destResolved);
 
   const globalDb = await getGlobalDb();
-  await globalDb
+  globalDb
     .insert(settingsTable)
     .values({ id: "singleton", libraryRoot: destResolved })
     .onConflictDoUpdate({
@@ -153,7 +155,7 @@ export async function syncLibraryRootMetadata(): Promise<void> {
   const stored = rows[0]?.libraryRoot ?? "";
   if (isSamePath(stored, pointer)) return;
 
-  await globalDb
+  globalDb
     .insert(settingsTable)
     .values({ id: "singleton", libraryRoot: pointer })
     .onConflictDoUpdate({
@@ -174,8 +176,10 @@ export async function emptyTrashOlderThan(days: number): Promise<number> {
   const targets = cutoff
     ? all.filter((r) => r.deletedAt && r.deletedAt.getTime() <= cutoff)
     : all;
-  if (targets.length === 0) return 0;
-  const txs: Transaction[] = targets.map((r) => ({
+  if (targets.length === 0) {
+    return 0;
+  }
+  const txs: Array<Transaction> = targets.map((r) => ({
     kind: "purge",
     model: "save",
     id: r.id,

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { writeFileSync } = require("node:fs");
-const { join, resolve, sep } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { version } = require("../package.json");
 
@@ -17,13 +17,13 @@ exports.verifyBrowserRelease = async function verifyBrowserRelease({
   sandbox,
 }) {
   assert.match(
-    resolve(sandbox).split(sep).join("/"),
+    nodePath.resolve(sandbox).split(nodePath.sep).join("/"),
     /\/(?:added-commits-\d{8}\/sandbox(?:-[a-z0-9-]+)?|pond-220-\d{8}\/upgrade-220|iris-web-ci-[a-z0-9-]+)$/i,
   );
   assert.ok(
-    resolve((await query("library.info")).path).startsWith(
-      resolve(sandbox) + sep,
-    ),
+    nodePath
+      .resolve((await query("library.info")).path)
+      .startsWith(nodePath.resolve(sandbox) + nodePath.sep),
   );
   const debuggerApi = win.webContents.debugger;
   debuggerApi.attach("1.3");
@@ -295,7 +295,7 @@ exports.verifyBrowserRelease = async function verifyBrowserRelease({
     );
     if (debuggerApi.isAttached()) debuggerApi.detach();
     writeFileSync(
-      join(evidence, `release-${platform}-results.json`),
+      nodePath.join(evidence, `release-${platform}-results.json`),
       JSON.stringify(results, null, 2),
       { mode: 0o600 },
     );

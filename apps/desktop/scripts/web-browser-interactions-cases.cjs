@@ -7,7 +7,7 @@ const {
   readFileSync,
   writeFileSync,
 } = require("node:fs");
-const { join } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const sharp = require("sharp");
 
@@ -34,19 +34,22 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
   );
   const original = await query("library.info");
   const originalPrefs = await query("settings.getPrefs");
-  const libraryId = readJson(join(original.path, "metadata.json")).id;
+  const libraryId = readJson(nodePath.join(original.path, "metadata.json")).id;
   const initialFolders = await query("folders.list");
   const initialFolderIds = new Set(initialFolders.map((folder) => folder.id));
   const prefix = `Circé browser interactions ${randomUUID()}`;
-  const directory = join(evidence, `browser-interactions-${Date.now()}`);
+  const directory = nodePath.join(
+    evidence,
+    `browser-interactions-${Date.now()}`,
+  );
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const recordPath = join(directory, "ownership-and-results.json");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const pointers = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
-  ]
-    .filter(existsSync)
-    .map((path) => ({ path, content: readFileSync(path, "utf8") }));
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+  ].flatMap((path) =>
+    existsSync(path) ? [{ path, content: readFileSync(path, "utf8") }] : [],
+  );
   const record = {
     prefix,
     original: { ...original, libraryId },
@@ -62,8 +65,8 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
     chmodSync(recordPath, 0o600);
   };
   saveRecord();
-  const deadline = Date.now() + 180000;
-  const waitUntil = async (read, label, timeout = 20000) => {
+  const deadline = Date.now() + 180_000;
+  const waitUntil = async (read, label, timeout = 20_000) => {
     const end = Math.min(deadline, Date.now() + timeout);
     let cause;
     while (Date.now() < end) {
@@ -93,14 +96,17 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
     const response = await fetch(`${origin}${path}`, {
       ...options,
       headers: { ...(await headers()), ...options.headers },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(15_000),
     });
     assert.equal(response.status, 200, `Fixture request failed: ${path}`);
     return response;
   };
   const assertOriginal = async () => {
     assert.deepEqual(await query("library.info"), original);
-    assert.equal(readJson(join(original.path, "metadata.json")).id, libraryId);
+    assert.equal(
+      readJson(nodePath.join(original.path, "metadata.json")).id,
+      libraryId,
+    );
     for (const pointer of pointers)
       assert.equal(readFileSync(pointer.path, "utf8"), pointer.content);
   };
@@ -140,7 +146,7 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
       const timer = setTimeout(() => {
         win.webContents.removeListener("did-finish-load", loaded);
         reject(new Error("The browser did not finish reloading."));
-      }, 20000);
+      }, 20_000);
       win.webContents.once("did-finish-load", loaded);
       win.reload();
     });
@@ -207,7 +213,7 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
     const label = `interactions-${directory.split("-").at(-1)}-${name}`;
     await snapshot(label);
     for (const extension of ["png", "txt"])
-      chmodSync(join(evidence, `${label}.${extension}`), 0o600);
+      chmodSync(nodePath.join(evidence, `${label}.${extension}`), 0o600);
   };
   const pointFor = async (selector) => {
     await run(
@@ -453,10 +459,10 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
     await click('[aria-label="Search save operations"]');
     await win.webContents.insertText("Move to Trash");
     await clickText('[role="menuitem"]', "Move to Trash");
-    await waitUntil(
-      async () => (await assertOwnedSave()).deletedAt != null,
-      "physical Move to Trash",
-    );
+    await waitUntil(async () => {
+      const { deletedAt } = await assertOwnedSave();
+      return deletedAt !== null && deletedAt !== undefined;
+    }, "physical Move to Trash");
     await pause(250);
     await readProbe("physical-delete");
     await prove("delete-without-false-host-error");
@@ -470,10 +476,10 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
     );
     const mac = await run("/mac/i.test(navigator.platform)");
     key("Z", mac ? ["meta"] : ["control"]);
-    await waitUntil(
-      async () => (await assertOwnedSave()).deletedAt == null,
-      "physical keyboard Undo",
-    );
+    await waitUntil(async () => {
+      const { deletedAt } = await assertOwnedSave();
+      return deletedAt === null || deletedAt === undefined;
+    }, "physical keyboard Undo");
     await pause(250);
     await readProbe("physical-undo");
     assert.deepEqual(await members(), [
@@ -507,7 +513,10 @@ exports.verifyBrowserInteractions = async function verifyBrowserInteractions({
     await readProbe("failed-interaction").catch(() => {});
     await snapshot("browser-interactions-failed").catch(() => {});
     for (const extension of ["png", "txt"]) {
-      const path = join(evidence, `browser-interactions-failed.${extension}`);
+      const path = nodePath.join(
+        evidence,
+        `browser-interactions-failed.${extension}`,
+      );
       if (existsSync(path)) chmodSync(path, 0o600);
     }
   } finally {

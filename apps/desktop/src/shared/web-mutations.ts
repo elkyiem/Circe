@@ -4,12 +4,12 @@ import { HistoryStateSchema } from "./history-contracts";
 
 /** Only user-editable Save fields cross the browser transaction boundary. */
 const WebSavePatchSchema = z.strictObject({
-  title: z.string().max(20000).nullable().optional(),
-  notes: z.string().max(1000000).nullable().optional(),
-  description: z.string().max(1000000).nullable().optional(),
-  url: z.string().max(20000).optional(),
+  title: z.string().max(20_000).nullable().optional(),
+  notes: z.string().max(1_000_000).nullable().optional(),
+  description: z.string().max(1_000_000).nullable().optional(),
+  url: z.string().max(20_000).optional(),
   rating: z.number().int().min(0).max(5).nullable().optional(),
-  tags: z.array(z.string().min(1).max(1000)).max(10000).optional(),
+  tags: z.array(z.string().min(1).max(1000)).max(10_000).optional(),
   coverIndex: z.number().int().min(0).optional(),
   primaryColor: z.string().max(100).nullable().optional(),
   rotate: z
@@ -57,6 +57,6 @@ export const WebTransactionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export const WebTransactionsSchema = z.strictObject({
-  transactions: z.array(WebTransactionSchema).min(1).max(10000),
+  transactions: z.array(WebTransactionSchema).min(1).max(10_000),
 });
 export const WebHistorySchema = HistoryStateSchema;

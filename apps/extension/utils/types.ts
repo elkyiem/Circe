@@ -1,13 +1,17 @@
 import type { ExtensionSettings } from "@pond/schema/browser-extension";
 import type { SessionImportResponse } from "@pond/schema/session";
-import { SOURCES, type Source } from "@pond/schema/source-ids";
-import { at, isRecord, type JsonValue } from "./json";
+import { SOURCES } from "@pond/schema/source-ids";
+import type { Source } from "@pond/schema/source-ids";
+import { at, isRecord } from "./json";
+import type { JsonValue } from "./json";
 
 export const POND_EVENT = "pond:capture";
 
 export interface PondCapturePayload {
   url: string;
   trigger?: string;
+  /** Collections on the site the item was just added to. */
+  collectionIds?: Array<string>;
 }
 
 export interface PondLogEntry {
@@ -75,6 +79,7 @@ const ALL_SOURCES_ON = {
   unsplash: true,
   bluesky: true,
   marked: true,
+  linkedin: true,
   mymind: false,
   web: false,
   local: false,
@@ -92,7 +97,7 @@ export const DEFAULT_SETTINGS: PondSettings = {
   theme: "library",
 };
 
-const THEMES: readonly ThemePreference[] = [
+const THEMES: ReadonlyArray<ThemePreference> = [
   "library",
   "system",
   "light",

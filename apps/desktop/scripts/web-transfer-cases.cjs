@@ -16,14 +16,7 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
-const {
-  basename,
-  dirname,
-  join,
-  relative,
-  resolve,
-  sep,
-} = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const JSZip = require("jszip");
 
@@ -48,15 +41,21 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
   refreshSession,
 }) {
   const startedAt = Date.now();
-  const deadline = startedAt + 240000;
+  const deadline = startedAt + 240_000;
   let restoring = false;
   const restoreOnly = process.argv.includes("--transfers-restore");
   const savedPath = process.env.CIRCE_TRANSFER_RESTORE_RECORD;
   if (restoreOnly) {
     assert(savedPath, "Restore requires the exact prior ownership record.");
-    assert.equal(dirname(dirname(resolve(savedPath))), resolve(evidence));
-    assert.match(basename(dirname(savedPath)), /^transfers-\d+$/);
-    assert.equal(basename(savedPath), "ownership-and-results.json");
+    assert.equal(
+      nodePath.dirname(nodePath.dirname(nodePath.resolve(savedPath))),
+      nodePath.resolve(evidence),
+    );
+    assert.match(
+      nodePath.basename(nodePath.dirname(savedPath)),
+      /^transfers-\d+$/,
+    );
+    assert.equal(nodePath.basename(savedPath), "ownership-and-results.json");
   }
   const saved = restoreOnly ? readJson(savedPath) : null;
   const query = (name, params = {}) =>
@@ -67,7 +66,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
   const original = saved ? { ...saved.original } : await query("library.info");
   const originalId =
     saved?.original.libraryId ??
-    readJson(join(original.path, "metadata.json")).id;
+    readJson(nodePath.join(original.path, "metadata.json")).id;
   delete original.libraryId;
   const originalPrefs =
     saved?.originalPrefs ?? (await query("settings.getPrefs"));
@@ -80,15 +79,20 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     win.webContents.session.getStoragePath() ?? "",
     /iris-browser-smoke-/,
   );
-  const parent = dirname(resolve(original.path));
-  const owned = join(parent, `Circe transfers ${nonce}`);
-  const libraryPath = join(owned, "Transfers.pond");
+  const parent = nodePath.dirname(nodePath.resolve(original.path));
+  const owned = nodePath.join(parent, `Circe transfers ${nonce}`);
+  const libraryPath = nodePath.join(owned, "Transfers.pond");
   const directory = saved
-    ? dirname(resolve(savedPath))
-    : join(evidence, `transfers-${startedAt}`);
+    ? nodePath.dirname(nodePath.resolve(savedPath))
+    : nodePath.join(evidence, `transfers-${startedAt}`);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const recordPath = join(directory, "ownership-and-results.json");
-  const downloadRoot = join(sandbox, "app-data", "web-files", "downloads");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
+  const downloadRoot = nodePath.join(
+    sandbox,
+    "app-data",
+    "web-files",
+    "downloads",
+  );
   const record = saved ?? {
     nonce,
     original: { ...original, libraryId: originalId },
@@ -126,7 +130,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     chmodSync(recordPath, 0o600);
   };
   saveRecord();
-  const waitUntil = async (read, label, timeout = 30000) => {
+  const waitUntil = async (read, label, timeout = 30_000) => {
     const end = restoring
       ? Date.now() + timeout
       : Math.min(deadline, Date.now() + timeout);
@@ -151,7 +155,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     const cookie = `iris_session=${cookies[0].value}`;
     const response = await fetch(`${origin}/web/session`, {
       headers: { cookie },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(10_000),
     });
     assert.equal(response.status, 200);
     return {
@@ -176,7 +180,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     const request = {
       method,
       headers: requestHeaders,
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(60_000),
     };
     if (body !== undefined)
       request.body = filename ? body : JSON.stringify(body);
@@ -192,13 +196,14 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     let entry = roots
       .filter(
         (candidate) =>
-          resolve(path) === candidate.path ||
-          resolve(path).startsWith(`${candidate.path}${sep}`),
+          nodePath.resolve(path) === candidate.path ||
+          nodePath.resolve(path).startsWith(`${candidate.path}${nodePath.sep}`),
       )
       .sort((a, b) => b.path.length - a.path.length)[0];
     assert(entry, "Fixture setup stays inside an advertised host root.");
-    for (const name of relative(entry.path, resolve(path))
-      .split(sep)
+    for (const name of nodePath
+      .relative(entry.path, nodePath.resolve(path))
+      .split(nodePath.sep)
       .filter(Boolean)) {
       const listing = await api("locations", {
         action: "list",
@@ -277,7 +282,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
               "Access-key chooser did not open after host replacement.",
             ),
           ),
-        15000,
+        15_000,
       );
       listener = (_event, method, params) => {
         if (method === "Page.fileChooserOpened") resolveChooser(params);
@@ -292,7 +297,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
       // The browser reads the existing host key through its genuine file input; no key is logged or rotated.
       await debuggerApi.sendCommand("DOM.setFileInputFiles", {
         backendNodeId: chooser.backendNodeId,
-        files: [join(sandbox, "web-access-key")],
+        files: [nodePath.join(sandbox, "web-access-key")],
       });
     } finally {
       clearTimeout(timer);
@@ -309,7 +314,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           timer = setTimeout(() => {
             win.webContents.stop();
             reject(new Error("Finite transfer navigation timed out."));
-          }, 10000);
+          }, 10_000);
         }),
       ]);
     } finally {
@@ -321,7 +326,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
       await waitUntil(
         async () => (await instance()) !== previous,
         "replacement host",
-        60000,
+        60_000,
       );
     await load(origin);
     await waitUntil(
@@ -330,7 +335,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           "Boolean(document.querySelector('#host-key-file,[data-slot=window],[data-library-search]'))",
         ),
       "login or application",
-      60000,
+      60_000,
     );
     if (await run("Boolean(document.querySelector('#host-key-file'))"))
       await chooseAccessKey();
@@ -340,7 +345,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           "Boolean(document.querySelector('[data-slot=window],[data-library-search]'))",
         ),
       "authenticated application",
-      60000,
+      60_000,
     );
     await refreshSession({ allowLibraryChange: true });
     return query("library.info");
@@ -350,7 +355,9 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     const result = await api("library", { name, params });
     assert.equal(result.ok, true);
     if (name === "library.createAt") {
-      record.library.id = readJson(join(libraryPath, "metadata.json")).id;
+      record.library.id = readJson(
+        nodePath.join(libraryPath, "metadata.json"),
+      ).id;
       assert.notEqual(record.library.id, originalId);
       saveRecord();
     }
@@ -359,7 +366,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
   const assertOwnedLibrary = async () => {
     assert.equal((await query("library.info")).path, libraryPath);
     assert.equal(
-      readJson(join(libraryPath, "metadata.json")).id,
+      readJson(nodePath.join(libraryPath, "metadata.json")).id,
       record.library.id,
     );
     assert.notEqual(record.library.id, originalId);
@@ -376,10 +383,17 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
   };
   const nativeFile = async (file) => {
     await assertOwnedSave();
-    const saveDirectory = join(libraryPath, "items", `${record.save.id}.info`);
+    const saveDirectory = nodePath.join(
+      libraryPath,
+      "items",
+      `${record.save.id}.info`,
+    );
     assert.equal(lstatSync(saveDirectory).isSymbolicLink(), false);
-    const path = join(saveDirectory, file.path);
-    assert.equal(dirname(realpathSync(path)), realpathSync(saveDirectory));
+    const path = nodePath.join(saveDirectory, file.path);
+    assert.equal(
+      nodePath.dirname(realpathSync(path)),
+      realpathSync(saveDirectory),
+    );
     assert.equal(
       lstatSync(path).isFile() && !lstatSync(path).isSymbolicLink(),
       true,
@@ -403,14 +417,14 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     const job = candidates[0];
     if (!job) return null;
     assert.match(job.id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
-    const path = dirname(job.request.destination);
-    const id = basename(path);
+    const path = nodePath.dirname(job.request.destination);
+    const id = nodePath.basename(path);
     assert.match(id, /^[a-f0-9-]{36}$/);
-    assert.equal(path, join(downloadRoot, id));
-    assert.equal(job.request.destination, join(path, "package"));
+    assert.equal(path, nodePath.join(downloadRoot, id));
+    assert.equal(job.request.destination, nodePath.join(path, "package"));
     const identity = lstatSync(path);
     assert(identity.isDirectory() && !identity.isSymbolicLink());
-    const marker = readJson(join(path, "web-export.json"));
+    const marker = readJson(nodePath.join(path, "web-export.json"));
     assert.deepEqual(marker, {
       libraryId: record.library.id,
       kind: "export_files",
@@ -428,7 +442,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
         artifactId: id,
         device: identity.dev,
         inode: identity.ino,
-        checkpoint: join(
+        checkpoint: nodePath.join(
           sandbox,
           "app-data",
           "transfer-jobs",
@@ -443,9 +457,9 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
       status: job.status,
       completed: job.completed,
       total: job.total,
-      receipt: existsSync(join(path, "download.json")),
-      zipSize: existsSync(join(path, "download.zip"))
-        ? statSync(join(path, "download.zip")).size
+      receipt: existsSync(nodePath.join(path, "download.json")),
+      zipSize: existsSync(nodePath.join(path, "download.zip"))
+        ? statSync(nodePath.join(path, "download.zip")).size
         : 0,
     };
     if (record.samples.length < 2000) record.samples.push(sample);
@@ -455,20 +469,20 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
         true,
         "Completed must mean its browser receipt already exists.",
       );
-      const receipt = readJson(join(path, "download.json"));
+      const receipt = readJson(nodePath.join(path, "download.json"));
       assert.deepEqual(receipt, {
         libraryId: record.library.id,
         filename: "Saves.zip",
         file: "download.zip",
         count: fileCount,
       });
-      const fd = openSync(join(path, "download.zip"), "r");
+      const fd = openSync(nodePath.join(path, "download.zip"), "r");
       try {
         const footer = Buffer.alloc(22);
         assert.equal(readSync(fd, footer, 0, 22, sample.zipSize - 22), 22);
         assert.equal(
           footer.readUInt32LE(0),
-          0x06054b50,
+          0x06_05_4b_50,
           "Completed must mean ZIP central-directory output is finalized.",
         );
       } finally {
@@ -526,7 +540,10 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     const entry = {
       url: item.getURL(),
       filename: item.getFilename(),
-      path: join(directory, `download-${record.downloads.length + 1}.zip`),
+      path: nodePath.join(
+        directory,
+        `download-${record.downloads.length + 1}.zip`,
+      ),
       startedAt: Date.now(),
       state: "running",
     };
@@ -538,7 +555,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
     );
     item.setSavePath(entry.path);
     const task = new Promise((resolveDownload) => {
-      const timer = setTimeout(() => item.cancel(), 60000);
+      const timer = setTimeout(() => item.cancel(), 60_000);
       item.once("done", (_done, state) => {
         clearTimeout(timer);
         try {
@@ -605,7 +622,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
         action: "mkdir",
         purpose: "parent",
         parent: (await location(parent, "parent")).handle,
-        name: basename(owned),
+        name: nodePath.basename(owned),
       });
       const ownerIdentity = lstatSync(owned);
       record.ownedIdentity = {
@@ -687,7 +704,10 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
       const identity = lstatSync(firstPath);
       parked = {
         path: firstPath,
-        parked: join(dirname(firstPath), `.owned-${nonce}.parked`),
+        parked: nodePath.join(
+          nodePath.dirname(firstPath),
+          `.owned-${nonce}.parked`,
+        ),
         device: identity.dev,
         inode: identity.ino,
         sha256: first.sha256,
@@ -705,7 +725,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
       }, "genuine missing-original export failure");
       assert.match(failed.error, /ENOENT|no such file|not found/i);
       assert.equal(
-        existsSync(join(record.jobs[0].directory, "download.json")),
+        existsSync(nodePath.join(record.jobs[0].directory, "download.json")),
         false,
       );
       assert.equal(record.downloads.length, 0);
@@ -736,11 +756,11 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           return job?.status === "cancelled" ? job : null;
         },
         "Cancel during pending Retry",
-        60000,
+        60_000,
       );
       assert.equal(cancelled.id, failed.id);
       assert.equal(
-        existsSync(join(record.jobs[0].directory, "download.json")),
+        existsSync(nodePath.join(record.jobs[0].directory, "download.json")),
         false,
       );
       assert.equal(record.downloads.length, 0);
@@ -750,7 +770,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
       await waitUntil(
         async () => (await ownedJob())?.status === "completed",
         "retried export completion after ZIP and receipt",
-        60000,
+        60_000,
       );
       const received = await waitUntil(
         () =>
@@ -758,7 +778,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
             .slice(downloadCursor)
             .find((entry) => entry.state === "completed"),
         "retried export visiting-device download",
-        60000,
+        60_000,
       );
       assert.equal(received.filename, "Saves.zip");
       const zip = await JSZip.loadAsync(readFileSync(received.path), {
@@ -805,7 +825,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
               .slice(cursor)
               .find((entry) => entry.state === "completed"),
           "explicit completed Download",
-          60000,
+          60_000,
         );
         assert.equal(repeated.sha256, received.sha256);
         assert.equal(repeated.size, received.size);
@@ -834,13 +854,15 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           return true;
         },
         "cleanup reconnect",
-        60000,
+        60_000,
       );
       if (
         !record.library.id &&
-        existsSync(join(libraryPath, "metadata.json"))
+        existsSync(nodePath.join(libraryPath, "metadata.json"))
       ) {
-        record.library.id = readJson(join(libraryPath, "metadata.json")).id;
+        record.library.id = readJson(
+          nodePath.join(libraryPath, "metadata.json"),
+        ).id;
         assert.notEqual(record.library.id, originalId);
         saveRecord();
       }
@@ -860,7 +882,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           await waitUntil(
             async () => terminal(await ownedJob()),
             "owned transfer drain",
-            60000,
+            60_000,
           );
         }
         for (const upload of record.uploads)
@@ -878,7 +900,10 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
         });
       const active = await query("library.info");
       assert.deepEqual(active, original);
-      assert.equal(readJson(join(active.path, "metadata.json")).id, originalId);
+      assert.equal(
+        readJson(nodePath.join(active.path, "metadata.json")).id,
+        originalId,
+      );
       assert.deepEqual(await query("settings.getPrefs"), originalPrefs);
       const history = await query("transferJobs.list");
       for (const initial of record.initialHistory) {
@@ -908,13 +933,16 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
         const identity = lstatSync(job.directory);
         assert.equal(identity.dev, job.device);
         assert.equal(identity.ino, job.inode);
-        assert.deepEqual(readJson(join(job.directory, "web-export.json")), {
-          libraryId: record.library.id,
-          kind: "export_files",
-          device: job.device,
-          inode: job.inode,
-        });
-        assert.equal(dirname(job.directory), downloadRoot);
+        assert.deepEqual(
+          readJson(nodePath.join(job.directory, "web-export.json")),
+          {
+            libraryId: record.library.id,
+            kind: "export_files",
+            device: job.device,
+            inode: job.inode,
+          },
+        );
+        assert.equal(nodePath.dirname(job.directory), downloadRoot);
         rmSync(job.directory, { recursive: true });
         record.cleanup.removedArtifacts.push(job.artifactId);
       }
@@ -925,7 +953,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
         assert(identity.isDirectory() && !identity.isSymbolicLink());
         assert.deepEqual(readdirSync(owned), ["Transfers.pond"]);
         assert.equal(
-          readJson(join(libraryPath, "metadata.json")).id,
+          readJson(nodePath.join(libraryPath, "metadata.json")).id,
           record.library.id,
         );
         assert.notEqual(record.library.id, originalId);
@@ -938,7 +966,7 @@ exports.verifyBrowserTransfers = async function verifyBrowserTransfers({
           const identity = lstatSync(entry.path);
           assert.equal(identity.dev, entry.device);
           assert.equal(identity.ino, entry.inode);
-          assert.equal(dirname(entry.path), directory);
+          assert.equal(nodePath.dirname(entry.path), directory);
           rmSync(entry.path);
           entry.removed = true;
         }

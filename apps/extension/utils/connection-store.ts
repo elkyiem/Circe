@@ -1,7 +1,5 @@
-import {
-  type ExtensionConnection,
-  ExtensionConnectionSchema,
-} from "@pond/schema/extension-connection";
+import { ExtensionConnectionSchema } from "@pond/schema/extension-connection";
+import type { ExtensionConnection } from "@pond/schema/extension-connection";
 
 /** Extension-origin IndexedDB is unavailable to page-origin content scripts. */
 async function connectionDatabase() {
@@ -24,7 +22,7 @@ export async function readConnection(): Promise<ExtensionConnection | null> {
         .objectStore("connection")
         .get("host");
       request.onsuccess = () => {
-        if (request.result == null) {
+        if (request.result === undefined || request.result === null) {
           resolve(null);
           return;
         }

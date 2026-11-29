@@ -1,128 +1,72 @@
-import {
-  IconAlbum2,
-  IconCanvas,
-  IconDots,
-  IconGear3,
-  IconHistory,
-  IconLayers,
-  IconNodes3,
-  IconTag,
-  IconTagSlash,
-  IconTrashXmark,
-  IconWindowDownload,
-} from "@pond/icons";
-import { Button, Menu } from "@pond/ui";
-import { useRouter, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { IconAlbum2, IconDots } from "@pond/icons";
+import { Button, Menu, Window } from "@pond/ui";
+import { useRouter } from "@tanstack/react-router";
+import { useState } from "react";
 import { ChromeHistoryNav } from "@/app/components/chrome-toolbar";
 import { canvasIdFromPath, useCanvas } from "@/features/canvas";
 import { fishIdFromPath } from "@/features/fish";
-import { LibrarySearch } from "@/features/library/components/chrome";
-import { FilterToggle } from "@/features/library/components/filter-menu";
 import { FolderCustomizeDialog } from "@/features/library/components/folder-customize-dialog";
+import { NewMenu } from "@/features/library/components/new-menu";
+import { SearchButton } from "@/features/library/components/search-button";
 import { SidebarToggle } from "@/features/library/components/sidebar-toggle";
-import { ViewMenu } from "@/features/library/components/view-menu";
-import { ViewScopeMenu } from "@/features/library/components/view-scope-menu";
-import { useSearchView } from "@/features/library/hooks/use-search-view";
+import { useSplitPostTitle } from "@/features/library/hooks/use-split-posts";
 import {
   folderColorMenuItems,
   folderIconMenuItems,
 } from "@/features/library/lib/folder-appearance-menu";
-import { showsLibraryGrid } from "@/features/library/lib/grid-path";
-import {
-  canSearchAllSaves,
-  searchViewName,
-} from "@/features/library/lib/search-view";
 import { saveFolderPresentation } from "@/features/library/state/folder-presentation";
 import { useFolders } from "@/features/library/state/folders";
 import {
-  libraryChrome,
   useDetailsOpen,
-  useLibraryNav,
   useSidebarOpen,
 } from "@/features/library/state/library-chrome";
 import {
-  resetFilters,
-  useHasActiveSearch,
-  useSearchScope,
-} from "@/features/library/state/view-store";
+  useHiddenSidebar,
+  useRailOnlySidebar,
+  useShellDetails,
+} from "@/features/library/state/shell-layout";
+import { useHasActiveSearch } from "@/features/library/state/view-store";
 import { useSave } from "@/features/saves/hooks/use-saves";
-import {
-  getLastListPath,
-  isSaveCollectionPath,
-} from "@/features/saves/lib/list-path";
-import { saveIdFromPath } from "@/features/saves/lib/save-nav";
-import {
-  useResultIndex,
-  useResultTotal,
-} from "@/features/saves/state/result-navigation";
+import { closeSave, useOpenSaveId } from "@/features/saves/lib/save-nav";
 import { useViewFilteredCount } from "@/features/saves/state/view-context";
 import { useSourceDetailName } from "@/features/sources/state/source-detail";
 import { SpecContextMenu } from "@/shared/components/spec-context-menu";
+import { useRouteLocation } from "@/shared/hooks/use-route-location";
+import { useRouteMeta } from "@/shared/lib/route-meta";
 import { usePrefs } from "@/shared/state/prefs";
-import { type Breadcrumb, buildBreadcrumbs } from "./breadcrumbs";
-import { computeLabel } from "./labels";
+import { buildBreadcrumbs } from "./breadcrumbs";
+import type { Breadcrumb } from "./breadcrumbs";
+import { saveLabel } from "./labels";
 import styles from "./styles.module.css";
-
-const FishChatActions = lazy(() =>
-  import("@/features/agent/chat-actions").then((module) => ({
-    default: module.FishChatActions,
-  })),
-);
-
-const ROOT_ICONS = {
-  "/": IconAlbum2,
-  "/sources": IconNodes3,
-  "/tags": IconTag,
-  "/untagged": IconTagSlash,
-  "/recents": IconHistory,
-  "/downloads": IconWindowDownload,
-  "/trash": IconTrashXmark,
-  "/split-posts": IconLayers,
-  "/settings": IconGear3,
-} as const;
-
-function RootIcon({ path }: { path: string }) {
-  const Icon =
-    Object.entries(ROOT_ICONS).find(([route]) => route === path)?.[1] ??
-    (path.startsWith("/settings")
-      ? IconGear3
-      : path.startsWith("/source/")
-        ? IconNodes3
-        : path.startsWith("/canvas/")
-          ? IconCanvas
-          : IconAlbum2);
-  return <Icon size={16} aria-hidden="true" />;
-}
 
 function Breadcrumbs() {
   const router = useRouter();
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
-  const nav = useLibraryNav();
+  const pathname = useRouteLocation((location) => location.pathname);
+  const meta = useRouteMeta();
+  const { nav } = meta;
   const folderRows = useFolders();
   const [folderViews] = usePrefs("folderViews");
   const [customizingFolderId, setCustomizingFolderId] = useState<string | null>(
     null,
   );
-  const saveId = saveIdFromPath(pathname);
+  const saveId = useOpenSaveId();
   const save = useSave(saveId);
-  const resultIndex = useResultIndex(saveId ?? "");
-  const resultTotal = useResultTotal();
-  const listPath = getLastListPath();
-  const canvas = useCanvas(canvasIdFromPath(saveId ? listPath : pathname));
+  const canvas = useCanvas(canvasIdFromPath(pathname));
   const sourceName = useSourceDetailName();
+  const postLabel = useSplitPostTitle(nav?.kind === "post" ? nav.key : null);
   const hasActiveSearch = useHasActiveSearch();
   const filteredCount = useViewFilteredCount();
   const crumbs = buildBreadcrumbs({
+    meta,
     pathname,
-    listPath,
-    nav,
     folders: folderRows,
-    saveLabel: computeLabel(pathname, save),
-    canvasLabel: canvas?.name,
-    sourceLabel: sourceName ?? undefined,
+    saveOpen: saveId !== null,
+    labels: {
+      save: saveLabel(save),
+      canvas: canvas?.name,
+      source: sourceName ?? undefined,
+      post: postLabel,
+    },
     searchResultCount: hasActiveSearch ? filteredCount : undefined,
   });
   const hidden = crumbs.length > 3 ? crumbs.slice(1, -2) : [];
@@ -131,9 +75,8 @@ function Breadcrumbs() {
     : undefined;
 
   function navigate(crumb: Breadcrumb) {
-    if (crumb.nav) libraryChrome.setNav(crumb.nav);
-    if (crumb.nav?.kind === "all" && crumb.path === "/") resetFilters();
-    router.history.push(crumb.path);
+    if (crumb.path === pathname) closeSave();
+    else router.history.push(crumb.path);
   }
 
   function folderMenu(crumb: Breadcrumb) {
@@ -201,8 +144,9 @@ function Breadcrumbs() {
     <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
       <ol className={styles.trail}>
         {crumbs.map((crumb, index) => {
-          if (hidden.length && index > 1 && index < crumbs.length - 2)
+          if (hidden.length && index > 1 && index < crumbs.length - 2) {
             return null;
+          }
           if (hidden.length && index === 1) {
             return (
               <li className={styles.overflow} key="ancestors">
@@ -237,7 +181,8 @@ function Breadcrumbs() {
           }
           const current = index === crumbs.length - 1;
           const menu = folderMenu(crumb);
-          const icon = index > 0 ? null : <RootIcon path={crumb.path} />;
+          const Icon = crumb.icon ?? IconAlbum2;
+          const icon = index > 0 ? null : <Icon size={14} aria-hidden="true" />;
           const segment = current ? (
             <span
               className={styles.current}
@@ -246,15 +191,11 @@ function Breadcrumbs() {
             >
               {icon}
               <span className={styles.label}>{crumb.label}</span>
-              {saveId && resultIndex >= 0 && resultTotal > 0 ? (
-                <span className={styles.position}>
-                  {resultIndex + 1} / {resultTotal}
-                </span>
-              ) : null}
             </span>
           ) : (
             <Button
               variant="ghost"
+              size="sm"
               density="compact"
               className={styles.crumb}
               title={crumb.label}
@@ -301,53 +242,55 @@ function Breadcrumbs() {
   );
 }
 
-function SearchActions() {
-  const view = useSearchView();
-  const scope = useSearchScope(view);
-  const folders = useFolders();
-  const name = searchViewName(view, folders);
+function Leading() {
+  const sidebarOpen = useSidebarOpen();
+  const sidebarHidden = useHiddenSidebar();
+  const railOnly = useRailOnlySidebar();
   return (
-    <>
-      {canSearchAllSaves(view) ? (
-        <ViewScopeMenu view={view} name={name} scope={scope} />
-      ) : null}
-      <FilterToggle />
-      <ViewMenu />
-    </>
+    <Window.Leading>
+      <div className={styles.tools}>
+        {sidebarHidden || railOnly ? null : (
+          <SidebarToggle open={sidebarOpen} />
+        )}
+        <ChromeHistoryNav />
+      </div>
+      <div className={styles.tools}>
+        <SearchButton />
+        <NewMenu />
+      </div>
+    </Window.Leading>
   );
 }
 
-export function Toolbar() {
-  const sidebarOpen = useSidebarOpen();
+function Bar() {
+  const viewingFish = useRouteLocation(
+    (location) => fishIdFromPath(location.pathname) !== null,
+  );
+  return <Window.Bar>{viewingFish ? null : <Breadcrumbs />}</Window.Bar>;
+}
+
+function Trailing() {
   const detailsOpen = useDetailsOpen();
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
-  const viewingSave = saveIdFromPath(pathname) !== null;
-  const viewingFish = fishIdFromPath(pathname) !== null;
-  const viewingLibrary = isSaveCollectionPath(pathname);
-  const searching = !viewingSave && showsLibraryGrid(pathname);
+  const details = useShellDetails();
   return (
-    <div className={styles.bar}>
-      <div className={styles.chrome}>
-        <SidebarToggle open={sidebarOpen} />
-        <ChromeHistoryNav />
-      </div>
-      <div className={styles.main} data-search={searching || undefined}>
-        {viewingFish ? null : <Breadcrumbs />}
-        {searching ? <LibrarySearch /> : null}
-      </div>
-      {viewingSave || viewingFish || viewingLibrary || searching ? (
-        <div className={styles.actions}>
-          {viewingFish ? (
-            <Suspense fallback={null}>
-              <FishChatActions />
-            </Suspense>
-          ) : null}
-          {searching ? <SearchActions /> : null}
-          <SidebarToggle side="right" open={detailsOpen} />
-        </div>
-      ) : null}
-    </div>
+    <Window.Trailing>
+      <SidebarToggle
+        side="right"
+        open={details ? detailsOpen : false}
+        disabled={!details}
+      />
+    </Window.Trailing>
   );
 }
+
+function Root() {
+  return (
+    <Window.Toolbar>
+      <Leading />
+      <Bar />
+      <Trailing />
+    </Window.Toolbar>
+  );
+}
+
+export const Toolbar = { Root };

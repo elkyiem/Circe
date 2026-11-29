@@ -1,4 +1,5 @@
-import { type NewSave, type Source, tasks } from "@pond/schema/db";
+import { tasks } from "@pond/schema/db";
+import type { NewSave, Source } from "@pond/schema/db";
 import { domainFromUrl } from "@pond/schema/domain";
 import { majorityMediaType } from "@pond/schema/media-type";
 import { walkCaptureMedia } from "@pond/schema/raw";
@@ -8,9 +9,9 @@ import { ulid } from "ulid";
 import { getDb } from "../../../db";
 import type { TransferOptions } from "../../../lib/download-transfer";
 import { persistSave } from "../../persist-save";
+import { isPartitionSignedIn } from "../../refresh/harvest-window/session";
 import { withLinkedPageCapture } from "../../refresh/harvest/arena/api";
 import { captureFromSource } from "../../refresh/harvest/capture";
-import { isPartitionSignedIn } from "../../refresh/harvest-window/session";
 import { narrowToSplit, postSourceId } from "../../split-save-plan";
 import { extractorFor, resolveExtractor } from "../extractors";
 import type { Capture, RawJson } from "../extractors/types";
@@ -20,6 +21,7 @@ import { maxAttemptsFor } from "../specs";
 import { saveAuthorFrom, withYtdlpAuthor } from "../ytdlp-author";
 import { readSave } from "./apply";
 import { splitArticle } from "./article-document";
+import { keepsCurrentTitle } from "./harvest-title";
 
 interface HarvestPayload {
   force?: boolean;
@@ -27,10 +29,16 @@ interface HarvestPayload {
   linkedPage?: boolean;
 }
 
+interface HarvestContext extends TransferOptions {
+  /** This run's 1-based attempt, and the task's limit. */
+  attempt?: number;
+  maxAttempts?: number;
+}
+
 export async function runHarvestMetadata(
   saveId: string,
   payload: HarvestPayload = {},
-  ctx: TransferOptions = {},
+  ctx: HarvestContext = {},
 ): Promise<void> {
   const save = await readSave(saveId);
   if (!save) return;
@@ -63,10 +71,15 @@ export async function runHarvestMetadata(
             reportActivity: ctx.reportActivity,
             isSignedIn: isPartitionSignedIn,
             signal: ctx.signal,
+            finalAttempt:
+              ctx.attempt !== undefined &&
+              ctx.maxAttempts !== undefined &&
+              ctx.attempt >= ctx.maxAttempts,
           });
-  const { capture, files } = splitArticle(
+  const { capture: extracted, files } = splitArticle(
     withYtdlpAuthor(harvested, save.rawJson?.ytdlp),
   );
+  const capture = preserveReharvestMedia(extracted, stored);
 
   const harvestedRaw: RawJson = {
     capture,
@@ -79,6 +92,7 @@ export async function runHarvestMetadata(
   const pageUrl = arenaLinkUrl(rawJson.capture) ?? save.url;
   const patch = buildSavePatch(rawJson.capture, rawJson, pageUrl, save.source);
   if (pageUrl !== save.url) patch.url = pageUrl;
+  if (keepsCurrentTitle(save.title, rawJson.capture)) delete patch.title;
   const updated = await persistSave(saveId, patch, {
     actorReason: `harvest:${extractor.id}`,
     ...files,
@@ -113,6 +127,44 @@ async function addArchiveTask(saveId: string): Promise<void> {
     })
     .onConflictDoNothing()
     .run();
+}
+
+/**
+ * A medialess re-harvest of the same content keeps the previous evidence instead of erasing it.
+ * @remarks Only GitHub merges the media itself, because a resolving repository page always serves an og card, while other sources can genuinely lose media. A GitHub harvest that reads no media retries, so this merge applies to the Capture its last attempt keeps.
+ */
+export function preserveReharvestMedia(
+  capture: Capture,
+  stored: Capture | undefined,
+): Capture {
+  const merged = mergeRepositoryMedia(capture, stored);
+  return carryExhaustionMarker(merged, stored);
+}
+
+function mergeRepositoryMedia(
+  capture: Capture,
+  stored: Capture | undefined,
+): Capture {
+  if (capture.source !== "github") return capture;
+  if (!stored || stored.id !== capture.id) return capture;
+  if (walkCaptureMedia(capture).length > 0) return capture;
+  const media = walkCaptureMedia(stored).map((entry) => ({ ...entry }));
+  if (media.length === 0) return capture;
+  return { ...capture, media };
+}
+
+function carryExhaustionMarker(
+  capture: Capture,
+  stored: Capture | undefined,
+): Capture {
+  if (!stored || stored.id !== capture.id) return capture;
+  const exhausted = stored.extras?.mediaFetchExhausted;
+  if (!exhausted) return capture;
+  if (walkCaptureMedia(capture).length > 0) return capture;
+  return {
+    ...capture,
+    extras: { ...capture.extras, mediaFetchExhausted: exhausted },
+  };
 }
 
 function buildSavePatch(

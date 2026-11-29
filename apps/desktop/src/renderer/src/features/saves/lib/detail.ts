@@ -2,13 +2,10 @@ import { IMPORT_ORIGIN_LABELS } from "@pond/schema/import-origin";
 import { collectInfoRows } from "@/features/saves/lib/info-rows";
 import { getSourceLabel } from "@/features/saves/lib/source-labels";
 import type { Save } from "@/features/saves/types";
-import {
-  type AccountRef,
-  accountDisplayName,
-  findAccountRef,
-} from "@/features/search/query";
+import { accountDisplayName, findAccountRef } from "@/features/search/query";
+import type { AccountRef } from "@/features/search/query";
 
-type RowKind = "mono" | "author" | "account" | "platform" | "text";
+type RowKind = "author" | "account" | "platform" | "text";
 
 export interface DetailRow {
   id: string;
@@ -23,24 +20,13 @@ export interface DetailRow {
 
 const DETAIL_GROUPS = [
   {
-    title: "Properties",
-    ids: ["author", "from", "platform", "importedFrom", "type", "list"],
-  },
-  {
-    title: "Activity",
-    ids: [
-      "views",
-      "likes",
-      "comments",
-      "retweets",
-      "quotes",
-      "bookmarks",
-      "shares",
-    ],
+    title: "Origin",
+    ids: ["author", "from", "platform", "importedFrom", "list"],
   },
   {
     title: "File",
     ids: [
+      "type",
       "duration",
       "dimensions",
       "size",
@@ -53,7 +39,7 @@ const DETAIL_GROUPS = [
     ],
   },
   {
-    title: "EXIF",
+    title: "Camera",
     ids: [
       "cameraMake",
       "cameraModel",
@@ -65,11 +51,23 @@ const DETAIL_GROUPS = [
     ],
   },
   { title: "Dates", ids: ["taken", "published", "imported", "modified"] },
+  {
+    title: "Activity",
+    ids: [
+      "views",
+      "likes",
+      "comments",
+      "retweets",
+      "quotes",
+      "bookmarks",
+      "shares",
+    ],
+  },
 ] as const;
 
 export interface DetailGroup {
   title: string;
-  rows: DetailRow[];
+  rows: Array<DetailRow>;
 }
 
 function asHttpUrl(value: string | undefined): string | null {
@@ -103,6 +101,7 @@ function profileUrlFromHandle(source: string, handle: string): string | null {
   if (source === "vimeo") return `https://vimeo.com/${h}`;
   if (source === "dribbble") return `https://dribbble.com/${h}`;
   if (source === "unsplash") return `https://unsplash.com/@${h}`;
+  if (source === "linkedin") return `https://www.linkedin.com/in/${h}/`;
   if (source === "bluesky") return `https://bsky.app/profile/${h}`;
   return null;
 }
@@ -126,7 +125,7 @@ export function pickAuthorProfileUrl(
 
 function pickFromRow(
   save: Pick<Save, "accountId">,
-  refs: readonly AccountRef[],
+  refs: ReadonlyArray<AccountRef>,
 ): DetailRow | null {
   const id = save.accountId?.trim();
   if (!id) return null;
@@ -146,10 +145,10 @@ function pickFromRow(
 
 export function collectIdentityRows(
   save: Save,
-  refs: readonly AccountRef[] = [],
-): DetailRow[] {
-  const rows: DetailRow[] = [
-    { id: "id", label: "ID", value: save.id, kind: "mono" },
+  refs: ReadonlyArray<AccountRef> = [],
+): Array<DetailRow> {
+  const rows: Array<DetailRow> = [
+    { id: "id", label: "ID", value: save.id, kind: "text" },
   ];
   if (save.author) {
     const author: DetailRow = {
@@ -184,10 +183,10 @@ export function collectIdentityRows(
   return rows;
 }
 
-export function groupDetailRows(rows: DetailRow[]): DetailGroup[] {
+export function groupDetailRows(rows: Array<DetailRow>): Array<DetailGroup> {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const placed = new Set<string>();
-  const groups: DetailGroup[] = [];
+  const groups: Array<DetailGroup> = [];
 
   for (const group of DETAIL_GROUPS) {
     const next = group.ids.flatMap((id) => {
@@ -202,9 +201,9 @@ export function groupDetailRows(rows: DetailRow[]): DetailGroup[] {
 
   const leftover = rows.filter((row) => !placed.has(row.id));
   if (leftover.length > 0) {
-    const properties = groups.find((group) => group.title === "Properties");
-    if (properties) properties.rows.push(...leftover);
-    else groups.unshift({ title: "Properties", rows: leftover });
+    const file = groups.find((group) => group.title === "File");
+    if (file) file.rows.push(...leftover);
+    else groups.push({ title: "File", rows: leftover });
   }
 
   return groups;
@@ -212,8 +211,8 @@ export function groupDetailRows(rows: DetailRow[]): DetailGroup[] {
 
 function normalizeForCompare(text: string): string {
   return text
-    .replace(/https?:\/\/\S+/gi, "")
-    .replace(/\s+/g, " ")
+    .replaceAll(/https?:\/\/\S+/gi, "")
+    .replaceAll(/\s+/g, " ")
     .trim()
     .toLowerCase();
 }

@@ -8,7 +8,7 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
-const { basename, join, resolve } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { app } = require("electron");
 const sharp = require("sharp");
@@ -30,20 +30,20 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
   sandbox,
 }) {
   const startedAt = Date.now();
-  const deadline = startedAt + 250000;
+  const deadline = startedAt + 250_000;
   const initial = await query("library.info");
   const originalViewer = (await query("settings.getPrefs")).viewer;
-  const libraryId = readJson(join(initial.path, "metadata.json")).id;
+  const libraryId = readJson(nodePath.join(initial.path, "metadata.json")).id;
   const prefix = `circepreview${randomUUID().replaceAll("-", "")}`;
-  const directory = join(evidence, `previews-${Date.now()}`);
+  const directory = nodePath.join(evidence, `previews-${Date.now()}`);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const recordPath = join(directory, "ownership-and-results.json");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const pointers = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
-  ]
-    .filter(existsSync)
-    .map((path) => ({ path, content: readFileSync(path, "utf8") }));
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+  ].flatMap((path) =>
+    existsSync(path) ? [{ path, content: readFileSync(path, "utf8") }] : [],
+  );
   const record = {
     prefix,
     original: { path: initial.path, libraryId, viewer: originalViewer },
@@ -66,7 +66,7 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
   );
   const checkBudget = () =>
     assert.ok(Date.now() < deadline, "The finite preview UI budget expired.");
-  const waitUntil = async (read, label, timeout = 20000) => {
+  const waitUntil = async (read, label, timeout = 20_000) => {
     const end = Math.min(deadline, Date.now() + timeout);
     let lastError;
     while (Date.now() < end) {
@@ -98,7 +98,7 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
     const response = await fetch(`${origin}${path}`, {
       ...options,
       headers: { ...(await headers()), ...options.headers },
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(20_000),
     });
     assert.equal(response.status, 200, `Preview fixture ${path} must succeed.`);
     return response;
@@ -131,7 +131,7 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
     };
     record.fixtures.push(entry);
     saveRecord();
-    writeFileSync(join(directory, filename), bytes, { mode: 0o600 });
+    writeFileSync(nodePath.join(directory, filename), bytes, { mode: 0o600 });
     const upload = await (
       await request("/web/upload", {
         method: "PUT",
@@ -284,12 +284,12 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
         "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
       );
       writeFileSync(
-        join(directory, `${name}.png`),
+        nodePath.join(directory, `${name}.png`),
         (await owner.webContents.capturePage()).toPNG(),
         { mode: 0o600 },
       );
       writeFileSync(
-        join(directory, `${name}.txt`),
+        nodePath.join(directory, `${name}.txt`),
         await evaluate("document.body.innerText"),
         { mode: 0o600 },
       );
@@ -422,7 +422,7 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
     );
   };
   const download = async (target, entry, name) => {
-    const destination = join(directory, name);
+    const destination = nodePath.join(directory, name);
     let listener;
     let item;
     let timer;
@@ -431,7 +431,7 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
       timer = setTimeout(() => {
         item?.cancel();
         reject(new Error(`Preview download timed out: ${name}`));
-      }, 20000);
+      }, 20_000);
       listener = (_event, candidate) => {
         if (new URL(candidate.getURL()).origin !== new URL(origin).origin)
           return;
@@ -453,7 +453,10 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
       ]);
       assert.equal(statSync(destination).size, entry.bytes);
       assert.equal(digest(readFileSync(destination)), entry.sha256);
-      assert.equal(basename(item.getFilename()), basename(entry.path));
+      assert.equal(
+        nodePath.basename(item.getFilename()),
+        nodePath.basename(entry.path),
+      );
       completed = true;
     } finally {
       clearTimeout(timer);
@@ -465,7 +468,10 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
   let failure;
   let current;
   try {
-    const videoPath = resolve(__dirname, "../test/fixtures/web/video.mp4");
+    const videoPath = nodePath.resolve(
+      __dirname,
+      "../test/fixtures/web/video.mp4",
+    );
     assert.ok(existsSync(videoPath));
     const video = await fixture(
       "video",
@@ -636,7 +642,7 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
       await current.wait(
         "!document.querySelector('#video').paused && document.querySelector('#video').currentTime>=0.3",
         "actual native Play advances the video clock",
-        10000,
+        10_000,
       );
       const playback = await current.evaluate(`(() => {
         const video=document.querySelector('#video');
@@ -762,7 +768,10 @@ exports.verifyBrowserPreviews = async function verifyBrowserPreviews({
     try {
       const final = await query("library.info");
       assert.equal(final.path, initial.path);
-      assert.equal(readJson(join(final.path, "metadata.json")).id, libraryId);
+      assert.equal(
+        readJson(nodePath.join(final.path, "metadata.json")).id,
+        libraryId,
+      );
       for (const field of ["name", "icon", "mark", "accent"])
         assert.deepEqual(final[field], initial[field]);
       for (const pointer of pointers)

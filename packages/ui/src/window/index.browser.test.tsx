@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { cssVars } from "../css-vars";
+import { userEvent } from "vitest/browser";
 import { Window } from ".";
+import { cssVars } from "../css-vars";
 
 function Panes() {
   const [width, setWidth] = useState(240);
@@ -15,16 +15,18 @@ function Panes() {
         height: 240,
       }}
     >
-      <Window.Left
-        aria-label="Sidebar"
-        minWidth={200}
-        maxWidth={320}
-        width={width}
-        onResize={setWidth}
-      >
-        Sidebar
-      </Window.Left>
-      <Window.Center>Content</Window.Center>
+      <Window.Panes>
+        <Window.Left
+          aria-label="Sidebar"
+          minWidth={200}
+          maxWidth={320}
+          width={width}
+          onResize={setWidth}
+        >
+          Sidebar
+        </Window.Left>
+        <Window.Center>Content</Window.Center>
+      </Window.Panes>
     </Window.Root>
   );
 }

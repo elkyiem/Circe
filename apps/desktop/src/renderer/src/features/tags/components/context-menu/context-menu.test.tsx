@@ -3,10 +3,12 @@ import {
   menuLabels as labels,
   menuLabelsWithoutIcons,
 } from "@/shared/test/menu-labels";
-import { buildTagMenuItems, type TagMenuActions } from ".";
+import { buildTagMenuItems } from ".";
+import type { TagMenuActions } from ".";
 
 function actions(overrides: Partial<TagMenuActions> = {}): TagMenuActions {
   return {
+    name: "poster",
     groups: ["Design", "Reference"],
     mergeTargets: ["Inspiration", "Motion"],
     inGroup: "Design",
@@ -36,6 +38,7 @@ describe("tag context menu", () => {
       "Add to Starred",
       "Remove from Starred",
       "Rename Tag",
+      "Copy Tag Name",
       "Merge Into",
       "Inspiration",
       "Motion",
@@ -93,9 +96,12 @@ describe("tag context menu", () => {
     );
     if (merge?.type !== "submenu") throw new Error("Missing merge menu");
     const target = merge.items[0];
-    if (!target || target.type === "separator" || target.type === "submenu")
+    if (!target || target.type === "separator" || target.type === "submenu") {
       throw new Error("Missing merge target");
-    if ("onClick" in target) target.onClick?.();
+    }
+    if ("onClick" in target) {
+      target.onClick?.();
+    }
     expect(onMerge).toHaveBeenCalledWith("Inspiration");
   });
 });

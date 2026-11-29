@@ -1,6 +1,10 @@
-import { type Prefs, PrefsSchema } from "@pond/schema";
-import { act, type ComponentProps } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { PrefsSchema } from "@pond/schema";
+import type { Prefs } from "@pond/schema";
+import { isHTMLElement } from "@pond/ui/dom";
+import { act } from "react";
+import type { ComponentProps } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ViewerHud } from "@/features/saves/components/viewers/hud";
 import {
@@ -8,62 +12,41 @@ import {
   ViewerChrome,
 } from "@/features/saves/components/viewers/media-viewer/chrome";
 import { ViewerToolbarGroups } from "@/features/saves/components/viewers/viewer-toolbar-groups";
-import { loadPrefs } from "@/shared/state/prefs";
+import { normalise } from "@/features/saves/lib/reconcile";
+import { rememberCardThumbnail } from "@/features/saves/state/card-thumbnails";
+import { pool, upsertSave } from "@/features/saves/state/pool";
+import { savePrefsSection } from "@/shared/state/prefs";
+import { bridge } from "@/shared/test/pond-bridge";
+import { wireSave } from "@/shared/test/wire-save";
 import { VideoPlayer } from "./";
 
-const prefsListeners = new Set<(prefs: Prefs) => void>();
 let savedPrefs = PrefsSchema.parse({});
 
-function emitPrefs(next: Prefs): void {
-  savedPrefs = next;
-  const snapshot = structuredClone(savedPrefs);
-  for (const listener of prefsListeners) listener(snapshot);
-}
-
-function seedViewer(patch: Partial<Prefs["viewer"]>): void {
-  emitPrefs(
-    PrefsSchema.parse({
-      ...savedPrefs,
-      viewer: { ...savedPrefs.viewer, ...patch },
-    }),
-  );
+async function seedViewer(patch: Partial<Prefs["viewer"]>): Promise<void> {
+  await act(async () => savePrefsSection("viewer", patch));
 }
 
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
+  pool.clear();
   savedPrefs = PrefsSchema.parse({});
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal("pond", {
-    onPrefsChanged(listener: (prefs: Prefs) => void) {
-      prefsListeners.add(listener);
-      return () => prefsListeners.delete(listener);
-    },
-    query: async (name: string, params?: Partial<Prefs>) => {
-      if (name === "saves.mediaTiming") return { frameRate: 24 };
-      if (name === "settings.getPrefs") return structuredClone(savedPrefs);
-      if (name === "settings.setPrefs") {
+  bridge.use({
+    query: {
+      "saves.mediaTiming": () => ({ frameRate: 24 }),
+      "settings.getPrefs": () => structuredClone(savedPrefs),
+      "settings.setPrefs": (patch) => {
         savedPrefs = PrefsSchema.parse({
           ...savedPrefs,
-          ...params,
-          viewer: { ...savedPrefs.viewer, ...params?.viewer },
+          ...patch,
+          viewer: { ...savedPrefs.viewer, ...patch?.viewer },
         });
         return { ok: true, prefs: structuredClone(savedPrefs) };
-      }
-      return structuredClone(savedPrefs);
+      },
     },
-    tx: async () => ({ ok: true }),
   });
-  if (prefsListeners.size === 0) await loadPrefs();
-  else emitPrefs(savedPrefs);
+  await savePrefsSection("viewer", savedPrefs.viewer);
   Object.defineProperty(HTMLMediaElement.prototype, "play", {
     configurable: true,
     value: () => Promise.resolve(),
@@ -80,9 +63,16 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+async function paintFrames(count: number): Promise<void> {
+  for (let index = 0; index < count; index++) {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+  }
+}
 
 function TestVideoPlayer(props: Partial<ComponentProps<typeof VideoPlayer>>) {
   return (
@@ -199,11 +189,7 @@ it("composes one top video toolbar and one bottom playback toolbar", async () =>
 });
 
 it("keeps Space toggling playback after the seek bar is clicked", async () => {
-  const play = vi.fn(() => Promise.resolve());
-  Object.defineProperty(HTMLMediaElement.prototype, "play", {
-    configurable: true,
-    value: play,
-  });
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play");
   await act(async () => {
     root.render(<TestVideoPlayer />);
   });
@@ -214,7 +200,9 @@ it("keeps Space toggling playback after the seek bar is clicked", async () => {
   thumb.focus();
   await act(async () => {
     seek.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve);
+    });
   });
   expect(seek.contains(document.activeElement)).toBe(false);
 
@@ -233,7 +221,7 @@ it("seeks to the pressed point on the seek track", async () => {
   });
   const video = host.querySelector("video");
   const control = host.querySelector('[aria-label="Seek"]')?.firstElementChild;
-  if (!video || !(control instanceof HTMLElement)) {
+  if (!video || !isHTMLElement(control)) {
     throw new Error("Missing seek track");
   }
   Object.defineProperty(video, "duration", { configurable: true, value: 60 });
@@ -427,10 +415,23 @@ it("puts the whole viewer, playback toolbar included, in full screen", async () 
       "fullscreenEnabled",
       "fullscreenElement",
       "exitFullscreen",
-    ])
+    ]) {
       Reflect.deleteProperty(document, name);
+    }
     Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
   }
+});
+
+it("leaves fullscreen to the host when the viewer chrome is disabled", async () => {
+  await act(async () => {
+    root.render(
+      <ViewerChrome enabled={false}>
+        <VideoPlayer src="pond://test/clip.mp4" active />
+      </ViewerChrome>,
+    );
+  });
+  expect(host.querySelector('[aria-label="Playback"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label="Full screen"]')).toBeNull();
 });
 
 it("shows the video over the poster once the first frame loads", async () => {
@@ -444,7 +445,7 @@ it("shows the video over the poster once the first frame loads", async () => {
       </ViewerChrome>,
     );
   });
-  const poster = () => host.querySelector('img[src="pond://test/poster.jpg"]');
+  const poster = () => host.querySelector("[data-video-placeholder]");
   expect(poster()?.hasAttribute("data-covered")).toBe(false);
   expect(host.querySelector("video")?.hasAttribute("data-pending")).toBe(true);
 
@@ -452,12 +453,81 @@ it("shows the video over the poster once the first frame loads", async () => {
     host.querySelector("video")?.dispatchEvent(new Event("loadeddata"));
   });
 
+  expect(poster()?.hasAttribute("data-covered")).toBe(false);
+  expect(host.querySelector("video")?.hasAttribute("data-pending")).toBe(true);
+
+  await act(async () => paintFrames(2));
+
   expect(poster()?.hasAttribute("data-covered")).toBe(true);
   expect(host.querySelector("video")?.hasAttribute("data-pending")).toBe(false);
 });
 
+it("uses the card blurhash as the waiting surface for a single-video save", async () => {
+  const row = normalise(
+    wireSave({
+      id: "single-video-save",
+      blurhash: "LZKBm;}MoY_gxvX2jsrebbWBX8jG",
+      files: [
+        {
+          kind: "video",
+          path: "video-1.mp4",
+          sha256: "abc",
+          size: 1,
+          mimeType: "video/mp4",
+        },
+        {
+          kind: "subtitle",
+          path: "subtitle-1.vtt",
+          sha256: "def",
+          size: 1,
+          mimeType: "text/vtt",
+        },
+      ],
+    }),
+  );
+  if (!row) throw new Error("Missing video save fixture");
+  upsertSave(row);
+
+  await act(async () => {
+    root.render(
+      <ViewerChrome>
+        <VideoPlayer
+          src="pond://test/single-video.mp4"
+          saveId="single-video-save"
+          posterIsCrossFile
+        />
+      </ViewerChrome>,
+    );
+  });
+
+  expect(host.querySelector("[data-video-placeholder] canvas")).not.toBeNull();
+});
+
+it("keeps a cross-file poster out of the start and end surfaces even with a card thumbnail", async () => {
+  const src = "pond://test/youtube-cross-file.mp4";
+  const poster = "pond://test/youtube-platform-poster.jpg";
+  rememberCardThumbnail(src, poster);
+  await act(async () => {
+    root.render(
+      <ViewerChrome>
+        <VideoPlayer src={src} poster={poster} posterIsCrossFile />
+      </ViewerChrome>,
+    );
+  });
+
+  expect(host.querySelector(`img[src="${poster}"]`)).toBeNull();
+  expect(host.querySelector("[data-video-placeholder]")).not.toBeNull();
+
+  const video = host.querySelector("video");
+  if (!video) throw new Error("Missing video");
+  Object.defineProperty(video, "ended", { configurable: true, value: true });
+  await act(async () => video.dispatchEvent(new Event("ended")));
+
+  expect(host.querySelector(`img[src="${poster}"]`)).toBeNull();
+});
+
 it("holds the poster until a video frame is presented", async () => {
-  let present = () => {};
+  let present: (() => void) | undefined;
   Object.defineProperties(HTMLVideoElement.prototype, {
     requestVideoFrameCallback: {
       configurable: true,
@@ -480,14 +550,17 @@ it("holds the poster until a video frame is presented", async () => {
     await act(async () => {
       root.render(<TestVideoPlayer poster="pond://test/poster.jpg" />);
     });
-    const poster = () =>
-      host.querySelector('img[src="pond://test/poster.jpg"]');
+    const poster = () => host.querySelector("[data-video-placeholder]");
     await act(async () => {
       host.querySelector("video")?.dispatchEvent(new Event("loadeddata"));
     });
     expect(poster()?.hasAttribute("data-covered")).toBe(false);
 
-    await act(async () => present());
+    await act(async () => present?.());
+
+    expect(poster()?.hasAttribute("data-covered")).toBe(false);
+
+    await act(async () => paintFrames(2));
 
     expect(poster()?.hasAttribute("data-covered")).toBe(true);
   } finally {
@@ -503,15 +576,19 @@ it("holds the poster until a video frame is presented", async () => {
   }
 });
 
+/** jsdom lays nothing out, so the viewer reports the size a real 800px square would. */
+function squareViewer() {
+  return { width: 800, height: 800 };
+}
+
 it("fits the video and its poster before first paint", async () => {
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
   await act(async () => {
     root.render(
       <TestVideoPlayer
         poster="pond://test/poster.jpg"
         width={1080}
         height={1920}
+        measure={squareViewer}
       />,
     );
   });
@@ -568,7 +645,7 @@ it("carries mute to the next preview and keeps volume", async () => {
 });
 
 it("opens a preview muted when the preference was saved", async () => {
-  seedViewer({ videoMuted: true });
+  await seedViewer({ videoMuted: true });
   await act(async () => {
     root.render(<TestVideoPlayer />);
   });
@@ -653,7 +730,7 @@ it("changes video volume with the arrow keys", async () => {
   const mute = host.querySelector('button[aria-label="Mute"]');
   try {
     for (const control of [field, range, slider, seek, mute]) {
-      if (!(control instanceof HTMLElement)) {
+      if (!isHTMLElement(control)) {
         throw new Error("Missing interactive control");
       }
       control.focus();
@@ -667,17 +744,28 @@ it("changes video volume with the arrow keys", async () => {
   }
 });
 
+const playIndicator = () =>
+  host.querySelector<HTMLElement>("[data-play-indicator]");
+
+function currentVideo(): HTMLVideoElement {
+  const element = host.querySelector("video");
+  if (!element) {
+    throw new Error("Missing video");
+  }
+  return element;
+}
+
 it("toggles playback by clicking the video and ignores toolbar clicks", async () => {
   let paused = true;
-  const play = vi.fn(function (this: HTMLMediaElement) {
+  function startPlayback(this: HTMLMediaElement) {
     paused = false;
     this.dispatchEvent(new Event("play"));
     return Promise.resolve();
-  });
-  const pause = vi.fn(function (this: HTMLMediaElement) {
+  }
+  function stopPlayback(this: HTMLMediaElement) {
     paused = true;
     this.dispatchEvent(new Event("pause"));
-  });
+  }
   const previousPaused = Object.getOwnPropertyDescriptor(
     HTMLMediaElement.prototype,
     "paused",
@@ -688,43 +776,39 @@ it("toggles playback by clicking the video and ignores toolbar clicks", async ()
   });
   Object.defineProperty(HTMLMediaElement.prototype, "play", {
     configurable: true,
-    value: play,
+    value: startPlayback,
   });
   Object.defineProperty(HTMLMediaElement.prototype, "pause", {
     configurable: true,
-    value: pause,
+    value: stopPlayback,
   });
-
-  const indicator = () =>
-    host.querySelector<HTMLElement>("[data-play-indicator]");
-  const video = () => {
-    const element = host.querySelector("video");
-    if (!element) throw new Error("Missing video");
-    return element;
-  };
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause");
 
   try {
-    seedViewer({ autoplayVideo: false });
+    await seedViewer({ autoplayVideo: false });
     await act(async () => {
       root.render(<TestVideoPlayer />);
     });
-    expect(indicator()?.hasAttribute("data-paused")).toBe(true);
-    expect(video().parentElement?.contains(indicator() ?? null)).toBe(true);
-    expect(indicator()?.querySelector("svg")).not.toBeNull();
+    expect(playIndicator()?.hasAttribute("data-paused")).toBe(true);
+    expect(
+      currentVideo().parentElement?.contains(playIndicator() ?? null),
+    ).toBe(true);
+    expect(playIndicator()?.querySelector("svg")).not.toBeNull();
 
     play.mockClear();
     pause.mockClear();
-    await act(async () => video().click());
+    await act(async () => currentVideo().click());
     expect(play).toHaveBeenCalledTimes(1);
     expect(pause).not.toHaveBeenCalled();
-    expect(indicator()?.hasAttribute("data-paused")).toBe(false);
+    expect(playIndicator()?.hasAttribute("data-paused")).toBe(false);
 
     play.mockClear();
     pause.mockClear();
-    await act(async () => video().click());
+    await act(async () => currentVideo().click());
     expect(pause).toHaveBeenCalledTimes(1);
     expect(play).not.toHaveBeenCalled();
-    expect(indicator()?.hasAttribute("data-paused")).toBe(true);
+    expect(playIndicator()?.hasAttribute("data-paused")).toBe(true);
 
     play.mockClear();
     pause.mockClear();
@@ -739,7 +823,7 @@ it("toggles playback by clicking the video and ignores toolbar clicks", async ()
     });
     expect(play).toHaveBeenCalledTimes(1);
     expect(pause).not.toHaveBeenCalled();
-    expect(indicator()?.hasAttribute("data-paused")).toBe(false);
+    expect(playIndicator()?.hasAttribute("data-paused")).toBe(false);
 
     play.mockClear();
     pause.mockClear();
@@ -759,14 +843,14 @@ it("toggles playback by clicking the video and ignores toolbar clicks", async ()
     await act(async () => playback.click());
     expect(pause).toHaveBeenCalledTimes(1);
     expect(play).not.toHaveBeenCalled();
-    expect(indicator()?.hasAttribute("data-paused")).toBe(true);
+    expect(playIndicator()?.hasAttribute("data-paused")).toBe(true);
 
     play.mockClear();
     pause.mockClear();
     const overlay = document.createElement("button");
     overlay.type = "button";
     overlay.setAttribute("aria-label", "Overlay");
-    video().parentElement?.append(overlay);
+    currentVideo().parentElement?.append(overlay);
     await act(async () => {
       seek.click();
       rotate.click();
@@ -776,7 +860,7 @@ it("toggles playback by clicking the video and ignores toolbar clicks", async ()
     overlay.remove();
     expect(play).not.toHaveBeenCalled();
     expect(pause).not.toHaveBeenCalled();
-    expect(indicator()?.hasAttribute("data-paused")).toBe(true);
+    expect(playIndicator()?.hasAttribute("data-paused")).toBe(true);
 
     await act(async () => root.render(null));
     play.mockClear();
@@ -791,7 +875,7 @@ it("toggles playback by clicking the video and ignores toolbar clicks", async ()
     expect(host.querySelector("[data-play-indicator]")).toBeNull();
     play.mockClear();
     pause.mockClear();
-    await act(async () => video().click());
+    await act(async () => currentVideo().click());
     expect(play).not.toHaveBeenCalled();
     expect(pause).not.toHaveBeenCalled();
   } finally {

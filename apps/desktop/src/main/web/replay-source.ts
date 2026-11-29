@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { byteRange } from "../lib/byte-range";
 import type { PreparedReplayArchive } from "./replay-archive";
+import { readableResponseBody } from "./response-body";
 
 /** Only a prepared private derivative can be streamed through this adapter. */
 export function replaySourceResponse(input: {
@@ -39,7 +40,9 @@ export function replaySourceResponse(input: {
     end: selected.end,
     signal: input.signal,
   });
-  const settled = new Promise<void>((resolve) => reader.once("close", resolve));
+  const settled = new Promise<void>((resolve) => {
+    reader.once("close", resolve);
+  });
   input.track(settled);
   async function* bytes() {
     try {
@@ -57,7 +60,7 @@ export function replaySourceResponse(input: {
   // Cancellation may arrive before the generator's first pull/finally block.
   byteStream.once("close", () => reader.destroy());
   reader.on("error", (error) => byteStream.destroy(error));
-  /** SAFETY: the generator yields only byte buffers; toWeb omits that specialization. */
-  const body = Readable.toWeb(byteStream) as ReadableStream<Uint8Array>;
+  // The generator yields only byte buffers.
+  const body = readableResponseBody(byteStream);
   return new Response(body, { status: range ? 206 : 200, headers });
 }

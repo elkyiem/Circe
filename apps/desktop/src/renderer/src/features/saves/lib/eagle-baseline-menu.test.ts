@@ -1,7 +1,7 @@
 import type { MenuItemSpec } from "@pond/ui";
-import { describe, expect, it } from "vitest";
-import "@/app/effects/save-library-bridge";
 import { clipEmbeddingVersion, embeddingDimensions } from "@shared/embeddings";
+import "@/app/effects/save-library-bridge";
+import { describe, expect, it } from "vitest";
 import type { Save } from "@/features/saves/types";
 import { menuLabels as labels } from "@/shared/test/menu-labels";
 import { buildSaveMenu } from "./menu";
@@ -125,7 +125,7 @@ function fontSave(): Save {
 }
 
 function findSubmenu(
-  items: MenuItemSpec[],
+  items: Array<MenuItemSpec>,
   label: string,
 ): Extract<MenuItemSpec, { type: "submenu" }> | undefined {
   for (const item of items) {
@@ -186,6 +186,33 @@ describe("Eagle baseline save menu", () => {
       clipboardEmpty: true,
     });
     expect(labels(items)).toContain("Combine Images");
+  });
+
+  it("offers Group Saves for finished image and video saves", () => {
+    const items = buildSaveMenu(
+      [
+        { ...gifSave(), status: "complete" },
+        { ...videoSave(), status: "complete" },
+      ],
+      { clipboardEmpty: true },
+    );
+    expect(labels(items)).toContain("Group Saves");
+  });
+
+  it("hides Group Saves for one save or a save still downloading", () => {
+    const single = buildSaveMenu(
+      { ...gifSave(), status: "complete" },
+      { clipboardEmpty: true },
+    );
+    expect(labels(single)).not.toContain("Group Saves");
+    const busy = buildSaveMenu(
+      [
+        { ...gifSave(), status: "complete" },
+        { ...videoSave(), status: "ingesting" },
+      ],
+      { clipboardEmpty: true },
+    );
+    expect(labels(busy)).not.toContain("Group Saves");
   });
 
   it("keeps the selected save count in the new-folder action", () => {

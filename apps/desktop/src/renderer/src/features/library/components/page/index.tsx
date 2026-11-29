@@ -1,98 +1,78 @@
-import { Shell } from "@pond/ui";
-import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useLayoutEffect, useMemo, useRef } from "react";
-import { FileRing } from "@/features/library/components/file-ring";
-import { FilterBar } from "@/features/library/components/filter-menu";
-import { InboxReview } from "@/features/library/components/inbox-review";
-import { LibraryView } from "@/features/library/components/view";
-import { AppShell } from "@/features/library/components/workspace-shell";
-import { showsLibraryGrid } from "@/features/library/lib/grid-path";
-import { useLibraryNav } from "@/features/library/state/library-chrome";
+import { Window } from "@pond/ui";
+import { Outlet } from "@tanstack/react-router";
+import { useLayoutEffect, useRef } from "react";
 import {
-  getLastListPath,
-  getLastListSearch,
-  rememberListPath,
-  SaveSelectionBar,
-} from "@/features/saves";
+  LibrarySearch,
+  LibrarySearchActions,
+} from "@/features/library/components/chrome";
+import { InboxReview } from "@/features/library/components/inbox-review";
+import { RailPages } from "@/features/library/components/rail-pages";
+import { SaveDetailPage } from "@/features/library/components/save-detail-page";
+import { NotificationBridge } from "@/features/notifications";
 import {
   resultNavigation,
-  saveIdFromPath,
   selection,
+  useOpenSaveId,
 } from "@/features/saves/navigation";
-import {
-  ScrollRestorationContext,
-  useScrollRestoration,
-} from "@/shared/hooks/use-scroll-restoration";
+import { setViewerToolbarHost } from "@/features/saves/viewer-toolbar";
+import { SearchChrome } from "@/shared/components/search-chrome";
+import { useRouteMeta } from "@/shared/lib/route-meta";
+import { setPageToolbarHost } from "@/shared/state/page-toolbar";
 import styles from "./styles.module.css";
 
 export function Library() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const search = useRouterState({ select: (s) => s.location.searchStr });
-  const isSave = saveIdFromPath(pathname) !== null;
-  const nav = useLibraryNav();
-  const showLibraryGrid = showsLibraryGrid(pathname);
+  const { surface, nav } = useRouteMeta();
+  const saveId = useOpenSaveId();
+  const saveOpen = saveId !== null;
+  const grid = surface === "grid";
 
+  const reviewing = grid && nav?.kind === "inbox";
+  const wasOpen = useRef(saveOpen);
+  /** Focus only lands once this commit lifts `inert` from the grid, not when the URL changes. Inbox review keeps the grid covered and focuses its own deck. */
   useLayoutEffect(() => {
-    rememberListPath(pathname, search);
-  }, [pathname, search]);
-
-  const wasSave = useRef(isSave);
-  /** Focus only lands once this commit lifts `inert` from the grid, not when the route is pushed. */
-  useLayoutEffect(() => {
-    const closed = wasSave.current && !isSave;
-    wasSave.current = isSave;
-    if (!closed || !showLibraryGrid) return;
+    const closed = wasOpen.current && !saveOpen;
+    wasOpen.current = saveOpen;
+    if (!closed || !grid || reviewing) return;
     const cursor = selection.getCursor();
     if (cursor) void resultNavigation.reveal(cursor, { focus: true });
-  }, [isSave, showLibraryGrid]);
+  }, [saveOpen, grid, reviewing]);
 
-  const listPath = isSave ? getLastListPath() : pathname;
-  const listSearch = isSave ? getLastListSearch() : search;
-  const restoration = useScrollRestoration(`${listPath}${listSearch}`);
-  /** The grid stays mounted under an open Save, so a route change must not re-render it. */
-  const view = useMemo(() => <LibraryView />, []);
-  const covered = isSave || nav.kind === "inbox";
+  const covered = saveOpen || reviewing;
 
   return (
-    <div className={styles.stage}>
-      {showLibraryGrid ? (
-        <div
-          className={styles["keep-alive"]}
-          data-suppressed={isSave || undefined}
-          inert={covered || undefined}
-          aria-hidden={covered || undefined}
-        >
-          <AppShell.Content>
-            <Shell.Body className={styles.body}>
-              {isSave ? null : (
-                <div className={styles.chrome}>
-                  <FilterBar />
-                </div>
-              )}
-              <ScrollRestorationContext.Provider value={restoration}>
-                <Shell.Main
-                  ref={restoration.ref}
-                  className={styles.main}
-                  data-library-grid-viewport
-                >
-                  {view}
-                </Shell.Main>
-              </ScrollRestorationContext.Provider>
-              {isSave ? null : <SaveSelectionBar />}
-              {isSave ? null : <FileRing />}
-            </Shell.Body>
-          </AppShell.Content>
-        </div>
-      ) : null}
-
-      {showLibraryGrid && !isSave ? <InboxReview /> : null}
-      {isSave ? (
-        <div className={styles.overlay}>
-          <Outlet />
-        </div>
-      ) : !showLibraryGrid ? (
-        <Outlet />
-      ) : null}
-    </div>
+    <>
+      <Window.Header>
+        {saveOpen ? (
+          <div className={styles.viewer} ref={setViewerToolbarHost} />
+        ) : grid ? (
+          <SearchChrome.Bar>
+            <LibrarySearch />
+            <LibrarySearchActions />
+          </SearchChrome.Bar>
+        ) : (
+          <div ref={setPageToolbarHost} />
+        )}
+      </Window.Header>
+      <Window.Body className={styles.stage}>
+        {surface === "rail" ? null : (
+          <div
+            className={styles.surface}
+            data-suppressed={saveOpen || undefined}
+            inert={covered || undefined}
+            aria-hidden={covered || undefined}
+          >
+            <Outlet />
+          </div>
+        )}
+        {grid ? <InboxReview /> : null}
+        {saveId !== null ? (
+          <div className={styles.overlay}>
+            <SaveDetailPage id={saveId} />
+          </div>
+        ) : null}
+        <RailPages />
+        <NotificationBridge />
+      </Window.Body>
+    </>
   );
 }

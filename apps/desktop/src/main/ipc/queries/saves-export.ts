@@ -8,23 +8,27 @@ import { z } from "zod";
 import type { QueryResult } from "../../../shared/query-contracts";
 import { copyExportFile, writeExportFile } from "../../core/export-files";
 import {
-  exportSavesToDirectory,
+  availableExportPath,
+  exportFilesName,
   exportSavesToEaglePackage,
+  exportSavesToFolder,
+  exportSavesToZip,
 } from "../../core/export-saves";
 import { exportPondPackage } from "../../core/pond-package";
+import {
+  exportSharePage,
+  loadSharePageViewer,
+  resolveSharePageTarget,
+  sharePageFolderName,
+} from "../../core/share-page";
 import { runTransferJob } from "../../core/transfer-jobs";
 import { getDb } from "../../db";
 import { toCsv } from "../../lib/csv";
 import { showNativeShareMenu } from "../../lib/native-share";
 import { libraryRoot } from "../../paths";
 import { resolveSaveFilePath } from "../helpers";
-import {
-  FileIndexParam,
-  type QueryHandlerMap,
-  query,
-  StringListParam,
-  StringParam,
-} from "./params";
+import { FileIndexParam, query, StringListParam, StringParam } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 const IdListParams = z.object({ ids: StringListParam });
 
@@ -37,8 +41,9 @@ export const savesExportQueries = {
         defaultPath: "Saves.eaglepack",
         buttonLabel: "Export",
       });
-      if (picked.canceled || !picked.filePath)
+      if (picked.canceled || !picked.filePath) {
         return { ok: false, reason: "cancelled" };
+      }
       try {
         const destination = picked.filePath.endsWith(".eaglepack")
           ? picked.filePath
@@ -75,8 +80,9 @@ export const savesExportQueries = {
         defaultPath: "Saves.pondpack",
         buttonLabel: "Export",
       });
-      if (picked.canceled || !picked.filePath)
+      if (picked.canceled || !picked.filePath) {
         return { ok: false, reason: "cancelled" };
+      }
       try {
         const destination = picked.filePath.endsWith(".pondpack")
           ? picked.filePath
@@ -111,8 +117,8 @@ export const savesExportQueries = {
       const row = rows[0];
       const ext = extname(target.path);
       const base = (row?.title ?? row?.id ?? "save")
-        .replace(/[\\/:*?"<>|]+/g, " ")
-        .replace(/\s+/g, " ")
+        .replaceAll(/[\\/:*?"<>|]+/g, " ")
+        .replaceAll(/\s+/g, " ")
         .trim()
         .slice(0, 120);
       const defaultName = `${base || "save"}${ext}`;
@@ -130,8 +136,8 @@ export const savesExportQueries = {
           basename(result.filePath),
         );
         return { ok: true, path };
-      } catch (err) {
-        log.warn("[pond ipc] saves.exportFile failed", err);
+      } catch (error) {
+        log.warn("[pond ipc] saves.exportFile failed", error);
         return { ok: false, reason: "internal_error" };
       }
     },
@@ -161,25 +167,40 @@ export const savesExportQueries = {
   ),
 
   "saves.exportFiles": query(
-    IdListParams,
+    IdListParams.extend({
+      zip: z.boolean().optional(),
+      fromFolders: z.boolean().optional(),
+    }),
     async (params): Promise<QueryResult<"saves.exportFiles">> => {
       const ids = params.ids.filter(Boolean);
-      if (ids.length === 0)
+      if (ids.length === 0) {
         return { ok: false, error: "Choose Saves to export." };
+      }
 
       const picked = await dialog.showOpenDialog({
+        title: params.zip ? "Export Files as ZIP" : "Export Files",
+        message: "Choose where to save the export.",
+        buttonLabel: "Export",
         properties: ["openDirectory", "createDirectory"],
       });
       if (picked.canceled || !picked.filePaths[0]) {
         return { ok: false, reason: "cancelled" };
       }
       const dir = picked.filePaths[0];
+      const path = await availableExportPath(
+        dir,
+        await exportFilesName(ids, { fromFolders: params.fromFolders }),
+        params.zip ? ".zip" : "",
+      );
 
       const { exported } = await runTransferJob(
-        { kind: "export_files", origin: libraryRoot(), destination: dir, ids },
-        () => exportSavesToDirectory(ids, dir),
+        { kind: "export_files", origin: libraryRoot(), destination: path, ids },
+        () =>
+          params.zip
+            ? exportSavesToZip(ids, path)
+            : exportSavesToFolder(ids, path),
       );
-      return { ok: true, exported, dir };
+      return { ok: true, exported, dir, path };
     },
   ),
 
@@ -187,8 +208,9 @@ export const savesExportQueries = {
     IdListParams,
     async (params): Promise<QueryResult<"saves.exportWebp">> => {
       const ids = params.ids.filter(Boolean);
-      if (ids.length === 0)
+      if (ids.length === 0) {
         return { ok: false, error: "Choose Saves to export." };
+      }
       const picked = await dialog.showOpenDialog({
         properties: ["openDirectory", "createDirectory"],
       });
@@ -206,11 +228,69 @@ export const savesExportQueries = {
             .toBuffer();
           await writeExportFile(dir, `${id}.webp`, bytes);
           exported += 1;
-        } catch (err) {
-          log.warn("[pond ipc] exportWebp failed", id, err);
+        } catch (error) {
+          log.warn("[pond ipc] exportWebp failed", id, error);
         }
       }
       return { ok: true, exported, dir };
+    },
+  ),
+
+  "saves.exportSharePage": query(
+    IdListParams.extend({ folderId: StringParam }),
+    async (params): Promise<QueryResult<"saves.exportSharePage">> => {
+      const ids = params.ids.filter(Boolean);
+      if (ids.length === 0) {
+        return { ok: false, error: "Choose Saves to export." };
+      }
+      const target = { ids, folderId: params.folderId || undefined };
+      try {
+        const viewer = await loadSharePageViewer();
+        const { title } = await resolveSharePageTarget(target);
+        const picked = await dialog.showOpenDialog({
+          title: "Export Share Page",
+          message: "Choose where to save the Share Page.",
+          buttonLabel: "Export",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (picked.canceled || !picked.filePaths[0]) {
+          return { ok: false, reason: "cancelled" };
+        }
+        const destination = await availableExportPath(
+          picked.filePaths[0],
+          sharePageFolderName(title),
+        );
+        const result = await runTransferJob(
+          {
+            kind: "export_share_page",
+            origin: libraryRoot(),
+            destination,
+            ids,
+            folderId: target.folderId,
+          },
+          () =>
+            exportSharePage({
+              target,
+              destination,
+              libraryRoot: libraryRoot(),
+              viewer,
+            }),
+        );
+        return { ok: true, ...result };
+      } catch (error) {
+        /** Cancelling from Downloads stops the job; it isn't a failure to report. */
+        if (error instanceof Error && error.name === "TransferCancelledError") {
+          return { ok: false, reason: "cancelled" };
+        }
+        log.warn("[pond ipc] saves.exportSharePage failed", error);
+        return {
+          ok: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Couldn't export the Share Page.",
+        };
+      }
     },
   ),
 

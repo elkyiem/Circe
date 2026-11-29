@@ -10,7 +10,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { saves } from "@pond/schema/db";
 import { desc, inArray, isNull } from "drizzle-orm";
 import log from "electron-log/main.js";
@@ -63,8 +62,10 @@ import { renderWebCanvas } from "./canvas-render";
 import {
   exportDownloadFilesForBrowser,
   exportDownloadForBrowser,
-  type WebDownloadExport,
-  type WebDownloadFilesExport,
+} from "./downloader-export";
+import type {
+  WebDownloadExport,
+  WebDownloadFilesExport,
 } from "./downloader-export";
 import { createWebEagleImport } from "./eagle-import";
 import { WebRequestError } from "./errors";
@@ -73,12 +74,13 @@ import { createWebInference } from "./inference";
 import { prepareWebManualSave } from "./manual-save-input";
 import { indexedMediaPath } from "./media";
 import { createWebPackageImports } from "./package-import";
+import { readableResponseBody } from "./response-body";
 import { createWebTransfers } from "./transfers";
 import { createWebUploads } from "./uploads";
 
 const Token = z.string().regex(/^iris-upload:[0-9a-f-]{36}$/);
 const Selection = z.object({
-  ids: z.array(z.string().min(1).max(200)).max(100000),
+  ids: z.array(z.string().min(1).max(200)).max(100_000),
 });
 const Download = z.strictObject({
   libraryId: z.string(),
@@ -86,6 +88,29 @@ const Download = z.strictObject({
   file: z.string(),
   count: z.number().int().nonnegative(),
 });
+
+async function finish(
+  directory: { id: string; path: string },
+  filename: string,
+  file: string,
+  count: number,
+  expected: string,
+) {
+  await writeFile(
+    join(directory.path, "download.json"),
+    JSON.stringify({ libraryId: expected, filename, file, count }),
+    { flag: "wx", mode: 0o600 },
+  );
+  return {
+    ok: true,
+    download: `/web/download/${directory.id}`,
+    filename,
+    exported: count,
+    count,
+    path: filename,
+    dir: filename,
+  };
+}
 
 export function createWebFiles(root: string) {
   const uploads = createWebUploads(join(root, "uploads"));
@@ -114,28 +139,6 @@ export function createWebFiles(root: string) {
     await mkdir(path, { mode: 0o700 });
     return { id, path };
   }
-  async function finish(
-    directory: { id: string; path: string },
-    filename: string,
-    file: string,
-    count: number,
-    expected: string,
-  ) {
-    await writeFile(
-      join(directory.path, "download.json"),
-      JSON.stringify({ libraryId: expected, filename, file, count }),
-      { flag: "wx", mode: 0o600 },
-    );
-    return {
-      ok: true,
-      download: `/web/download/${directory.id}`,
-      filename,
-      exported: count,
-      count,
-      path: filename,
-      dir: filename,
-    };
-  }
   const packageImports = createWebPackageImports({
     root,
     libraryRoot,
@@ -156,6 +159,16 @@ export function createWebFiles(root: string) {
       exportFiles: exportSavesToDirectory,
       exportEagle: exportSavesToEaglePackage,
       exportPackage: exportPondPackage,
+      async exportSharePage(ids, folderId, destination) {
+        const { exportSharePage, loadSharePageViewer } =
+          await import("../core/share-page");
+        return exportSharePage({
+          target: { ids, folderId },
+          destination,
+          libraryRoot: libraryRoot(),
+          viewer: await loadSharePageViewer(),
+        });
+      },
     },
   });
   return {
@@ -255,7 +268,7 @@ export function createWebFiles(root: string) {
           });
         }
         const directory = await workDirectory();
-        const filename = `${(save.title?.trim() || file.path).replace(/\.[^.]*$/, "").replace(/[/\\:*?"<>|\p{Cc}]/gu, "-") || "Animation"}.lottie`;
+        const filename = `${(save.title?.trim() || file.path).replace(/\.[^.]*$/, "").replaceAll(/[/\\:*?"<>|\p{Cc}]/gu, "-") || "Animation"}.lottie`;
         await writeFile(join(directory.path, "animation.lottie"), bytes, {
           flag: "wx",
           mode: 0o600,
@@ -363,7 +376,7 @@ export function createWebFiles(root: string) {
         const input = WebCanvasRenderSchema.parse(params);
         const image = await renderWebCanvas(input, expected);
         const directory = await workDirectory();
-        const filename = `${input.canvas.name.replace(/[/\\:*?"<>|]/g, "-").trim() || "Canvas"}.${input.format}`;
+        const filename = `${input.canvas.name.replaceAll(/[/\\:*?"<>|]/g, "-").trim() || "Canvas"}.${input.format}`;
         const file = `canvas.${input.format}`;
         await writeFile(
           join(directory.path, file),
@@ -486,7 +499,7 @@ export function createWebFiles(root: string) {
                 }),
               )
               .min(1)
-              .max(10000),
+              .max(10_000),
           })
           .parse(params);
         const directory = await workDirectory();
@@ -513,6 +526,18 @@ export function createWebFiles(root: string) {
           )),
           copied: files.length,
         };
+      } else if (name === "saves.copyPrompt") {
+        const { savesPromptText } = await import("../ipc/queries/open-with");
+        result = await savesPromptText(Selection.parse(params).ids);
+      } else if (name === "saves.exportSharePage") {
+        const { ids } = Selection.parse(params);
+        const folderId = z.string().optional().parse(params.folderId);
+        result = await transfers.export(
+          "export_share_page",
+          ids.filter(Boolean),
+          expected,
+          folderId || undefined,
+        );
       } else if (name.startsWith("saves.export")) {
         const { ids } = Selection.parse(params);
         if (name === "saves.exportCsv") {
@@ -687,13 +712,10 @@ export function createWebFiles(root: string) {
           "content-range",
           `bytes ${range.start}-${range.end}/${size}`,
         );
-      /** SAFETY: Node's web stream carries Uint8Array chunks accepted by the Fetch Response body. */
       const body =
         request.method === "HEAD"
           ? null
-          : (Readable.toWeb(
-              createReadStream(path, range ?? {}),
-            ) as ReadableStream<Uint8Array>);
+          : readableResponseBody(createReadStream(path, range ?? {}));
       return new Response(body, { status: range ? 206 : 200, headers });
     },
   };

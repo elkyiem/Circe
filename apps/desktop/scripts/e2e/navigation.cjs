@@ -9,7 +9,7 @@ exports.createNavigation = ({ run, waitFor, click }) => {
     );
     await waitFor(
       `!window.__e2eNavigating && Boolean(window.pond && document.querySelector('[data-slot=window]')) && Boolean(${ready})`,
-      30000,
+      30_000,
     );
   };
   /** Marks the first element whose text matches so the native pointer can click it. */

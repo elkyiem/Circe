@@ -38,7 +38,7 @@ const owned = (save) =>
   save.url?.includes(nonce) ||
   save.sourceId?.includes(nonce);
 const rows = async () =>
-  (await host.query("saves.list", { limit: 10000 })).filter(owned);
+  (await host.query("saves.list", { limit: 10_000 })).filter(owned);
 const remember = async () => {
   const saves = await rows();
   for (const save of saves) ownedIds.add(save.id);
@@ -348,7 +348,7 @@ try {
     await host.call("inference", { op: "embedTexts", texts: [] }),
     [],
   );
-  await pause(17000);
+  await pause(17_000);
   assert.deepEqual(
     await host.call("inference", { op: "embedTexts", texts: [] }),
     [],
@@ -390,13 +390,10 @@ try {
         "All nonce-owned Saves must be retired.",
       );
     }
-  } catch (cleanup) {
+  } catch (error) {
     failure = failure
-      ? new AggregateError(
-          [failure, cleanup],
-          "Release check and cleanup failed",
-        )
-      : cleanup;
+      ? new AggregateError([failure, error], "Release check and cleanup failed")
+      : error;
   } finally {
     try {
       if (originalPause !== undefined)

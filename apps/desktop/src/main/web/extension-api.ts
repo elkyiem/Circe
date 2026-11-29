@@ -4,14 +4,11 @@ import {
   ExtensionOriginSchema,
   ExtensionPairRequestSchema,
 } from "@pond/schema/extension-connection";
-import {
-  type NativeRequest,
-  type NativeResponse,
-  nativeRequestSchema,
-} from "@pond/schema/native";
+import { nativeRequestSchema } from "@pond/schema/native";
+import type { NativeRequest, NativeResponse } from "@pond/schema/native";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { z } from "zod";
+import type { z } from "zod";
 import type { ExtensionAuth } from "./extension-auth";
 
 export interface ExtensionHost {
@@ -21,10 +18,14 @@ export interface ExtensionHost {
   dispatch(request: NativeRequest, libraryId: string): Promise<NativeResponse>;
 }
 
+function isZodError(error: Error): error is z.ZodError {
+  return "issues" in error && Array.isArray(error.issues);
+}
+
 /** Extension credentials never authorize the renderer API, files, media, or arbitrary operations. */
 export function createExtensionApi(
   host: ExtensionHost,
-  origins: () => string[],
+  origins: () => Array<string>,
 ) {
   const app = new Hono();
   const failures = new Map<string, { count: number; until: number }>();
@@ -135,11 +136,11 @@ export function createExtensionApi(
       {
         ok: false,
         error:
-          error instanceof z.ZodError || error instanceof SyntaxError
+          isZodError(error) || error instanceof SyntaxError
             ? "invalid_request"
             : "internal",
       },
-      error instanceof z.ZodError || error instanceof SyntaxError ? 422 : 500,
+      isZodError(error) || error instanceof SyntaxError ? 422 : 500,
     ),
   );
   app.all("*", (c) => c.notFound());

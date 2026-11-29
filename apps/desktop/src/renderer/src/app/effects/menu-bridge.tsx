@@ -27,6 +27,7 @@ import {
   runNewAction,
   verifyIntegrity,
 } from "@/features/library/components/new-menu/actions";
+import { gridTakes } from "@/features/library/lib/grid-commands";
 import {
   backupLibrary,
   createLibrary,
@@ -60,16 +61,20 @@ import {
 } from "@/features/saves/lib/actions";
 import { confirmEmptyTrash } from "@/features/saves/lib/empty-trash";
 import {
+  requirePrimarySaveTarget,
+  requireSaveTargets,
+  saveTargets,
+} from "@/features/saves/lib/save-targets";
+import {
   moveSavesToTrash,
   moveSelectionToTrash,
 } from "@/features/saves/lib/triage";
 import { inspect } from "@/features/saves/state/inspect";
 import { pool } from "@/features/saves/state/pool";
-import { primarySelection, selection } from "@/features/saves/state/selection";
 import { CONNECTABLE, WATCH_MENU_SOURCES } from "@/features/sources/lib/create";
 import { openSources } from "@/features/sources/lib/open";
 import { pickWatchedFolder } from "@/features/sources/lib/watched-folder";
-import { getAppRouter } from "@/shared/lib/app-router";
+import { getAppHistory } from "@/shared/lib/app-router";
 import { openSettings } from "@/shared/lib/open-settings";
 import { usePrefs } from "@/shared/state/prefs";
 import {
@@ -116,15 +121,15 @@ export function MenuBridge() {
       }
       switch (id) {
         case "history.back":
-          getAppRouter()?.history.back();
+          getAppHistory()?.back();
           return;
 
         case "history.forward":
-          getAppRouter()?.history.forward();
+          getAppHistory()?.forward();
           return;
 
         case "history.clear":
-          patchSaveRecents({ entries: [] });
+          void patchSaveRecents({ entries: [] });
           return;
 
         case "view.inspector.toggle":
@@ -132,19 +137,19 @@ export function MenuBridge() {
           return;
 
         case "view.layout.cycle":
-          cycleLayout();
+          if (gridTakes("view")) cycleLayout();
           return;
 
         case "view.zoom-in":
-          adjustZoom(20);
+          if (gridTakes("view")) adjustZoom(20);
           return;
 
         case "view.zoom-out":
-          adjustZoom(-20);
+          if (gridTakes("view")) adjustZoom(-20);
           return;
 
         case "view.zoom-reset":
-          setZoom(ZOOM_DEFAULT);
+          if (gridTakes("view")) setZoom(ZOOM_DEFAULT);
           return;
 
         case "library.search":
@@ -181,7 +186,7 @@ export function MenuBridge() {
           return;
 
         case "nav.agent":
-          getAppRouter()?.history.push(fishPath(DEFAULT_FISH_ID));
+          getAppHistory()?.push(fishPath(DEFAULT_FISH_ID));
           return;
 
         case "nav.trash":
@@ -197,7 +202,7 @@ export function MenuBridge() {
         case "view.layout.justified":
         case "view.layout.list": {
           const next = id.slice("view.layout.".length);
-          if (isLayoutValue(next)) setLayout(next);
+          if (isLayoutValue(next) && gridTakes("view")) setLayout(next);
           return;
         }
 
@@ -215,19 +220,19 @@ export function MenuBridge() {
           return;
 
         case "theme.light":
-          patchPreferences({
+          void patchPreferences({
             appearance: "light",
           });
           return;
 
         case "theme.dark":
-          patchPreferences({
+          void patchPreferences({
             appearance: "dark",
           });
           return;
 
         case "theme.system":
-          patchPreferences({ appearance: "system" });
+          void patchPreferences({ appearance: "system" });
           return;
 
         case "refresh.all":
@@ -277,7 +282,7 @@ export function MenuBridge() {
           return;
 
         case "library.new-folder":
-          newFolder();
+          void newFolder();
           return;
 
         case "library.new-smart-folder":
@@ -387,7 +392,7 @@ export function MenuBridge() {
         }
 
         case "save.reveal": {
-          const sid = primarySelection.get();
+          const sid = requirePrimarySaveTarget();
           if (!sid) return;
           void window.pond.revealSave(sid);
           return;
@@ -408,7 +413,7 @@ export function MenuBridge() {
         }
 
         case "save.copy-id": {
-          const sid = primarySelection.get();
+          const sid = requirePrimarySaveTarget();
           if (!sid) return;
           void copyId(sid);
           return;
@@ -421,12 +426,22 @@ export function MenuBridge() {
           return;
         }
 
-        case "save.add-tag":
-          if (!primarySelection.get()) return;
-          openTagPicker();
+        case "save.add-tag": {
+          const ids = requireSaveTargets();
+          if (ids.length > 0) openTagPicker(ids);
           return;
+        }
 
         case "save.refresh": {
+          const ids = saveTargets();
+          if (ids.length > 1) {
+            void (async () => {
+              for (const sid of ids) {
+                await window.pond.refreshSave(sid);
+              }
+            })();
+            return;
+          }
           const save = currentSave();
           if (!save) return;
           void refreshSaveMetadata(save);
@@ -434,6 +449,11 @@ export function MenuBridge() {
         }
 
         case "save.trash": {
+          const ids = saveTargets();
+          if (ids.length > 1) {
+            void moveSelectionToTrash(ids);
+            return;
+          }
           const save = currentSave();
           if (!save) return;
           void moveSavesToTrash([save.id]);
@@ -454,23 +474,8 @@ export function MenuBridge() {
           return;
         }
 
-        case "save.bulk-trash": {
-          const ids = selection.snapshot();
-          if (ids.length === 0) return;
-          void moveSelectionToTrash(ids);
+        default:
           return;
-        }
-
-        case "save.bulk-refresh": {
-          const ids = selection.snapshot();
-          if (ids.length === 0) return;
-          void (async () => {
-            for (const sid of ids) {
-              await window.pond.refreshSave(sid);
-            }
-          })();
-          return;
-        }
       }
     });
   }, [patchPreferences, patchSaveRecents]);
@@ -478,8 +483,9 @@ export function MenuBridge() {
   return null;
 }
 
+/** Off a surface that owns Save selection, this is the open Save or nothing. */
 function currentSave() {
-  const id = primarySelection.get();
+  const id = requirePrimarySaveTarget();
   if (!id) return null;
   return pool.get(id) ?? null;
 }

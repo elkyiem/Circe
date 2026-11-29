@@ -14,7 +14,7 @@ export interface TransferRetryOptions<Result> {
 
 /** A retry executes only the persisted request, under the current native transfer owner. */
 export function createTransferRetry<Result>(dependencies: {
-  list(): Promise<TransferJob[]>;
+  list(): Promise<Array<TransferJob>>;
   libraryRoot(): string;
   libraryId(): string;
   run<T>(
@@ -59,7 +59,7 @@ export function createTransferRetry<Result>(dependencies: {
     );
     if (options.wait) await operation;
     else
-      void operation.catch((cause) =>
+      void operation.catch((cause: unknown) =>
         dependencies.warn(
           cause instanceof Error ? cause : new Error(String(cause)),
         ),

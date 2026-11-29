@@ -12,7 +12,7 @@ export function createWebEventQueue(dependencies: {
   write(event: HostEvent): Promise<void>;
   abort(): void;
 }) {
-  const pending: HostEvent[] = [];
+  const pending: Array<HostEvent> = [];
   let bytes = 0;
   let closed = false;
   let started = false;

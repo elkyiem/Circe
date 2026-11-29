@@ -11,7 +11,10 @@ exports.sourceCases = [
       "watches.setLabel",
       "watches.remove",
       "sources.setSchedule",
-      "sources.setIncoming",
+      "rules.create",
+      "rules.list",
+      "rules.activity",
+      "rules.delete",
       "sources.overview",
       "sync.history",
       "saves.list",
@@ -20,7 +23,6 @@ exports.sourceCases = [
       "settings.setPrefs",
     ],
     async verify({ query, run, waitFor, nonce }) {
-      let origin;
       let count = 1;
       const server = createServer((request, response) => {
         if (request.url === "/feed.xml") {
@@ -43,19 +45,22 @@ exports.sourceCases = [
           );
         }
       });
-      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-      origin = `http://127.0.0.1:${server.address().port}`;
+      await new Promise((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const origin = `http://127.0.0.1:${server.address().port}`;
       const handle = `${origin}/feed.xml`;
       const prefs = await query("settings.getPrefs");
       let watch;
+      let rule;
       const rows = async () =>
-        (await query("saves.list", { limit: 10000 })).filter(
+        (await query("saves.list", { limit: 10_000 })).filter(
           (save) => save.accountId === watch.id,
         );
       const settled = () =>
         waitFor(
           `window.pond.query('watches.list',{}).then(value=>value.watches.some(watch=>watch.id===${JSON.stringify(watch.id)} && !watch.syncing && watch.sync.lastSyncedAt))`,
-          60000,
+          60_000,
         );
       try {
         await query("settings.setPrefs", { storage: { autoArchive: false } });
@@ -69,7 +74,7 @@ exports.sourceCases = [
         await settled();
         await waitFor(
           `window.pond.query('saves.list',{limit:10000}).then(rows=>rows.filter(row=>row.accountId===${JSON.stringify(watch.id)} && row.status==='complete').length===1)`,
-          60000,
+          60_000,
         );
         assert.equal((await rows())[0].url, `${origin}/article/0`);
         await query("watches.setLabel", {
@@ -82,18 +87,33 @@ exports.sourceCases = [
           paused: true,
           intervalHours: 12,
         });
-        await query("sources.setIncoming", {
-          kind: "watch",
-          id: watch.id,
-          tags: ["Parity incoming"],
+        // Pond 2.8.3.1 files a Source's new Saves with Rules instead of per-Source incoming tags.
+        const created = await query("rules.create", {
+          rule: {
+            name: `Parity incoming ${nonce}`,
+            enabled: true,
+            trigger: {
+              kind: "newSave",
+              channels: ["watches"],
+              ownerId: watch.id,
+            },
+            conditions: { combinator: "and", rules: [] },
+            actions: [{ kind: "addTags", tags: ["Parity incoming"] }],
+          },
         });
+        assert.equal(created.ok, true);
+        rule = created.rule;
+        assert.ok(
+          (await query("rules.list")).rules.some(
+            (summary) => summary.rule.id === rule.id && summary.rule.enabled,
+          ),
+        );
         const scheduled = (await query("watches.list")).watches.find(
           (row) => row.id === watch.id,
         );
         assert.equal(scheduled.label, "Renamed parity feed");
         assert.equal(scheduled.sync.paused, true);
         assert.equal(scheduled.sync.intervalHours, 12);
-        assert.deepEqual(scheduled.sync.incoming.tags, ["Parity incoming"]);
         await query("sources.setSchedule", {
           kind: "watch",
           id: watch.id,
@@ -107,14 +127,31 @@ exports.sourceCases = [
         );
         await waitFor(
           `window.pond.query('saves.list',{limit:10000}).then(rows=>rows.filter(row=>row.accountId===${JSON.stringify(watch.id)} && row.status==='complete').length===2)`,
-          60000,
+          60_000,
         );
         await settled();
+        // Rules run once a new Save settles, a moment after it completes.
+        await waitFor(
+          `window.pond.query('saves.list',{limit:10000}).then(rows=>rows.some(row=>row.url===${JSON.stringify(`${origin}/article/1`)} && row.tags.includes('Parity incoming')))`,
+          30_000,
+        );
         const captured = await rows();
         const incoming = captured.find(
           (row) => row.url === `${origin}/article/1`,
         );
         assert.ok(incoming.tags.includes("Parity incoming"));
+        const runs = await query("rules.activity", { id: rule.id });
+        assert.ok(
+          runs.some(
+            (run) =>
+              run.saveId === incoming.id &&
+              run.outcome === "changed" &&
+              run.changes.some(
+                (change) =>
+                  change.kind === "tag" && change.tag === "Parity incoming",
+              ),
+          ),
+        );
         const before = (await query("watches.list")).watches.find(
           (row) => row.id === watch.id,
         ).sync.lastSyncedAt;
@@ -124,7 +161,7 @@ exports.sourceCases = [
         );
         await waitFor(
           `window.pond.query('watches.list',{}).then(value=>value.watches.some(watch=>watch.id===${JSON.stringify(watch.id)} && !watch.syncing && watch.sync.lastSyncedAt!==${JSON.stringify(before)}))`,
-          60000,
+          60_000,
         );
         assert.equal((await rows()).length, 2);
         assert.equal(
@@ -156,6 +193,14 @@ exports.sourceCases = [
           historyRecorded: true,
         };
       } finally {
+        if (rule) {
+          assert.equal((await query("rules.delete", { id: rule.id })).ok, true);
+          assert.ok(
+            !(await query("rules.list")).rules.some(
+              (summary) => summary.rule.id === rule.id,
+            ),
+          );
+        }
         if (watch) {
           await query("watches.remove", { watchId: watch.id });
           assert.ok(
@@ -173,7 +218,9 @@ exports.sourceCases = [
         }
         await query("settings.setPrefs", { storage: prefs.storage });
         server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await new Promise((resolve) => {
+          server.close(resolve);
+        });
       }
     },
   },
@@ -229,14 +276,14 @@ exports.sourceCases = [
       "watches.add",
       "watches.list",
       "watches.remove",
-      "sources.setIncoming",
+      "rules.create",
+      "rules.delete",
       "saves.list",
       "saves.bulkEdit",
       "settings.getPrefs",
       "settings.setPrefs",
     ],
     async verify({ query, run, waitFor, nonce }) {
-      let origin;
       let count = 1;
       const server = createServer((request, response) => {
         if (request.url === "/feed.xml") {
@@ -259,21 +306,24 @@ exports.sourceCases = [
           );
         }
       });
-      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-      origin = `http://127.0.0.1:${server.address().port}`;
+      await new Promise((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const origin = `http://127.0.0.1:${server.address().port}`;
       const prefs = await query("settings.getPrefs");
       const folder = await query("folders.create", {
         name: `Source folder ${nonce}`,
       });
       let watch;
+      let rule;
       const owned = async () =>
-        (await query("saves.list", { limit: 10000 })).filter(
+        (await query("saves.list", { limit: 10_000 })).filter(
           (save) => save.accountId === watch.id,
         );
       const settled = (before) =>
         waitFor(
           `window.pond.query('watches.list',{}).then(value=>value.watches.some(watch=>watch.id===${JSON.stringify(watch?.id)} && !watch.syncing && watch.sync.lastSyncedAt && watch.sync.lastSyncedAt!==${JSON.stringify(before ?? null)}))`,
-          60000,
+          60_000,
         );
       const lastSynced = async () =>
         (await query("watches.list")).watches.find((row) => row.id === watch.id)
@@ -281,7 +331,7 @@ exports.sourceCases = [
       const completeCount = (expected) =>
         waitFor(
           `window.pond.query('saves.list',{limit:10000}).then(rows=>rows.filter(row=>row.accountId===${JSON.stringify(watch.id)} && row.status==='complete').length===${expected})`,
-          60000,
+          60_000,
         );
       try {
         await query("settings.setPrefs", {
@@ -297,12 +347,21 @@ exports.sourceCases = [
         watch = added.watch;
         await settled();
         await completeCount(1);
-        await query("sources.setIncoming", {
-          kind: "watch",
-          id: watch.id,
-          folderId: folder.id,
-          tags: [],
+        const filing = await query("rules.create", {
+          rule: {
+            name: `Source folder ${nonce}`,
+            enabled: true,
+            trigger: {
+              kind: "newSave",
+              channels: ["watches"],
+              ownerId: watch.id,
+            },
+            conditions: { combinator: "and", rules: [] },
+            actions: [{ kind: "addToFolder", folderId: folder.id }],
+          },
         });
+        assert.equal(filing.ok, true);
+        rule = filing.rule;
         count = 2;
         const before = await lastSynced();
         const fetchAll = await run("window.pond.syncRunAll()");
@@ -317,7 +376,7 @@ exports.sourceCases = [
         assert.ok(second, "Fetch All imported the new post");
         await waitFor(
           `window.pond.query('folders.memberships',{}).then(rows=>rows.some(row=>row.saveId===${JSON.stringify(second.id)} && row.folderId===${JSON.stringify(folder.id)}))`,
-          30000,
+          30_000,
         );
         assert.ok(
           (await query("folders.memberships")).some(
@@ -348,6 +407,8 @@ exports.sourceCases = [
           purgedNotRefetched: true,
         };
       } finally {
+        if (rule)
+          assert.equal((await query("rules.delete", { id: rule.id })).ok, true);
         if (watch) {
           await query("watches.remove", { watchId: watch.id });
           const rows = await owned();
@@ -363,7 +424,9 @@ exports.sourceCases = [
           sync: { launch: prefs.sync.launch },
         });
         server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await new Promise((resolve) => {
+          server.close(resolve);
+        });
       }
     },
   },

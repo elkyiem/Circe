@@ -1,10 +1,10 @@
 import {
   IconApplications,
   IconArrowUpRight,
+  IconExternalLink,
   IconFolder,
   IconFolderOpen,
   IconGrid,
-  IconLink2,
   IconOpenInNewWindow,
   IconWindowShare,
 } from "@pond/icons";
@@ -25,27 +25,22 @@ import {
   revealFilesForSelection,
 } from "@/features/saves/lib/selection";
 import { openReferenceWindow } from "@/features/saves/lib/viewer-actions";
-import { getAppRouter } from "@/shared/lib/app-router";
 import { isBrowserRuntime, REVEAL_LABEL } from "@/shared/lib/platform";
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
 import { glyph } from "./shared";
 import type { SaveMenuContext } from "./types";
 
 function openFolderLocation(folderId: string): void {
-  saveLibraryBridge.resetFilters();
-  saveLibraryBridge.setNav({ kind: "folder", id: folderId });
-  getAppRouter()?.history.push("/");
+  saveLibraryBridge.showNav({ kind: "folder", id: folderId });
 }
 
 function openAllSaves(): void {
-  saveLibraryBridge.resetFilters();
-  saveLibraryBridge.setNav({ kind: "all" });
-  getAppRouter()?.history.push("/");
+  saveLibraryBridge.showNav({ kind: "all" });
 }
 
 function fileLocationItems(
   entries: ReadonlyArray<{ id: string; name: string }>,
-): MenuItemSpec[] {
+): Array<MenuItemSpec> {
   return [
     {
       label: "All",
@@ -80,7 +75,7 @@ export function buildOpenItems({
   openWithApps,
   hasHttpUrl,
   targetFile,
-}: SaveMenuContext): MenuItemSpec[] {
+}: SaveMenuContext): Array<MenuItemSpec> {
   const openWithItems = hasFiles
     ? openWithMenuItems(ids, fileIndex, openWithApps)
     : [];
@@ -88,7 +83,7 @@ export function buildOpenItems({
   return [
     {
       label: "Open Save",
-      icon: glyph(IconWindowShare),
+      icon: glyph(IconArrowUpRight),
       hidden: batch || opened,
       shortcut: shortcutGlyphs("grid.open"),
       onClick: () => openSave(save.id),
@@ -104,7 +99,7 @@ export function buildOpenItems({
     },
     {
       label: openMenuLabels().defaultApp,
-      icon: glyph(IconArrowUpRight),
+      icon: glyph(IconWindowShare),
       hidden: !hasFiles,
       shortcut: shortcutGlyphs("save.open"),
       onClick: () => {
@@ -141,7 +136,7 @@ export function buildOpenItems({
     batch
       ? {
           label: "Open Original in Browser",
-          icon: glyph(IconLink2),
+          icon: glyph(IconExternalLink),
           hidden: !hasHttpUrl,
           shortcut: shortcutGlyphs("save.open-url"),
           onClick: () => void openInBrowserForSelection(ids),
@@ -149,7 +144,7 @@ export function buildOpenItems({
       : {
           type: "link",
           label: "Open Original in Browser",
-          icon: glyph(IconLink2),
+          icon: glyph(IconExternalLink),
           hidden: !hasHttpUrl,
           shortcut: shortcutGlyphs("save.open-url"),
           href: save.url ?? "",

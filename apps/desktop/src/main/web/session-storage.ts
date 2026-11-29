@@ -2,11 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import {
-  createWebSessions,
-  readPrivateWebState,
-  type SavedWebSession,
-} from "./auth";
+import { createWebSessions, readPrivateWebState } from "./auth";
+import type { SavedWebSession } from "./auth";
 
 const StoredSessions = z.strictObject({
   keyHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -31,10 +28,10 @@ export async function openStoredWebSessions(options: {
   path: string;
   key: string;
   now?: () => number;
-  warn(cause: unknown): void;
+  warn: (cause: unknown) => void;
 }) {
   const keyHash = createHash("sha256").update(options.key).digest("hex");
-  let restored: SavedWebSession[] = [];
+  let restored: Array<SavedWebSession> = [];
   try {
     const saved = StoredSessions.parse(
       JSON.parse(await readPrivateWebState(options.path, 256 * 1024)),

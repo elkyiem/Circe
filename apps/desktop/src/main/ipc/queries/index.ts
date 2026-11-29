@@ -33,13 +33,16 @@ import { libraryHealthQueries } from "./library-health";
 import { libraryRepairQueries } from "./library-repairs";
 import { mediaProcessingQueries } from "./media-processing";
 import { mediaUnderstandingQueries } from "./media-understanding";
+import { notificationQueries } from "./notifications";
 import { openWithQueries } from "./open-with";
 import type { QueryHandlerMap, QueryParams } from "./params";
 import { queueQueries } from "./queue";
+import { rulesQueries } from "./rules";
 import { safariExtensionQueries } from "./safari-extension";
 import { savedViewsQueries } from "./saved-views";
 import { savesQueries } from "./saves";
 import { settingsQueries } from "./settings";
+import { shareLinkQueries } from "./share-links";
 import { sourcesQueries } from "./sources";
 import { syncHistoryQueries } from "./sync-history";
 import { tagGroupsQueries } from "./tag-groups";
@@ -61,6 +64,7 @@ const queryRegistry = {
   ...openWithQueries,
   ...canvasesQueries,
   ...fishQueries,
+  ...rulesQueries,
   ...fishMcpQueries,
   ...conversionQueries,
   ...savesQueries,
@@ -77,6 +81,8 @@ const queryRegistry = {
   ...libraryQueries,
   ...libraryRepairQueries,
   ...libraryHealthQueries,
+  ...notificationQueries,
+  ...shareLinkQueries,
   ...mediaUnderstandingQueries,
   ...mediaProcessingQueries,
   ...inspectQueries,
@@ -127,9 +133,9 @@ export function registerQueryHandler(): void {
     const startedAt = performance.now();
     try {
       return await libraryAccess.run(async () => handler(raw, event));
-    } catch (err) {
-      log.error("[pond ipc] query failed", name, err);
-      throw err;
+    } catch (error) {
+      log.error("[pond ipc] query failed", name, error);
+      throw error;
     } finally {
       const ms = Math.round(performance.now() - startedAt);
       if (ms >= SLOW_QUERY_MS) log.warn("[pond perf] slow query", { name, ms });

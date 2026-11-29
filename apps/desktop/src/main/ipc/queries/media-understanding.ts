@@ -2,22 +2,30 @@ import { extname } from "node:path";
 import type { Prefs } from "@pond/schema/db";
 import log from "electron-log/main.js";
 import { MediaUnderstandInputSchema } from "../../../shared/query-contracts-system";
+import {
+  isAuxiliaryKind,
+  isOriginalImageKind,
+  POSTER_KIND,
+} from "../../../shared/save-file-names";
 import { keyFor, listProviderModels } from "../../core/agent/keys";
 import { connectionFor } from "../../core/agent/provider-models";
 import { visionEnabled } from "../../core/agent/vision";
 import {
   createMediaUnderstanding,
-  type MediaUnderstanding,
   MediaUnderstandingError,
-  type MediaUnderstandingFailureReason,
+} from "../../core/media-understanding";
+import type {
+  MediaUnderstanding,
+  MediaUnderstandingFailureReason,
 } from "../../core/media-understanding";
 import { getPrefs } from "../../core/prefs";
 import {
   libraryMediaMetadata,
   readLibraryMedia,
 } from "../../core/storage/library-media-storage";
-import { resolveSaveFilePath } from "../helpers";
-import { type QueryHandlerMap, query } from "./params";
+import { resolvePickedSaveFilePath } from "../helpers";
+import { query } from "./params";
+import type { QueryHandlerMap } from "./params";
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const IMAGE_MIME = new Map([
@@ -47,7 +55,7 @@ type MediaUnderstandingQueryDependencies = {
   libraryMediaMetadata: typeof libraryMediaMetadata;
   listProviderModels: typeof listProviderModels;
   readLibraryMedia: typeof readLibraryMedia;
-  resolveSaveFilePath: typeof resolveSaveFilePath;
+  resolvePickedSaveFilePath: typeof resolvePickedSaveFilePath;
   service: MediaUnderstanding;
   signal(): AbortSignal;
 };
@@ -58,10 +66,34 @@ const defaultDependencies: MediaUnderstandingQueryDependencies = {
   libraryMediaMetadata,
   listProviderModels,
   readLibraryMedia,
-  resolveSaveFilePath,
+  resolvePickedSaveFilePath,
   service: createMediaUnderstanding(),
   signal: () => new AbortController().signal,
 };
+
+/** Locally imported images can carry a non-image kind, so a supported extension also marks an original image. */
+function isOriginalImage(file: { kind: string; path: string }): boolean {
+  if (isAuxiliaryKind(file.kind)) return false;
+  return (
+    isOriginalImageKind(file.kind) ||
+    IMAGE_MIME.has(extname(file.path).toLowerCase())
+  );
+}
+
+/**
+ * Harvested Saves often list an avatar, thumbnail, or article body before the
+ * post's media, so file 0 is not the picture. Read the first original image,
+ * then a video's poster. With neither, file 0 keeps the failure that explains
+ * why the Save has nothing to read.
+ */
+function pickMediaUnderstandingFile(
+  files: ReadonlyArray<{ kind: string; path: string }>,
+): number {
+  const image = files.findIndex(isOriginalImage);
+  if (image !== -1) return image;
+  const poster = files.findIndex((file) => file.kind === POSTER_KIND);
+  return poster === -1 ? 0 : poster;
+}
 
 function localProvider(value: string): LocalProvider | null {
   if (value === "ollama" || value === "lmstudio") return value;
@@ -124,20 +156,26 @@ export function createMediaUnderstandingQueries(
       MediaUnderstandInputSchema,
       async ({ saveId, task }) => {
         const signal = resolved.signal();
-        if (signal.aborted)
+        if (signal.aborted) {
           return { ok: false as const, reason: "aborted" as const };
-        const target = await resolved.resolveSaveFilePath(saveId, 0);
+        }
+        const target = await resolved.resolvePickedSaveFilePath(
+          saveId,
+          pickMediaUnderstandingFile,
+        );
         if (!target.ok) return target;
 
         const mimeType = IMAGE_MIME.get(extname(target.path).toLowerCase());
-        if (!mimeType)
+        if (!mimeType) {
           return { ok: false as const, reason: "unsupported_media" as const };
+        }
 
         let bytes: Buffer;
         try {
           const metadata = await resolved.libraryMediaMetadata(target.path);
-          if (metadata.originalSize > MAX_IMAGE_BYTES)
+          if (metadata.originalSize > MAX_IMAGE_BYTES) {
             return { ok: false as const, reason: "too_large" as const };
+          }
           bytes = await resolved.readLibraryMedia(target.path);
         } catch (error) {
           log.warn("[pond ipc] saves.understandMedia could not read media", {
@@ -146,8 +184,9 @@ export function createMediaUnderstandingQueries(
           });
           return { ok: false as const, reason: "read_failed" as const };
         }
-        if (bytes.byteLength > MAX_IMAGE_BYTES)
+        if (bytes.byteLength > MAX_IMAGE_BYTES) {
           return { ok: false as const, reason: "too_large" as const };
+        }
 
         let connection: Awaited<ReturnType<typeof resolveConnection>>;
         try {

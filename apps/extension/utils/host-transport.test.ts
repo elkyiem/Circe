@@ -8,7 +8,7 @@ const connection: ExtensionConnection = {
   token: "t".repeat(43),
   libraryId: "library-a",
   name: "Fixture Library",
-  expiresAt: Date.now() + 60000,
+  expiresAt: Date.now() + 60_000,
 };
 function fixture({
   remote = connection,
@@ -19,8 +19,8 @@ function fixture({
   status?: number;
   fail?: boolean;
 } = {}) {
-  const native: NativeRequest[] = [];
-  const requests: { url: string; init?: RequestInit }[] = [];
+  const native: Array<NativeRequest> = [];
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
   const transport = createHostTransport({
     extension: "chrome-extension://fixture",
     read: async () => remote,
@@ -44,7 +44,7 @@ function fixture({
 
 describe("extension host transport", () => {
   it("does not route to native Pond when stored Circé credentials cannot be read", async () => {
-    const native: NativeRequest[] = [];
+    const native: Array<NativeRequest> = [];
     const transport = createHostTransport({
       extension: "chrome-extension://fixture",
       read: async () => {
@@ -91,13 +91,16 @@ describe("extension host transport", () => {
     });
     expect(test.native).toEqual([]);
   });
-  it.each([401, 409])(
-    "reports HTTP %s without silently saving to local Pond",
-    async (status) => {
+  it.each([
+    { status: 401, error: "iris_auth_required" },
+    { status: 409, error: "iris_library_changed" },
+  ])(
+    "reports HTTP $status without silently saving to local Pond",
+    async ({ status, error }) => {
       const test = fixture({ status });
       expect(await test.transport.call({ type: "library.info" })).toEqual({
         ok: false,
-        error: status === 401 ? "iris_auth_required" : "iris_library_changed",
+        error,
       });
       expect(test.native).toEqual([]);
     },

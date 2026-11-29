@@ -3,10 +3,10 @@ import {
   IconArchiveExport,
   IconBulletList,
   IconCanvas,
-  IconCopy,
-  IconEye,
+  IconDuplicate,
   IconFaceSmile,
   IconFileExport,
+  IconFileZip,
   IconFolder,
   IconFolderBolt,
   IconFolderDots,
@@ -16,13 +16,16 @@ import {
   IconFolderSend,
   IconFolderTree,
   IconFolderXmark,
+  IconGlobe,
   IconGridPlus,
+  IconLayers,
   IconLink2,
   IconRename,
   IconTableDownload,
 } from "@pond/icons";
 import { EMPTY_QUERY } from "@pond/schema/filters/types";
-import { Dialog, type MenuItemSpec } from "@pond/ui";
+import { Dialog } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
 import type { ReactElement } from "react";
 import {
   addFolderSavesToCanvas,
@@ -30,7 +33,12 @@ import {
   createCanvasFromFolder,
 } from "@/features/canvas";
 import { descendantFolderIds } from "@/features/library/components/folder-sidebar/tree";
-import { exportSelectionCsv, exportSelectionFiles } from "@/features/saves";
+import {
+  exportSelectionCsv,
+  exportSelectionFiles,
+  exportSelectionSharePage,
+} from "@/features/saves";
+import { shareSaves } from "@/features/share-links";
 import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
 import { emitFeedback } from "@/shared/lib/sounds";
@@ -43,7 +51,8 @@ export interface FolderMenuActions {
   creating: boolean;
   onNewFolder: () => void;
   onNewSubfolder: () => void;
-  moveItems: MenuItemSpec[];
+  onNewSubfolderFromTemplate: () => void;
+  moveItems: Array<MenuItemSpec>;
   onRename: () => void;
   onBatchRename?: () => void;
   onAutoTag: () => void;
@@ -51,20 +60,26 @@ export interface FolderMenuActions {
   onToggleSameLevel: () => void;
   onToggleAll: () => void;
   onDuplicate: () => void;
+  onSaveAsTemplate: () => void;
   onExportFiles: () => void;
+  onExportFilesZip: () => void;
   onExportCsv: () => void;
   onExportEaglePackage: () => void;
   onExportPackage: () => void;
+  onExportSharePage: () => void;
+  onCreateShareLink: () => void;
   onCopyToLibrary: () => void;
   onCreateCanvas: () => void;
-  canvasItems: MenuItemSpec[];
+  canvasItems: Array<MenuItemSpec>;
   onCopyLink?: () => void;
   onToggleSubfolders: (next: boolean) => void;
   onCustomize: () => void;
   onRemove: () => void;
 }
 
-export function buildFolderMenuItems(a: FolderMenuActions): MenuItemSpec[] {
+export function buildFolderMenuItems(
+  a: FolderMenuActions,
+): Array<MenuItemSpec> {
   return [
     {
       label: "New Folder",
@@ -78,6 +93,12 @@ export function buildFolderMenuItems(a: FolderMenuActions): MenuItemSpec[] {
       icon: <IconFolder />,
       disabled: a.creating,
       onClick: a.onNewSubfolder,
+    },
+    {
+      label: "New Subfolder from Template",
+      icon: <IconFolderTree />,
+      disabled: a.creating,
+      onClick: a.onNewSubfolderFromTemplate,
     },
     {
       type: "submenu",
@@ -122,9 +143,14 @@ export function buildFolderMenuItems(a: FolderMenuActions): MenuItemSpec[] {
     { type: "separator" },
     {
       label: "Duplicate",
-      icon: <IconCopy />,
+      icon: <IconDuplicate />,
       disabled: a.creating,
       onClick: a.onDuplicate,
+    },
+    {
+      label: "Save as Template",
+      icon: <IconLayers />,
+      onClick: a.onSaveAsTemplate,
     },
     { type: "separator" },
     {
@@ -154,6 +180,12 @@ export function buildFolderMenuItems(a: FolderMenuActions): MenuItemSpec[] {
           onClick: a.onExportFiles,
         },
         {
+          label: "Export Files as ZIP",
+          icon: <IconFileZip />,
+          keywords: "files zip archive compress",
+          onClick: a.onExportFilesZip,
+        },
+        {
           label: "Export to CSV",
           icon: <IconTableDownload />,
           keywords: "csv",
@@ -170,6 +202,18 @@ export function buildFolderMenuItems(a: FolderMenuActions): MenuItemSpec[] {
           icon: <IconArchiveExport />,
           keywords: "package",
           onClick: a.onExportPackage,
+        },
+        {
+          label: "Export Share Page",
+          icon: <IconGlobe />,
+          keywords: "share page web html site browser",
+          onClick: a.onExportSharePage,
+        },
+        {
+          label: "Create Share Link",
+          icon: <IconLink2 />,
+          keywords: "share link public publish url",
+          onClick: a.onCreateShareLink,
         },
       ],
     },
@@ -188,7 +232,7 @@ export function buildFolderMenuItems(a: FolderMenuActions): MenuItemSpec[] {
     {
       type: "checkbox",
       label: "Show Subfolder Content",
-      icon: <IconEye />,
+      icon: <IconFolderTree />,
       indicator: "check",
       checked: a.includeSubfolders,
       onCheckedChange: a.onToggleSubfolders,
@@ -234,13 +278,13 @@ export function folderIdsForExport(
   folderId: string,
   folders: ReadonlyArray<{ id: string; parentId: string | null }>,
   includeSubfolders: boolean,
-): string[] {
+): Array<string> {
   return includeSubfolders
     ? descendantFolderIds(folderId, folders)
     : [folderId];
 }
 
-async function folderSaveIds(folderIds: string[]): Promise<string[]> {
+async function folderSaveIds(folderIds: Array<string>): Promise<Array<string>> {
   const result = await window.pond.query("saves.queryIds", {
     query: EMPTY_QUERY,
     scope: { folderIds },
@@ -249,8 +293,8 @@ async function folderSaveIds(folderIds: string[]): Promise<string[]> {
 }
 
 async function withFolderSaves(
-  folderIds: string[],
-  run: (ids: string[]) => Promise<void>,
+  folderIds: Array<string>,
+  run: (ids: Array<string>) => Promise<void>,
 ): Promise<void> {
   const ids = await folderSaveIds(folderIds);
   if (!ids.length) {
@@ -263,56 +307,91 @@ async function withFolderSaves(
   await run(ids);
 }
 
-export async function exportFolderFiles(folderIds: string[]): Promise<void> {
+export async function exportFolderFiles(
+  folderIds: Array<string>,
+  options: { zip?: boolean } = {},
+): Promise<void> {
   await withFolderSaves(folderIds, async (ids) => {
-    const result = await exportSelectionFiles(ids);
+    const result = await exportSelectionFiles(ids, {
+      ...options,
+      fromFolders: true,
+    });
     if (!result.ok) notify({ id: "folder-export", title: result.message });
   });
 }
 
-export async function exportFolderCsv(folderIds: string[]): Promise<void> {
+/** The page takes the Folder's name; `folderIds` also holds its subfolders when the Folder shows them. */
+export async function exportFolderSharePage(
+  folderId: string,
+  folderIds: Array<string>,
+): Promise<void> {
+  await withFolderSaves(folderIds, async (ids) => {
+    await exportSelectionSharePage(ids, { folderId });
+  });
+}
+
+/** Publishes the Folder as a Share Link, or republishes the one it already has. */
+export async function shareFolder(
+  folder: { id: string; name: string },
+  folderIds: Array<string>,
+): Promise<void> {
+  await withFolderSaves(folderIds, (ids) =>
+    shareSaves(ids, {
+      folderId: folder.id,
+      subject: `the folder ${folder.name}`,
+    }),
+  );
+}
+
+export async function exportFolderCsv(folderIds: Array<string>): Promise<void> {
   await withFolderSaves(folderIds, async (ids) => {
     const result = await exportSelectionCsv(ids);
     if (!result.ok) notify({ id: "folder-export", title: result.message });
   });
 }
 
-export async function exportFolderPackage(folderIds: string[]): Promise<void> {
+export async function exportFolderPackage(
+  folderIds: Array<string>,
+): Promise<void> {
   await withFolderSaves(folderIds, async (ids) => {
     const result = await window.pond.query("saves.exportPackage", { ids });
-    if (!result.ok && result.reason !== "cancelled")
+    if (!result.ok && result.reason !== "cancelled") {
       notify({
         id: "folder-export",
         title: result.error || "Couldn't export package.",
       });
-    else if (result.ok)
+    } else if (result.ok) {
       notify({ id: "folder-export", title: "Pond package exported" });
+    }
   });
 }
 
 export async function exportFolderEaglePackage(
-  folderIds: string[],
+  folderIds: Array<string>,
 ): Promise<void> {
   await withFolderSaves(folderIds, async (ids) => {
     const result = await window.pond.query("saves.exportEaglePackage", { ids });
-    if (!result.ok && result.reason !== "cancelled")
+    if (!result.ok && result.reason !== "cancelled") {
       notify({
         id: "folder-export",
         title: result.error || "Couldn't export Eagle package.",
       });
-    else if (result.ok)
+    } else if (result.ok) {
       notify({ id: "folder-export", title: "Eagle package exported" });
+    }
   });
 }
 
 export async function createCanvasFromFolderSaves(
   name: string,
-  folderIds: string[],
+  folderIds: Array<string>,
 ): Promise<void> {
   await withFolderSaves(folderIds, (ids) => createCanvasFromFolder(name, ids));
 }
 
-export function buildFolderCanvasItems(folderIds: string[]): MenuItemSpec[] {
+export function buildFolderCanvasItems(
+  folderIds: Array<string>,
+): Array<MenuItemSpec> {
   return canvases.snapshot().map((canvas) => ({
     label: canvas.name,
     icon: <IconCanvas />,
@@ -323,21 +402,24 @@ export function buildFolderCanvasItems(folderIds: string[]): MenuItemSpec[] {
   }));
 }
 
-export async function copyFolderToLibrary(folderIds: string[]): Promise<void> {
+export async function copyFolderToLibrary(
+  folderIds: Array<string>,
+): Promise<void> {
   await withFolderSaves(folderIds, async (ids) => {
     try {
       const result = await window.pond.query("saves.copyToLibrary", { ids });
-      if (result.ok)
+      if (result.ok) {
         notify({
           id: "folder-copy",
           title: "Saves copied to library",
           description: `${result.imported ?? 0} copied, ${result.skipped ?? 0} already in this library.`,
         });
-      else if (result.reason !== "cancelled")
+      } else if (result.reason !== "cancelled") {
         notify({
           id: "folder-copy",
           title: result.error || "Couldn't copy Saves.",
         });
+      }
     } catch {
       notify({ id: "folder-copy", title: "Couldn't copy Saves." });
     }
@@ -370,7 +452,7 @@ export function confirmRemoveFolder(input: {
 }
 
 interface FolderContextMenuProps {
-  buildItems: () => MenuItemSpec[];
+  buildItems: () => Array<MenuItemSpec>;
   children: ReactElement;
 }
 

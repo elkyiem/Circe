@@ -12,7 +12,7 @@ const {
   writeFileSync,
 } = require("node:fs");
 const { homedir } = require("node:os");
-const { basename, join } = require("node:path");
+const nodePath = require("node:path");
 const { setTimeout: pause } = require("node:timers/promises");
 const { promisify } = require("node:util");
 
@@ -81,10 +81,10 @@ async function prepareFontFixture(directory, nonce) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const family = `Circe Parity ${nonce}`;
   const postscript = `CirceParity${nonce}-Regular`;
-  const path = join(directory, `${postscript}.ttf`);
-  const builderPath = join(directory, "build-font.py");
-  const probeSource = join(directory, "font-present.swift");
-  const probe = join(directory, "font-present");
+  const path = nodePath.join(directory, `${postscript}.ttf`);
+  const builderPath = nodePath.join(directory, "build-font.py");
+  const probeSource = nodePath.join(directory, "font-present.swift");
+  const probe = nodePath.join(directory, "font-present");
   writeFileSync(builderPath, fontBuilder, { mode: 0o600 });
   writeFileSync(probeSource, fontProbe, { mode: 0o600 });
   const built = await execute(
@@ -101,11 +101,11 @@ async function prepareFontFixture(directory, nonce) {
       postscript,
     ],
     {
-      timeout: 60000,
-      maxBuffer: 16384,
+      timeout: 60_000,
+      maxBuffer: 16_384,
       env: {
         ...process.env,
-        UV_CACHE_DIR: join(directory, "uv-cache"),
+        UV_CACHE_DIR: nodePath.join(directory, "uv-cache"),
         UV_NO_PROGRESS: "1",
       },
     },
@@ -118,16 +118,16 @@ async function prepareFontFixture(directory, nonce) {
     "/usr/bin/swiftc",
     [
       "-module-cache-path",
-      join(directory, "swift-cache"),
+      nodePath.join(directory, "swift-cache"),
       "-o",
       probe,
       probeSource,
     ],
-    { timeout: 60000, maxBuffer: 16384 },
+    { timeout: 60_000, maxBuffer: 16_384 },
   );
   const present = async () => {
     const result = await execute(probe, [postscript], {
-      timeout: 10000,
+      timeout: 10_000,
       maxBuffer: 64,
     });
     assert(["true", "false"].includes(result.stdout.trim()));
@@ -165,21 +165,21 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
     /iris-browser-smoke-/,
   );
   const startedAt = Date.now();
-  const deadline = startedAt + 180000;
+  const deadline = startedAt + 180_000;
   const nonce = randomUUID().replaceAll("-", "");
-  const directory = join(evidence, `fonts-${startedAt}`);
+  const directory = nodePath.join(evidence, `fonts-${startedAt}`);
   const fixture = await prepareFontFixture(directory, nonce);
   const initial = await query("library.info");
-  const libraryId = readJson(join(initial.path, "metadata.json")).id;
+  const libraryId = readJson(nodePath.join(initial.path, "metadata.json")).id;
   const initialPrefs = await query("settings.getPrefs");
   const pointers = [
-    join(sandbox, "app-data", "library-location.json"),
-    join(sandbox, "library-location.json"),
-  ]
-    .filter(existsSync)
-    .map((path) => ({ path, bytes: readFileSync(path, "utf8") }));
-  const fontsRoot = join(homedir(), "Library", "Fonts");
-  const fontsDirectory = join(fontsRoot, "Pond");
+    nodePath.join(sandbox, "app-data", "library-location.json"),
+    nodePath.join(sandbox, "library-location.json"),
+  ].flatMap((path) =>
+    existsSync(path) ? [{ path, bytes: readFileSync(path, "utf8") }] : [],
+  );
+  const fontsRoot = nodePath.join(homedir(), "Library", "Fonts");
+  const fontsDirectory = nodePath.join(fontsRoot, "Pond");
   const directoryStates = [fontsRoot, fontsDirectory].map((path) => ({
     path,
     existed: existsSync(path),
@@ -194,7 +194,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
       assert.equal(realpathSync(state.path), state.path);
       state.existingIdentity = { device: stat.dev, inode: stat.ino };
     }
-  const recordPath = join(directory, "ownership-and-results.json");
+  const recordPath = nodePath.join(directory, "ownership-and-results.json");
   const record = {
     nonce,
     original: { ...initial, libraryId },
@@ -223,7 +223,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
   };
   saveRecord();
   let cleaning = false;
-  const waitUntil = async (read, label, timeout = 20000) => {
+  const waitUntil = async (read, label, timeout = 20_000) => {
     const end = cleaning
       ? Date.now() + timeout
       : Math.min(deadline, Date.now() + timeout);
@@ -250,7 +250,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
     const response = await fetch(`${origin}/web/${route}`, {
       ...options,
       headers: { ...(await headers()), ...options.headers },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(15_000),
     });
     assert.equal(
       response.status,
@@ -270,7 +270,10 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
   const assertOwned = async () => {
     assert(record.save.id);
     assert.equal((await query("library.info")).path, initial.path);
-    assert.equal(readJson(join(initial.path, "metadata.json")).id, libraryId);
+    assert.equal(
+      readJson(nodePath.join(initial.path, "metadata.json")).id,
+      libraryId,
+    );
     const save = await query("saves.get", { id: record.save.id });
     assert.equal(save?.id, record.save.id);
     assert.equal(save.source, "local");
@@ -280,7 +283,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
     return save;
   };
   const sidecar = () =>
-    join(
+    nodePath.join(
       initial.path,
       "items",
       `${record.save.id}.info`,
@@ -290,7 +293,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
     assert(record.installedPath);
     assert.equal(
       record.installedPath,
-      join(fontsDirectory, `${record.save.id}.ttf`),
+      nodePath.join(fontsDirectory, `${record.save.id}.ttf`),
     );
     const installed = lstatSync(record.installedPath);
     assert(installed.isFile() && !installed.isSymbolicLink());
@@ -319,7 +322,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
     await waitUntil(
       async () => (await fixture.present()) === expected,
       `fresh-process CoreText ${phase}`,
-      25000,
+      25_000,
     );
     record.osChecks.push({ phase, present: expected });
     saveRecord();
@@ -371,7 +374,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
           timer = setTimeout(() => {
             win.webContents.stop();
             reject(new Error("Finite font navigation timed out."));
-          }, 10000);
+          }, 10_000);
         }),
       ]);
     } finally {
@@ -417,7 +420,9 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
         method: "PUT",
         headers: {
           "content-type": "application/octet-stream",
-          "x-iris-filename": encodeURIComponent(basename(fixture.path)),
+          "x-iris-filename": encodeURIComponent(
+            nodePath.basename(fixture.path),
+          ),
         },
         body: readFileSync(fixture.path),
       })
@@ -431,7 +436,7 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
     });
     assert.equal(created.ok, true);
     record.save.id = created.id;
-    record.installedPath = join(fontsDirectory, `${created.id}.ttf`);
+    record.installedPath = nodePath.join(fontsDirectory, `${created.id}.ttf`);
     saveRecord();
     const save = await assertOwned();
     const original = save.files.find((file) => file.kind !== "thumbnail");
@@ -511,13 +516,13 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
       .map(encodeURIComponent)
       .join("/");
     const mediaUrl = `${origin}/web/media/${encodeURIComponent(created.id)}/${mediaPath}`;
-    const destination = join(directory, "visiting-font.ttf");
+    const destination = nodePath.join(directory, "visiting-font.ttf");
     let timer;
     const completed = new Promise((resolveDownload, reject) => {
       timer = setTimeout(() => {
         downloadItem?.cancel();
         reject(new Error("Visiting-device font download timed out."));
-      }, 20000);
+      }, 20_000);
       downloadListener = (_event, item) => {
         if (new URL(item.getURL()).pathname !== new URL(mediaUrl).pathname)
           return;
@@ -627,7 +632,10 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
           state.removed = true;
         }
       assert.deepEqual(await query("library.info"), initial);
-      assert.equal(readJson(join(initial.path, "metadata.json")).id, libraryId);
+      assert.equal(
+        readJson(nodePath.join(initial.path, "metadata.json")).id,
+        libraryId,
+      );
       assert.deepEqual(await query("settings.getPrefs"), initialPrefs);
       for (const pointer of pointers)
         assert.equal(readFileSync(pointer.path, "utf8"), pointer.bytes);
@@ -642,13 +650,13 @@ exports.verifyBrowserFonts = async function verifyBrowserFonts({
         const revoked = await fetch(`${origin}/web/session`, {
           method: "DELETE",
           headers: { cookie: ownSessionCookie, origin },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(10_000),
         });
         await revoked.arrayBuffer();
         assert.equal(revoked.status, 200);
         const denied = await fetch(`${origin}/web/session`, {
           headers: { cookie: ownSessionCookie },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(10_000),
         });
         await denied.arrayBuffer();
         assert.equal(denied.status, 401);

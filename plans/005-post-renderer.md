@@ -13,14 +13,14 @@
 - Planned at: `e6c63000e`, 2026-11-16
 - Status: IN PROGRESS
 
-| Phase | Scope | Status |
-| --- | --- | --- |
-| 0 | Fork checkout, font stacks, host fonts | DONE |
-| 1 | X thumbnails through xeet, React card as fallback | DONE, needs in-app review before the version bump |
-| 2 | Bluesky layout and comparison harness | DONE, Bluesky saves get the post card through `capture_tweet` |
-| 3 | Threads layout, checked against the React card | DONE, wired into the Threads card path |
-| 4 | Reddit layout, avatar harvest | TODO |
-| 5 | Tumblr, Mastodon | DEFERRED |
+| Phase | Scope                                             | Status                                                        |
+| ----- | ------------------------------------------------- | ------------------------------------------------------------- |
+| 0     | Fork checkout, font stacks, host fonts            | DONE                                                          |
+| 1     | X thumbnails through xeet, React card as fallback | DONE, needs in-app review before the version bump             |
+| 2     | Bluesky layout and comparison harness             | DONE, Bluesky saves get the post card through `capture_tweet` |
+| 3     | Threads layout, checked against the React card    | DONE, wired into the Threads card path                        |
+| 4     | Reddit layout, avatar harvest                     | TODO                                                          |
+| 5     | Tumblr, Mastodon                                  | DEFERRED                                                      |
 
 ## Why this matters
 
@@ -100,7 +100,7 @@ STOP if upstream `cargo test -p xeet-core` fails after step 2. The X stack must 
 
 - Per source, a harness renders fixture Captures with both the old path and the new one and writes a side-by-side sheet. Pixel diffs are informational until a source is signed off.
 - Fixtures come from synthetic Captures. Real Saves are checked locally and never committed.
-- Checks run once before push: `cargo test` in the fork and `packages/render`, then the desktop checks from `CONTRIBUTING.md`.
+- Checks run once before push: `cargo test` in the fork and `packages/render`, then the desktop checks from `.github/CONTRIBUTING.md`.
 
 ## Risks
 

@@ -1,5 +1,6 @@
 import type { RawImage } from "@huggingface/transformers";
 import { HostInferenceSchema } from "@shared/enrichment-contracts";
+import log from "electron-log/renderer";
 import { z } from "zod";
 import type { FlorenceTask } from "./inference-core";
 import type {
@@ -47,7 +48,7 @@ export interface VideoEmbeddingFrame {
 
 interface PreparedRequest<T extends RequestBody> {
   request: T;
-  transfer: Transferable[];
+  transfer: Array<Transferable>;
 }
 
 export function createAudioEmbeddingRequest(
@@ -70,11 +71,11 @@ export function createAudioEmbeddingRequest(
 }
 
 export function createVideoEmbeddingRequest(
-  frames: VideoEmbeddingFrame[],
+  frames: Array<VideoEmbeddingFrame>,
   duration: number,
 ): PreparedRequest<{
   op: "embedVideoFrames";
-  frames: SerializedVideoFrame[];
+  frames: Array<SerializedVideoFrame>;
   duration: number;
 }> {
   if (frames.length === 0 || frames.length > MAX_EMBEDDING_VIDEO_FRAMES) {
@@ -150,7 +151,7 @@ export function releaseIdleInferenceWorker(): void {
       breakWorker(
         new Error("The inference worker did not release its models."),
       ),
-    30000,
+    30_000,
   );
   pending.set(id, { timer, resolve: finish, reject: finish });
   try {
@@ -201,15 +202,14 @@ function ensureWorker(): Worker | null {
     const w = new Worker(new URL("./inference-worker.ts", import.meta.url), {
       type: "module",
     });
-    let ready = () => {};
-    workerReady = new Promise<void>((resolve, reject) => {
-      ready = resolve;
-      rejectReady = reject;
-    });
+    const startup = Promise.withResolvers<void>();
+    const ready = startup.resolve;
+    workerReady = startup.promise;
+    rejectReady = startup.reject;
     startupTimer = setTimeout(
       () =>
         breakWorker(new Error("The inference worker did not become ready.")),
-      30000,
+      30_000,
     );
     w.onmessage = (
       event: MessageEvent<InferenceResponse | { ready: true }>,
@@ -218,7 +218,7 @@ function ensureWorker(): Worker | null {
       if ("ready" in msg) {
         clearTimeout(startupTimer);
         ready();
-        console.info("[inference] worker ready");
+        log.info("[inference] worker ready");
         return;
       }
       const p = pending.get(msg.id);
@@ -230,7 +230,7 @@ function ensureWorker(): Worker | null {
       scheduleIdleRelease();
     };
     w.onerror = (event) => {
-      console.error("[inference] worker crashed", {
+      log.error("[inference] worker crashed", {
         type: event.type,
         message: event.message,
         filename: event.filename,
@@ -247,10 +247,10 @@ function ensureWorker(): Worker | null {
     worker = w;
     workerEverStarted = true;
     return w;
-  } catch (err) {
-    console.error(
+  } catch (error) {
+    log.error(
       "[inference] failed to start worker; using in-thread inference",
-      err,
+      error,
     );
     workerBroken = true;
     return null;
@@ -266,14 +266,14 @@ const VectorsSchema = z.array(VectorSchema);
 async function callWorker<T extends InferenceResult>(
   result: z.ZodType<T>,
   msg: RequestBody,
-  transfer: Transferable[],
+  transfer: Array<Transferable>,
 ): Promise<T> {
   if (document.documentElement.dataset.enrichmentOwner !== "true")
     return callHost(result, msg);
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = null;
   const w = ensureWorker();
-  if (!w) return Promise.reject(new Error("inference worker unavailable"));
+  if (!w) throw new Error("inference worker unavailable");
   await workerReady;
   if (worker !== w || workerBroken)
     throw new Error("The inference worker stopped.");
@@ -284,7 +284,7 @@ async function callWorker<T extends InferenceResult>(
         breakWorker(
           new Error("The inference request timed out. Retry Check Library."),
         ),
-      300000,
+      300_000,
     );
     pending.set(id, {
       timer,
@@ -307,14 +307,14 @@ async function callWorker<T extends InferenceResult>(
   });
 }
 
+function toImage(image: SerializedImage) {
+  return { ...image, data: new Uint8ClampedArray(image.data) };
+}
+
 async function callHost<T extends InferenceResult>(
   schema: z.ZodType<T>,
   message: RequestBody,
 ): Promise<T> {
-  const toImage = (image: SerializedImage) => ({
-    ...image,
-    data: new Uint8ClampedArray(image.data),
-  });
   const input = HostInferenceSchema.parse(
     "image" in message
       ? { ...message, image: toImage(message.image) }
@@ -357,10 +357,14 @@ async function viaWorker<T>(
   }
   try {
     return await run();
-  } catch (err) {
-    if (workerBroken && workerEverStarted) throw err;
-    if (workerBroken) return fallback();
-    throw err;
+  } catch (error) {
+    if (workerBroken && workerEverStarted) {
+      throw error;
+    }
+    if (workerBroken) {
+      return fallback();
+    }
+    throw error;
   }
 }
 
@@ -393,8 +397,8 @@ export function inferClipImage(image: RawImage): Promise<Float32Array> {
 
 export function inferClipAesthetic(
   image: RawImage,
-  labels: string[],
-): Promise<string[]> {
+  labels: Array<string>,
+): Promise<Array<string>> {
   return viaWorker(
     () => {
       const img = serializeImage(image);
@@ -409,7 +413,9 @@ export function inferClipAesthetic(
   );
 }
 
-export function inferSensitiveContent(images: RawImage[]): Promise<number[]> {
+export function inferSensitiveContent(
+  images: Array<RawImage>,
+): Promise<Array<number>> {
   return viaWorker(
     () => {
       const serialized = images.map(serializeImage);
@@ -431,12 +437,13 @@ export function inferEmbedText(text: string): Promise<Float32Array> {
 }
 
 export async function inferEmbedTexts(
-  texts: string[],
-): Promise<Float32Array[]> {
+  texts: Array<string>,
+): Promise<Array<Float32Array>> {
   if (texts.length > 64) {
-    const vectors: Float32Array[] = [];
-    for (let start = 0; start < texts.length; start += 64)
+    const vectors: Array<Float32Array> = [];
+    for (let start = 0; start < texts.length; start += 64) {
       vectors.push(...(await inferEmbedTexts(texts.slice(start, start + 64))));
+    }
     return vectors;
   }
   return viaWorker(
@@ -455,7 +462,7 @@ export function inferEmbedAudio(audio: Float32Array): Promise<Float32Array> {
 }
 
 export function inferEmbedVideoFrames(
-  frames: VideoEmbeddingFrame[],
+  frames: Array<VideoEmbeddingFrame>,
   duration: number,
 ): Promise<Float32Array> {
   const prepared = createVideoEmbeddingRequest(frames, duration);

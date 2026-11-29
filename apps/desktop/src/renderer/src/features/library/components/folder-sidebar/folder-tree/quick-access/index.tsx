@@ -1,13 +1,18 @@
 import { IconFolderSearch, IconGrid, IconWindow } from "@pond/icons";
 import type { Prefs } from "@pond/schema";
 import type { Folder } from "@pond/schema/db";
-import { type MenuItemSpec, Sidebar } from "@pond/ui";
-import { enterFolder } from "@/features/library/operations/enter-folder";
+import { Sidebar } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
+import {
+  enterAll,
+  enterFolder,
+} from "@/features/library/operations/enter-folder";
 import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 import { FolderIcon, folderColorCss } from "@/shared/lib/folder-icons";
 import type { LibraryNav } from "@/shared/lib/library-nav";
 import { usePrefs } from "@/shared/state/prefs";
 import { useOrganizationTree } from "../../../../hooks/use-organization-tree";
+import { copySavedViewLink } from "../../../../lib/copy-links";
 import {
   combineQueries,
   inheritedQueryFor,
@@ -16,14 +21,9 @@ import { saveFolderPresentation } from "../../../../state/folder-presentation";
 import { openOrganizationRenameDialog } from "../../../../state/organization-rename-dialog";
 import { saveSavedViewPresentation } from "../../../../state/saved-view-presentation";
 import { savedViews, useSavedViews } from "../../../../state/saved-views";
-import {
-  resetFilters,
-  setQuery,
-  useActiveViewId,
-} from "../../../../state/view-store";
+import { useActiveViewId } from "../../../../state/view-store";
 import { folderIdsForExport } from "../../../folder-context-menu";
 import { buildQuickAccessFolderMenuItems } from "../../folder-row-menu";
-import { selectLibraryNav } from "../../navigation";
 import { Row } from "../../sidebar-row";
 import { quickAccessRows } from "./order";
 
@@ -34,8 +34,8 @@ const SAVED_VIEW_ICONS = {
 } as const;
 
 interface QuickAccessProps {
-  folderRows: Folder[];
-  quickFolders: Folder[];
+  folderRows: Array<Folder>;
+  quickFolders: Array<Folder>;
   folderViews: Prefs["folderViews"];
   folderCounts: Record<string, number>;
   folderDownloading: Record<string, number>;
@@ -71,7 +71,7 @@ export function QuickAccess({
       parentId: null,
     })),
   ];
-  function openQuickSelection(ids: string[]) {
+  function openQuickSelection(ids: Array<string>) {
     const selectedFolders = quickFolders.filter((folder) =>
       ids.includes(`folder:${folder.id}`),
     );
@@ -82,13 +82,11 @@ export function QuickAccess({
       enterFolder(selectedFolders[0].id);
       return;
     }
-    resetFilters();
-    selectLibraryNav({ kind: "all" });
     if (ids.length === 1 && selectedViews[0]) {
       savedViews.select(selectedViews[0].id);
       return;
     }
-    setQuery({
+    enterAll({
       combinator: "or",
       rules: [
         ...selectedViews.map((view) =>
@@ -111,12 +109,12 @@ export function QuickAccess({
       ],
     });
   }
-  const quickOrganization = useOrganizationTree(
+  const { root: quickRoot, ...quickOrganization } = useOrganizationTree(
     quickEntries,
     openQuickSelection,
     destination,
   );
-  function quickSelectionItems(): MenuItemSpec[] {
+  function quickSelectionItems(): Array<MenuItemSpec> {
     const ids = quickOrganization.selected;
     const selectedFolderIds = quickFolders
       .filter((folder) => ids.includes(`folder:${folder.id}`))
@@ -175,7 +173,7 @@ export function QuickAccess({
 
   return (
     <Sidebar.Group
-      ref={quickOrganization.root}
+      ref={quickRoot}
       role="tree"
       aria-label="Quick Access"
       aria-multiselectable
@@ -201,10 +199,11 @@ export function QuickAccess({
                             ? "Group"
                             : "Smart Folder"
                       }`,
-                      onClick: () => {
-                        selectLibraryNav({ kind: "all" });
-                        savedViews.select(view.id);
-                      },
+                      onClick: () => savedViews.select(view.id),
+                    },
+                    {
+                      label: "Copy Link",
+                      onClick: () => copySavedViewLink(view.id),
                     },
                     {
                       label: "Remove from Quick Access",

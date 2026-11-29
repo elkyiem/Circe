@@ -1,4 +1,5 @@
-import { type Prefs, PrefsSchema, WindowPrefsSchema } from "@pond/schema";
+import { PrefsSchema, WindowPrefsSchema } from "@pond/schema";
+import type { Prefs } from "@pond/schema";
 import { z } from "zod";
 
 const DEVICE_SECTIONS = new Set([

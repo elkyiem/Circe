@@ -1,5 +1,6 @@
 import { Button } from "@pond/ui";
 import type { WebSessionSchema } from "@shared/web-contracts";
+import log from "electron-log/renderer";
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,6 +15,11 @@ import { connectBrowser, readBrowserSession } from "./session";
 import "../styles.css";
 import "../app/boot-shell";
 import styles from "./styles.module.css";
+
+// A visiting browser has no preload bridge to main's log file, so the renderer
+// logger keeps its console transport and drops the IPC one, which would only
+// report "logger isn't initialized" on every call.
+log.transports.ipc.level = false;
 
 function BrowserConnectionStatus({
   session,
@@ -95,10 +101,10 @@ function BrowserConnection() {
     void registerBrowserPwa();
     let active = true;
     const onError = (event: Event) => {
-      if (event instanceof CustomEvent) setError(String(event.detail));
+      if ("detail" in event) setError(String(event.detail));
     };
     const onConnection = (event: Event) => {
-      if (event instanceof CustomEvent) setStatus(String(event.detail));
+      if ("detail" in event) setStatus(String(event.detail));
     };
     window.addEventListener("iris-error", onError);
     window.addEventListener("iris-connection", onConnection);
@@ -130,11 +136,11 @@ function BrowserConnection() {
     void installBrowserAdapter(session.libraryId)
       .then(() => import("../main"))
       .then(() => setReady(true))
-      .catch((failure) => {
-        console.error("Circé browser startup failed", failure);
+      .catch((cause: unknown) => {
+        log.error("Circé browser startup failed", cause);
         setError(
-          failure instanceof Error
-            ? failure.message
+          cause instanceof Error
+            ? cause.message
             : "The application could not start. Reload to retry.",
         );
       });

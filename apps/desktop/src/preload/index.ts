@@ -1,12 +1,8 @@
 import type { Prefs } from "@pond/schema";
 import type { Query } from "@pond/schema/filters/types";
 import type { Transaction } from "@pond/schema/tx";
-import {
-  contextBridge,
-  type IpcRendererEvent,
-  ipcRenderer,
-  webUtils,
-} from "electron";
+import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { IpcRendererEvent } from "electron";
 import type { AgentStreamEvent } from "../shared/agent-stream";
 import type { ArenaLinkProgressEvent } from "../shared/arena-link-contracts";
 import type { AssistantChunk } from "../shared/assistant";
@@ -14,27 +10,24 @@ import {
   CanvasClientParamsSchema,
   createCanvasClient,
 } from "../shared/canvas-client";
-import {
-  COMBINE_IMAGES_WINDOW_IPC,
-  type CombineImagesWindowOpen,
-} from "../shared/combine-images-contracts";
-import {
-  IPC,
-  type MenuActionEvent,
-  type NavigationDirection,
-  type RecentMenuEntry,
+import { COMBINE_IMAGES_WINDOW_IPC } from "../shared/combine-images-contracts";
+import type { CombineImagesWindowOpen } from "../shared/combine-images-contracts";
+import { IPC } from "../shared/constants";
+import type {
+  MenuActionEvent,
+  NavigationDirection,
+  RecentMenuEntry,
 } from "../shared/constants";
-import {
-  ENRICHMENT_IPC,
-  type EnrichmentStatus,
-} from "../shared/enrichment-contracts";
+import { ENRICHMENT_IPC } from "../shared/enrichment-contracts";
+import type { EnrichmentStatus } from "../shared/enrichment-contracts";
 import { FILE_RING_OVERLAY_IPC } from "../shared/file-ring-overlay-contracts";
 import { FilterQuery } from "../shared/filter-query";
 import type { FishEvent, FishOpen } from "../shared/fish-contracts";
-import {
-  type MachinePaceWire,
-  MachinePaceWireSchema,
-} from "../shared/machine-pace";
+import type { HapticPattern } from "../shared/haptics";
+import type { LibrarySwitchEvent } from "../shared/library-switch-contracts";
+import { MachinePaceWireSchema } from "../shared/machine-pace";
+import type { MachinePaceWire } from "../shared/machine-pace";
+import type { NotificationEvent } from "../shared/notification-contracts";
 import type {
   PreviewNeighborRequest,
   PreviewWindowConfigure,
@@ -44,17 +37,12 @@ import type {
 } from "../shared/preview-window-contracts";
 import type { QueryClient } from "../shared/query-contracts";
 import type { EagleImportProgress } from "../shared/saves-import-contracts";
-import {
-  SHELL_HINT_ARG,
-  type ShellHint,
-  ShellHintSchema,
-} from "../shared/shell-hint";
+import { SHELL_HINT_ARG, ShellHintSchema } from "../shared/shell-hint";
+import type { ShellHint } from "../shared/shell-hint";
 import type { ShortcutId } from "../shared/shortcuts";
-import {
-  type UpdateNotice,
-  type UpdateNoticeInput,
-  UpdateNoticeSchema,
-} from "../shared/update-notice";
+import { canonicalLocale, SYSTEM_LOCALE_ARG } from "../shared/system-locale";
+import { UpdateNoticeSchema } from "../shared/update-notice";
+import type { UpdateNotice, UpdateNoticeInput } from "../shared/update-notice";
 
 import type {
   WireJson,
@@ -72,8 +60,8 @@ ipcRenderer.on(IPC.nav, (_: IpcRendererEvent, path: string) =>
   navigation.receive(path),
 );
 /** Files dropped on the Dock icon can arrive before the renderer subscribes. */
-const openFiles = createNavigationMailbox<string[]>();
-ipcRenderer.on(IPC.openFiles, (_: IpcRendererEvent, paths: string[]) =>
+const openFiles = createNavigationMailbox<Array<string>>();
+ipcRenderer.on(IPC.openFiles, (_: IpcRendererEvent, paths: Array<string>) =>
   openFiles.receive(paths),
 );
 /** A reload in full screen reports the state before React subscribes. */
@@ -95,6 +83,12 @@ const menuOpenSave = createNavigationMailbox<string>();
 ipcRenderer.on(IPC.menuOpenSave, (_: IpcRendererEvent, id: string) =>
   menuOpenSave.receive(id),
 );
+/** An MCP `apply_filter` can open the window and send its filter before the renderer subscribes. */
+const agentFilter = createNavigationMailbox<Query>();
+ipcRenderer.on(IPC.agentFilter, (_: IpcRendererEvent, query: WireJson) => {
+  const parsed = FilterQuery.safeParse(query);
+  if (parsed.success) agentFilter.receive(parsed.data);
+});
 
 const canvases = createCanvasClient((name, params) =>
   ipcRenderer.invoke(IPC.query, name, params),
@@ -126,7 +120,25 @@ import type { StorageGuardStatus as StorageGuardStatusWire } from "../shared/sto
 
 let cachedLibraryId: string | null = null;
 
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  return Object.prototype.toString.call(value) === "[object Uint8Array]";
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  return Object.prototype.toString.call(value) === "[object ArrayBuffer]";
+}
+
+function readSystemLocale(): string | undefined {
+  const arg = process.argv.find((a) => a.startsWith(SYSTEM_LOCALE_ARG));
+  return canonicalLocale(arg?.slice(SYSTEM_LOCALE_ARG.length));
+}
+
 const api = {
+  systemLocale: readSystemLocale(),
   onEnrichmentStatus(callback: (status: EnrichmentStatus) => void): () => void {
     const listener = (_event: IpcRendererEvent, status: EnrichmentStatus) =>
       callback(status);
@@ -161,15 +173,15 @@ const api = {
   libraryId(): string {
     if (cachedLibraryId) return cachedLibraryId;
     try {
-      const value: string = ipcRenderer.sendSync(IPC.libraryId);
-      cachedLibraryId = value.length > 0 ? value : "unbound";
+      const value: unknown = ipcRenderer.sendSync(IPC.libraryId);
+      cachedLibraryId = isString(value) && value.length > 0 ? value : "unbound";
     } catch {
       cachedLibraryId = "unbound";
     }
     return cachedLibraryId;
   },
 
-  batch(txs: Transaction[]): Promise<void> {
+  batch(txs: Array<Transaction>): Promise<void> {
     return ipcRenderer.invoke(IPC.txBatch, txs);
   },
 
@@ -222,6 +234,12 @@ const api = {
     ipcRenderer.send(IPC.rendererReady);
   },
 
+  onReactScanToggle(callback: () => void): () => void {
+    const listener = () => callback();
+    ipcRenderer.on(IPC.devReactScan, listener);
+    return () => ipcRenderer.off(IPC.devReactScan, listener);
+  },
+
   /** Electron 41 removed File.path; resolve dropped/picked files here so main can read them without the bytes crossing IPC. */
   pathForFile(file: File): string {
     return webUtils.getPathForFile(file);
@@ -238,7 +256,7 @@ const api = {
     return navigation.subscribe(cb);
   },
 
-  onOpenFiles(cb: (paths: string[]) => void): () => void {
+  onOpenFiles(cb: (paths: Array<string>) => void): () => void {
     return openFiles.subscribe(cb);
   },
 
@@ -271,8 +289,12 @@ const api = {
     return () => ipcRenderer.off(IPC.shortcutAction, listener);
   },
 
-  sendMenuRecents(entries: RecentMenuEntry[]): void {
+  sendMenuRecents(entries: Array<RecentMenuEntry>): void {
     ipcRenderer.send(IPC.menuRecents, entries);
+  },
+
+  performHaptic(pattern: HapticPattern): void {
+    ipcRenderer.send(IPC.haptic, pattern);
   },
 
   onMenuOpenSave(cb: (id: string) => void): () => void {
@@ -363,7 +385,7 @@ const api = {
   },
 
   pipelineCancelSaves(
-    ids: readonly string[],
+    ids: ReadonlyArray<string>,
   ): Promise<{ ok: true; cancelled: number }> {
     return ipcRenderer.invoke(IPC.pipelineCancelSaves, ids);
   },
@@ -436,6 +458,10 @@ const api = {
       cb(payload);
     ipcRenderer.on(IPC.sessionImportFailed, listener);
     return () => ipcRenderer.off(IPC.sessionImportFailed, listener);
+  },
+
+  releaseDecodedImages(): void {
+    webFrame.clearCache();
   },
 
   machinePace(): Promise<MachinePaceWire> {
@@ -517,6 +543,20 @@ const api = {
     return fishOpen.subscribe(cb);
   },
 
+  onNotifications(cb: (event: NotificationEvent) => void): () => void {
+    const listener = (_: IpcRendererEvent, event: NotificationEvent) =>
+      cb(event);
+    ipcRenderer.on(IPC.notifications, listener);
+    return () => ipcRenderer.off(IPC.notifications, listener);
+  },
+
+  onLibrarySwitch(cb: (event: LibrarySwitchEvent) => void): () => void {
+    const listener = (_: IpcRendererEvent, event: LibrarySwitchEvent) =>
+      cb(event);
+    ipcRenderer.on(IPC.librarySwitch, listener);
+    return () => ipcRenderer.off(IPC.librarySwitch, listener);
+  },
+
   agentStream(
     body: WireJson,
     receive: (event: AgentStreamEvent) => void,
@@ -531,11 +571,13 @@ const api = {
       port1.close();
     };
     port1.onmessage = (event) => {
-      if (closed) return;
-      const chunk = event.data;
-      if (chunk instanceof Uint8Array) {
+      if (closed) {
+        return;
+      }
+      const chunk: unknown = event.data;
+      if (isUint8Array(chunk)) {
         receive({ type: "data", data: Array.from(chunk) });
-      } else if (chunk instanceof ArrayBuffer) {
+      } else if (isArrayBuffer(chunk)) {
         receive({ type: "data", data: Array.from(new Uint8Array(chunk)) });
       }
     };
@@ -559,16 +601,11 @@ const api = {
   },
 
   onAgentFilter(cb: (query: Query) => void): () => void {
-    const listener = (_: IpcRendererEvent, query: WireJson) => {
-      const parsed = FilterQuery.safeParse(query);
-      if (parsed.success) cb(parsed.data);
-    };
-    ipcRenderer.on(IPC.agentFilter, listener);
-    return () => ipcRenderer.off(IPC.agentFilter, listener);
+    return agentFilter.subscribe(cb);
   },
 
-  onAgentCite(cb: (ids: string[]) => void): () => void {
-    const listener = (_: IpcRendererEvent, ids: string[]) => cb(ids);
+  onAgentCite(cb: (ids: Array<string>) => void): () => void {
+    const listener = (_: IpcRendererEvent, ids: Array<string>) => cb(ids);
     ipcRenderer.on(IPC.agentCite, listener);
     return () => ipcRenderer.off(IPC.agentCite, listener);
   },
@@ -607,8 +644,9 @@ function readShellHint(): ShellHint {
 try {
   contextBridge.exposeInMainWorld("pond", api);
   contextBridge.exposeInMainWorld("__pondShell", readShellHint());
-} catch (err) {
-  console.error("[pond preload] contextBridge failed", err);
+} catch (error) {
+  // oxlint-disable-next-line no-console -- The preload has no logger; this reaches the renderer DevTools console when the bridge can't be exposed.
+  console.error("[pond preload] contextBridge failed", error);
 }
 
 export type PondApi = typeof api;

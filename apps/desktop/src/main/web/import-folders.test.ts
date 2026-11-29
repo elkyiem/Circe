@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import type { createFolder, listFolders } from "../core/folders";
 import { resolveImportFolders } from "./import-folders";
 
@@ -6,7 +6,9 @@ const first = "iris-upload:11111111-1111-4111-8111-111111111111";
 const second = "iris-upload:22222222-2222-4222-8222-222222222222";
 function hostFolders() {
   const rows: Awaited<ReturnType<typeof listFolders>> = [];
-  const create = vi.fn<typeof createFolder>(async (input) => {
+  const created: Array<Parameters<typeof createFolder>[0]> = [];
+  const create: typeof createFolder = async (input) => {
+    created.push(input);
     const folder = {
       id: String(rows.length + 1),
       name: input.name.trim(),
@@ -17,8 +19,13 @@ function hostFolders() {
     };
     rows.push(folder);
     return folder;
-  });
-  return { rows, createFolder: create, listFolders: async () => [...rows] };
+  };
+  return {
+    rows,
+    created,
+    createFolder: create,
+    listFolders: async () => [...rows],
+  };
 }
 
 it("retains nested folders and reuses their identities when a selection is retried", async () => {
@@ -49,7 +56,7 @@ it.each([
   "../outside/file.png",
   "/absolute/file.png",
   "Picked/../../file.png",
-  "Picked\\escape.png",
+  String.raw`Picked\escape.png`,
   "C:/file.png",
   "Picked//file.png",
   "Picked/\u0000.png",
@@ -61,7 +68,7 @@ it.each([
       host,
     ),
   ).rejects.toThrow();
-  expect(host.createFolder).not.toHaveBeenCalled();
+  expect(host.created).toEqual([]);
 });
 
 it("rejects unknown uploads, ambiguous paths and a missing destination", async () => {
@@ -99,5 +106,5 @@ it("rejects unknown uploads, ambiguous paths and a missing destination", async (
       host,
     ),
   ).rejects.toThrow(/no longer exists/);
-  expect(host.createFolder).not.toHaveBeenCalled();
+  expect(host.created).toEqual([]);
 });

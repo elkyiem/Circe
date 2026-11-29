@@ -1,7 +1,6 @@
-import { createReadStream, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { Readable } from "node:stream";
 import {
   API_THUMBNAIL_SIZES,
   ApiEditFoldersRequestSchema,
@@ -10,37 +9,26 @@ import {
   ApiNoteRequestSchema,
   ApiRatingRequestSchema,
   ApiSaveIdsRequestSchema,
-  type ApiSaveState,
   ApiSavesGetParamsSchema,
-  type ApiSaveText,
-  type ApiThumbnailSize,
 } from "@pond/schema/api";
-import { folders, type SaveFile, SOURCES, saves, tasks } from "@pond/schema/db";
+import type { ApiSaveState, ApiSaveText } from "@pond/schema/api";
+import { folders, SOURCES, saves, tasks } from "@pond/schema/db";
 import type { JsonValue } from "@pond/schema/json";
-import { pickCardFile } from "@shared/save-file-names";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { type Context, Hono } from "hono";
+import { Hono } from "hono";
+import type { Context } from "hono";
 import mime from "mime-types";
 import { z } from "zod";
 import type { BulkEdit } from "../../shared/bulk-contracts";
+import { savePreviewFile } from "../core/save-preview-file";
 import { readLibraryMedia } from "../core/storage/library-media-storage";
-import { getOrCreateThumbnail } from "../core/thumbnail";
 import { PondError } from "../lib/pond-error";
+import { fileChunks, webByteStream } from "../lib/web-stream";
 import { saveFile } from "../paths";
-import { type ApiRuntime, apiRuntime, requireLibrary } from "./api-runtime";
+import { apiRuntime, requireLibrary } from "./api-runtime";
+import type { ApiRuntime } from "./api-runtime";
 import { apiSavesByIds, requireSaves, selectApiSaves } from "./api-saves";
 import { apiError, handleApiError, invalidRequest } from "./errors";
-
-const IMAGE_TYPES = new Map([
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".png", "image/png"],
-  [".gif", "image/gif"],
-  [".webp", "image/webp"],
-  [".avif", "image/avif"],
-]);
-
-const THUMBNAIL_WIDTHS = { small: 160, medium: 480, large: 1024 } as const;
 
 const IdQuerySchema = z.object({
   id: z.string().min(1),
@@ -62,14 +50,17 @@ async function readParams(c: Context): Promise<JsonValue> {
 
 function idQuery(runtime: ApiRuntime, c: Context) {
   const parsed = IdQuerySchema.safeParse(queryParams(c));
-  if (!parsed.success)
+  if (!parsed.success) {
     throw new PondError("invalid_request", "Pass a Save id as ?id=.");
+  }
   requireLibrary(runtime, parsed.data.libraryId);
   return parsed.data.id;
 }
 
 async function saveRow(runtime: ApiRuntime, id: string) {
-  const [row] = await (await runtime.getDb())
+  const [row] = await (
+    await runtime.getDb()
+  )
     .select({
       files: saves.files,
       title: saves.title,
@@ -86,42 +77,9 @@ async function saveRow(runtime: ApiRuntime, id: string) {
   return row;
 }
 
-function noThumbnail(): never {
-  throw new PondError("no_thumbnail", "This Save has no image to show.");
-}
-
-async function thumbnailFile(
-  id: string,
-  files: SaveFile[],
-  size: ApiThumbnailSize,
-) {
-  const cover = pickCardFile(files);
-  if (!cover) noThumbnail();
-  /** File names come from our own DB, but basename() keeps a corrupted row from escaping the Save directory. */
-  const path = saveFile(id, basename(cover.path));
-  if (!existsSync(path)) noThumbnail();
-  if (size === "original") {
-    const type =
-      cover.mimeType?.startsWith("image/") === true
-        ? cover.mimeType
-        : IMAGE_TYPES.get(extname(cover.path).toLowerCase());
-    if (!type) noThumbnail();
-    return { path, type };
-  }
-  const width = THUMBNAIL_WIDTHS[size];
-  const thumb = await getOrCreateThumbnail({
-    saveId: id,
-    sourcePath: path,
-    width,
-    version: null,
-  });
-  if (!thumb) noThumbnail();
-  return { path: thumb.path, type: "image/webp" };
-}
-
 async function editedCount<Value>(
-  ids: readonly string[],
-  read: (ids: readonly string[]) => Promise<Map<string, Value>>,
+  ids: ReadonlyArray<string>,
+  read: (ids: ReadonlyArray<string>) => Promise<Map<string, Value>>,
   edit: () => Promise<void>,
 ): Promise<{ changed: number }> {
   const before = await read(ids);
@@ -133,15 +91,17 @@ async function editedCount<Value>(
   return { changed };
 }
 
-async function tagsOf(runtime: ApiRuntime, ids: readonly string[]) {
-  const rows = await (await runtime.getDb())
+async function tagsOf(runtime: ApiRuntime, ids: ReadonlyArray<string>) {
+  const rows = await (
+    await runtime.getDb()
+  )
     .select({ id: saves.id, tags: saves.tags })
     .from(saves)
     .where(inArray(saves.id, [...ids]));
   return new Map(rows.map((row) => [row.id, [...row.tags].sort()]));
 }
 
-async function foldersOf(runtime: ApiRuntime, ids: readonly string[]) {
+async function foldersOf(runtime: ApiRuntime, ids: ReadonlyArray<string>) {
   const saved = await apiSavesByIds(runtime, ids, { includeDeleted: true });
   return new Map(saved.map((save) => [save.id, [...save.folderIds].sort()]));
 }
@@ -197,8 +157,9 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
     const [save] = await apiSavesByIds(runtime, [id], {
       includeDeleted: true,
     });
-    if (!save)
+    if (!save) {
       throw new PondError("save_not_found", `No Save has the id ${id}.`);
+    }
     return c.json({ status: "success", data: save });
   });
 
@@ -221,14 +182,15 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
     const id = idQuery(runtime, c);
     const requested = c.req.query("size") ?? "original";
     const size = API_THUMBNAIL_SIZES.find((entry) => entry === requested);
-    if (!size)
+    if (!size) {
       return apiError(
         c,
         "invalid_request",
         `Pass size as one of ${API_THUMBNAIL_SIZES.join(", ")}.`,
       );
+    }
     const { files } = await saveRow(runtime, id);
-    const { path, type } = await thumbnailFile(id, files, size);
+    const { path, type } = await savePreviewFile(id, files, size);
     const info = await stat(path);
     const etag = `"${info.size.toString(36)}-${info.mtimeMs.toString(36)}-${size}"`;
     const headers = {
@@ -236,8 +198,9 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
       "cache-control": "private, max-age=300",
       etag,
     };
-    if (c.req.header("if-none-match") === etag)
+    if (c.req.header("if-none-match") === etag) {
       return c.body(null, 304, headers);
+    }
     const bytes = await readLibraryMedia(path);
     return c.body(Uint8Array.from(bytes), 200, headers);
   });
@@ -247,33 +210,31 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
     const index = Number(c.req.query("index") ?? 0);
     const { files } = await saveRow(runtime, id);
     const file = Number.isInteger(index) ? files[index] : undefined;
-    if (!file)
+    if (!file) {
       throw new PondError(
         "invalid_request",
         `This Save has ${files.length} files. Pass an index below that.`,
       );
+    }
     const path = saveFile(id, basename(file.path));
-    if (!existsSync(path))
+    if (!existsSync(path)) {
       throw new PondError(
         "not_found",
         "This file is missing from the Library.",
       );
+    }
     const info = await stat(path);
     const type =
       file.mimeType ||
       mime.contentType(extname(path)) ||
       "application/octet-stream";
-    return new Response(
-      /** SAFETY: Node's web stream is the same ReadableStream the Response constructor reads. */
-      Readable.toWeb(createReadStream(path)) as ReadableStream,
-      {
-        headers: {
-          "content-type": type,
-          "content-length": String(info.size),
-          "content-disposition": `inline; filename="${encodeURIComponent(basename(path))}"`,
-        },
+    return new Response(webByteStream(fileChunks(path)), {
+      headers: {
+        "content-type": type,
+        "content-length": String(info.size),
+        "content-disposition": `inline; filename="${encodeURIComponent(basename(path))}"`,
       },
-    );
+    });
   });
 
   routes.get("/related", async (c) => {
@@ -293,12 +254,13 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
 
   routes.get("/status", async (c) => {
     const ids = (c.req.query("ids") ?? "").split(",").filter(Boolean);
-    if (!ids.length || ids.length > 1000)
+    if (!ids.length || ids.length > 1000) {
       return apiError(
         c,
         "invalid_request",
         "Pass up to 1000 comma-separated Save ids as ?ids=.",
       );
+    }
     requireLibrary(runtime, c.req.query("libraryId"));
     const db = await runtime.getDb();
     const counts = await db
@@ -311,7 +273,7 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
       .where(inArray(tasks.saveId, ids))
       .groupBy(tasks.saveId);
     const byId = new Map(counts.map((row) => [row.saveId, row]));
-    const data: ApiSaveState[] = (
+    const data: Array<ApiSaveState> = (
       await apiSavesByIds(runtime, ids, { includeDeleted: true })
     ).map((save) => ({
       id: save.id,
@@ -335,16 +297,18 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
       ids,
       (read) => tagsOf(runtime, read),
       async () => {
-        if (add.length)
+        if (add.length) {
           await bulkEdit({
             ids,
             operation: { kind: "tags", tags: add, mode: "add" },
           });
-        if (remove.length)
+        }
+        if (remove.length) {
           await bulkEdit({
             ids,
             operation: { kind: "tags", tags: remove, mode: "remove" },
           });
+        }
       },
     );
     return c.json({ status: "success", data });
@@ -370,11 +334,12 @@ export function savesRoutes(runtime: ApiRuntime = apiRuntime): Hono {
         : [],
     );
     const unknown = named.filter((id) => !known.has(id));
-    if (unknown.length)
+    if (unknown.length) {
       throw new PondError(
         "folder_not_found",
         `No folder has the id ${unknown.join(", ")}.`,
       );
+    }
     const data = await editedCount(
       ids,
       (read) => foldersOf(runtime, read),

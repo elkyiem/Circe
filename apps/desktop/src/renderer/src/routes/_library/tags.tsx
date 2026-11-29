@@ -1,6 +1,13 @@
+import { IconTag } from "@pond/icons";
 import { createFileRoute } from "@tanstack/react-router";
-import { TagsPage } from "@/features/tags/components/page";
 
 export const Route = createFileRoute("/_library/tags")({
-  component: TagsPage,
+  staticData: {
+    surface: "rail",
+    railPage: "tags",
+    details: null,
+    nav: () => ({ kind: "tags" }),
+    crumb: { label: "Tags", icon: IconTag },
+  },
+  component: () => null,
 });

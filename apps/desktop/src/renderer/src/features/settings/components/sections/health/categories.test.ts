@@ -10,11 +10,13 @@ import type {
 } from "@/features/downloads/health";
 import {
   buildHealthCategories,
-  type HealthCategory,
-  type HealthCategoryId,
-  type HealthInput,
   healthTotals,
   STATUS_LABELS,
+} from "./categories";
+import type {
+  HealthCategory,
+  HealthCategoryId,
+  HealthInput,
 } from "./categories";
 
 const MEDIA: MediaWarmSnapshot = {
@@ -39,6 +41,7 @@ const CHECK: LibraryHealthCheck = {
     "physical-file-names": 0,
     "invalid-content": 1,
     "save-metadata": 0,
+    "eagle-previews": 0,
     posters: 3,
     unverified: 1,
   },
@@ -95,6 +98,18 @@ const CHECK: LibraryHealthCheck = {
   indexError: null,
 };
 
+const MISSING_VIDEOS = [
+  {
+    saveId: "video-stopped",
+    title: "Stopped Video",
+    expected: 1,
+    found: 0,
+    error: "fetch-video-ytdlp: no video produced for video-stopped",
+    attempts: 5,
+    maxAttempts: 5,
+  },
+];
+
 function row(
   status: DownloadRow["status"],
   extra: Partial<DownloadRow> = {},
@@ -137,7 +152,7 @@ function input(overrides: Partial<HealthInput> = {}): HealthInput {
 }
 
 function category(
-  categories: readonly HealthCategory[],
+  categories: ReadonlyArray<HealthCategory>,
   id: HealthCategoryId,
 ): HealthCategory {
   const found = categories.find((item) => item.id === id);
@@ -168,6 +183,7 @@ describe("Library Health categories", () => {
       check: CHECK,
       job: null,
       media: MEDIA,
+      missingVideos: [],
     };
     const categories = buildHealthCategories(input({ overview }));
     const originals = category(categories, "originals");
@@ -214,6 +230,7 @@ describe("Library Health categories", () => {
           },
         ],
       },
+      missingVideos: [],
     };
     const posters = category(
       buildHealthCategories(input({ overview })),
@@ -293,6 +310,59 @@ describe("Library Health categories", () => {
     ).toBe(50);
     expect(downloads.status).toBe("terminal");
     expect(downloads).toMatchObject({ attention: 4, progress: 3 });
+  });
+
+  it("lists a stopped video download as a downloadable terminal row", () => {
+    const downloads = category(
+      buildHealthCategories(
+        input({
+          overview: {
+            check: CHECK,
+            job: null,
+            media: MEDIA,
+            missingVideos: MISSING_VIDEOS,
+          },
+        }),
+      ),
+      "downloads",
+    );
+    expect(downloads.entries).toHaveLength(1);
+    expect(downloads.entries[0]).toMatchObject({
+      saveId: "video-stopped",
+      status: "terminal",
+      resolution: "download",
+      summary: "No video produced",
+      found: "No video file.",
+      attempts: { count: 5, max: 5 },
+    });
+    expect(downloads).toMatchObject({
+      status: "terminal",
+      attention: 1,
+      progress: 0,
+    });
+  });
+
+  it("doesn't duplicate a stopped video once its download is live again", () => {
+    const downloads = category(
+      buildHealthCategories(
+        input({
+          overview: {
+            check: CHECK,
+            job: null,
+            media: MEDIA,
+            missingVideos: MISSING_VIDEOS,
+          },
+          downloads: [
+            download("failed", { saveId: "video-stopped", id: "video-live" }),
+          ],
+        }),
+      ),
+      "downloads",
+    );
+    expect(
+      downloads.entries.filter((entry) => entry.saveId === "video-stopped"),
+    ).toHaveLength(1);
+    expect(downloads.entries[0]?.id).toBe("download:video-live");
   });
 
   it("summarizes a download by its error or reason, never its status", () => {

@@ -14,7 +14,7 @@ import { useSelector } from "@tanstack/react-store";
 import { Store } from "@tanstack/store";
 import { useEffect } from "react";
 import { z } from "zod";
-import { folders, getOverlays } from "@/features/library";
+import { folders, getOverlays } from "@/features/library/view-state";
 import { stopAssistant } from "./assistant-runtime";
 import { hydratePondChat, pondChatSession } from "./pond-chat";
 
@@ -29,8 +29,8 @@ const ChatSchema = z.object({ id: z.string() });
 
 interface DraftSnapshot {
   content: string;
-  attachments: AssistantSource[];
-  files: AssistantFileAttachment[];
+  attachments: Array<AssistantSource>;
+  files: Array<AssistantFileAttachment>;
   provider: AssistantProvider;
   modelId?: AssistantSend["modelId"];
   controls?: AssistantSend["controls"];
@@ -46,19 +46,23 @@ export interface AssistantState {
   chatId: string | null;
   chats: z.infer<typeof ChatsSchema>;
   referenceMessageId: string | null;
-  messages: AssistantMessage[];
+  messages: Array<AssistantMessage>;
   draft: string;
-  attachments: AssistantSource[];
-  files: AssistantFileAttachment[];
+  attachments: Array<AssistantSource>;
+  files: Array<AssistantFileAttachment>;
   busy: boolean;
   loading: boolean;
   requestId: string | null;
-  sources: AssistantSource[];
+  sources: Array<AssistantSource>;
   activity: AssistantActivity;
-  results: AssistantResultSet[];
-  steps: AssistantToolStep[];
+  results: Array<AssistantResultSet>;
+  steps: Array<AssistantToolStep>;
   error: string | null;
   failed: DraftSnapshot | null;
+  /** Sent on its own once the running reply finishes. */
+  queued: DraftSnapshot | null;
+  /** The chat the in-flight reply belongs to, which may differ from the open chat. */
+  runChatId: string | null;
   /** Bumped when something outside the composer wants it focused. */
   focusRequest: number;
 }
@@ -83,6 +87,8 @@ const store = new Store<AssistantWorkspace>({
   steps: [],
   error: null,
   failed: null,
+  queued: null,
+  runChatId: null,
   focusRequest: 0,
 });
 const patch = (value: Partial<AssistantWorkspace>) =>
@@ -93,7 +99,7 @@ let cancelledRequest: string | null = null;
 const isBusy = () => store.state.sending;
 const currentMessages = () => store.state.messages;
 
-function setMessages(messages: AssistantMessage[]) {
+function setMessages(messages: Array<AssistantMessage>) {
   patch({ messages });
 }
 
@@ -119,7 +125,7 @@ async function refreshMessages(chatId: string, version = historyVersion) {
 
 type ComposerSnapshot = Pick<
   AssistantWorkspace,
-  "draft" | "attachments" | "files" | "failed" | "error"
+  "draft" | "attachments" | "files" | "failed" | "error" | "queued"
 >;
 const composers = new Map<string, ComposerSnapshot>();
 let fishSelected = false;
@@ -129,13 +135,15 @@ function composerKey(chatId: string | null, fishId = store.state.fishId) {
 }
 
 function saveComposer() {
-  const { chatId, draft, attachments, files, failed, error } = store.state;
+  const { chatId, draft, attachments, files, failed, error, queued } =
+    store.state;
   composers.set(composerKey(chatId), {
     draft,
     attachments,
     files,
     failed,
     error,
+    queued,
   });
 }
 
@@ -150,12 +158,13 @@ function composerFor(
       files: [],
       failed: null,
       error: null,
+      queued: null,
     }
   );
 }
 
 function snapshotContext(
-  attachments: AssistantSource[],
+  attachments: Array<AssistantSource>,
 ): DraftSnapshot["context"] {
   return {
     scope: { kind: "library" },
@@ -170,12 +179,13 @@ function restoreDraft(sent: DraftSnapshot) {
     !store.state.draft &&
     !store.state.attachments.length &&
     !store.state.files.length
-  )
+  ) {
     patch({
       draft: sent.content,
       attachments: sent.attachments,
       files: sent.files,
     });
+  }
 }
 
 export const assistant = {
@@ -183,8 +193,9 @@ export const assistant = {
     const message = currentMessages().find(
       (message) => message.id === messageId && message.role === "assistant",
     );
-    if (message?.metadata?.sources?.length)
+    if (message?.metadata?.sources?.length) {
       patch({ referenceMessageId: messageId });
+    }
   },
   closeReferences() {
     patch({ referenceMessageId: null });
@@ -197,7 +208,7 @@ export const assistant = {
   },
   appendDraft(content: string) {
     const draft = [store.state.draft, content].filter(Boolean).join("\n\n");
-    if (draft.length > 32000) {
+    if (draft.length > 32_000) {
       patch({
         error: "This text is too long to add. Shorten the message first.",
       });
@@ -212,7 +223,7 @@ export const assistant = {
       .map((line) => `> ${line}`)
       .join("\n");
     const draft = `${[store.state.draft, quote].filter(Boolean).join("\n\n")}\n\n`;
-    if (draft.length > 32000) {
+    if (draft.length > 32_000) {
       patch({
         error:
           "This quote is too long for the message. Copy a shorter passage instead.",
@@ -225,7 +236,7 @@ export const assistant = {
   clearError() {
     patch({ error: null });
   },
-  attach(saves: AssistantSource[]) {
+  attach(saves: Array<AssistantSource>) {
     const merged = [
       ...new Map(
         [...store.state.attachments, ...saves].map((save) => [save.id, save]),
@@ -244,7 +255,7 @@ export const assistant = {
       attachments: store.state.attachments.filter((save) => save.id !== id),
     });
   },
-  attachFiles(files: AssistantFileAttachment[]) {
+  attachFiles(files: Array<AssistantFileAttachment>) {
     const merged = [
       ...new Map(
         [...store.state.files, ...files].map((file) => [file.id, file]),
@@ -261,7 +272,7 @@ export const assistant = {
   removeFile(id: string) {
     patch({ files: store.state.files.filter((file) => file.id !== id) });
   },
-  async attachIds(ids: string[]) {
+  async attachIds(ids: Array<string>) {
     try {
       assistant.attach(
         assistantSources.parse(
@@ -280,13 +291,8 @@ export const assistant = {
   selectFish(fishId: string) {
     if (fishSelected && store.state.fishId === fishId) return;
     fishSelected = true;
-    if (isBusy()) {
-      patch({ fishId, chats: [] });
-      void refreshChats().catch(() =>
-        patch({ error: "Could not load recent chats." }),
-      );
-      return;
-    }
+    /** A reply from another fish can still be running. Keep it running, but stop showing its chat here. */
+    const wasBusy = isBusy();
     saveComposer();
     const version = ++historyVersion;
     patch({
@@ -306,10 +312,23 @@ export const assistant = {
     };
     void refreshChats()
       .then(() => {
-        if (version !== historyVersion || isBusy()) return;
+        if (version !== historyVersion) return settle();
         const chatId = store.state.chats[0]?.id;
         if (!chatId) return settle();
-        void assistant.openChat(chatId);
+        if (!wasBusy) return void assistant.openChat(chatId);
+        /** openChat is blocked while a reply runs, so load this fish's own chat directly. */
+        void loadMessages(chatId)
+          .then((messages) => {
+            if (version !== historyVersion) return;
+            hydratePondChat(chatId, messages);
+            patch({
+              chatId,
+              messages,
+              ...composerFor(chatId, fishId),
+              loading: false,
+            });
+          })
+          .catch(settle);
       })
       .catch(() => {
         settle();
@@ -334,9 +353,12 @@ export const assistant = {
   async deleteChat(chatId: string) {
     if (isBusy()) throw new Error("Wait for the reply to finish.");
     const result = await window.pond.query("agent.deleteChat", { chatId });
-    if (!result.ok)
+    if (!result.ok) {
       throw new Error(result.error || "Could not delete this chat.");
-    if (store.state.chatId === chatId) assistant.newChat();
+    }
+    if (store.state.chatId === chatId) {
+      assistant.newChat();
+    }
     composers.delete(chatId);
     await refreshChats();
   },
@@ -360,11 +382,12 @@ export const assistant = {
         loading: false,
       });
     } catch {
-      if (version === historyVersion)
+      if (version === historyVersion) {
         patch({
           error: "Could not load this conversation. Try again.",
           loading: false,
         });
+      }
     }
   },
   async send(
@@ -400,12 +423,13 @@ export const assistant = {
         store.state.draft === sent.content &&
         store.state.attachments === sent.attachments &&
         store.state.files === sent.files)
-    )
+    ) {
       patch({
         draft: "",
         attachments: [],
         files: [],
       });
+    }
     let chatId = store.state.chatId;
     try {
       if (!chatId) {
@@ -423,6 +447,7 @@ export const assistant = {
         return;
       }
       const threadId = chatId;
+      patch({ runChatId: threadId });
       const message: AssistantMessage = {
         id: requestId,
         chatId: threadId,
@@ -470,14 +495,67 @@ export const assistant = {
       }
     } finally {
       if (cancelledRequest === requestId) cancelledRequest = null;
-      patch({ sending: false, requestId: null, sources: [] });
+      patch({
+        sending: false,
+        requestId: null,
+        runChatId: null,
+        sources: [],
+      });
       await Promise.all([
         chatId
           ? refreshMessages(chatId).catch(() => undefined)
           : Promise.resolve(),
         refreshChats().catch(() => undefined),
       ]);
+      const next = store.state.queued;
+      if (next && !store.state.error && !isBusy()) {
+        patch({ queued: null });
+        void assistant.send(
+          next.provider,
+          { modelId: next.modelId, controls: next.controls },
+          next,
+        );
+      }
     }
+  },
+  /** While a reply runs, holds the draft to send next instead of dropping the keypress. */
+  async queue(
+    provider: AssistantProvider,
+    run?: Pick<AssistantSend, "modelId" | "controls">,
+  ) {
+    if (!isBusy()) return assistant.send(provider, run);
+    const content = store.state.draft.trim();
+    if (!content) return;
+    const previous = store.state.queued;
+    const attachments = [
+      ...new Map(
+        [...(previous?.attachments ?? []), ...store.state.attachments].map(
+          (save) => [save.id, save],
+        ),
+      ).values(),
+    ].slice(0, 200);
+    patch({
+      queued: {
+        content: previous ? `${previous.content}\n\n${content}` : content,
+        attachments,
+        files: [...(previous?.files ?? []), ...store.state.files].slice(0, 10),
+        context: snapshotContext(attachments),
+        provider,
+        modelId: run?.modelId,
+        controls: run?.controls,
+        keepDraft: true,
+      },
+      draft: "",
+      attachments: [],
+      files: [],
+    });
+  },
+  unqueue() {
+    patch({ queued: null });
+  },
+  /** Stops the running reply; the queued message goes out as soon as it settles. */
+  sendQueuedNow() {
+    if (store.state.queued && isBusy()) assistant.stop();
   },
   async answerQuestion(
     messageId: string,
@@ -504,16 +582,42 @@ export const assistant = {
   },
   async retry() {
     const sent = store.state.failed;
-    if (sent)
+    if (sent) {
       await assistant.send(
         sent.provider,
         { modelId: sent.modelId, controls: sent.controls },
         sent,
       );
+    }
+  },
+  /** Replaces the latest reply by running its request again with the current model. */
+  async regenerate(
+    provider: AssistantProvider,
+    run?: Pick<AssistantSend, "modelId" | "controls">,
+  ) {
+    const chatId = store.state.chatId;
+    if (!chatId || isBusy() || store.state.loading) return;
+    const result = await window.pond.query("agent.regenerate", { chatId });
+    if (!result.ok) {
+      patch({ error: result.error });
+      return;
+    }
+    await refreshMessages(chatId).catch(() => undefined);
+    await assistant.send(provider, run, {
+      content: result.content,
+      attachments: result.attachments,
+      files: result.files,
+      context: snapshotContext(result.attachments),
+      provider,
+      modelId: run?.modelId,
+      controls: run?.controls,
+      replyToQuestion: result.replyToQuestion,
+      keepDraft: true,
+    });
   },
   async review(
     messageId: string,
-    changeIds: string[],
+    changeIds: Array<string>,
     action: "apply" | "undo" | "dismiss",
   ) {
     const result = await window.pond.query("agent.review", {
@@ -545,10 +649,22 @@ export function useAssistant() {
       );
     }
     const unsubscribe = window.pond.onAgentChunk((chunk) => {
-      if (chunk.type === "activity") patch({ activity: chunk.activity });
-      if (chunk.type === "sources") patch({ sources: chunk.sources });
-      if (chunk.type === "results") patch({ results: chunk.results });
-      if (chunk.type === "steps") patch({ steps: chunk.steps });
+      /** A reply can finish in a chat the user has since left. */
+      if (store.state.runChatId && chunk.chatId !== store.state.runChatId) {
+        return;
+      }
+      if (chunk.type === "activity") {
+        patch({ activity: chunk.activity });
+      }
+      if (chunk.type === "sources") {
+        patch({ sources: chunk.sources });
+      }
+      if (chunk.type === "results") {
+        patch({ results: chunk.results });
+      }
+      if (chunk.type === "steps") {
+        patch({ steps: chunk.steps });
+      }
     });
     return () => {
       unsubscribe();
@@ -558,6 +674,8 @@ export function useAssistant() {
   const state = useSelector(store, (state) => state);
   return {
     ...state,
-    busy: state.sending,
+    /** Only the chat that owns the reply is busy; another fish stays usable. */
+    busy:
+      state.sending && (!state.runChatId || state.runChatId === state.chatId),
   };
 }

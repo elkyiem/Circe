@@ -3,6 +3,7 @@ export const MCP_HOST_IDS = [
   "cursor",
   "codex",
   "gemini-cli",
+  "opencode",
   "claude-desktop",
   "vscode",
   "other",
@@ -21,9 +22,13 @@ export interface McpClientStatus {
   connected: boolean;
 }
 
-export const MCP_DEEPLINK_HOSTS = ["cursor", "vscode"] as const;
+export const MCP_INSTALL_HOSTS = [
+  "cursor",
+  "vscode",
+  "claude-desktop",
+] as const;
 
-export type McpDeeplinkHost = (typeof MCP_DEEPLINK_HOSTS)[number];
+export type McpInstallHost = (typeof MCP_INSTALL_HOSTS)[number];
 
 export interface McpHostDefinition {
   id: McpHostId;
@@ -35,7 +40,7 @@ export interface McpHostDefinition {
   addLabel: string;
 }
 
-export const MCP_HOST_CATALOG: readonly McpHostDefinition[] = [
+export const MCP_HOST_CATALOG: ReadonlyArray<McpHostDefinition> = [
   {
     id: "claude-code",
     name: "Claude Code",
@@ -69,13 +74,21 @@ export const MCP_HOST_CATALOG: readonly McpHostDefinition[] = [
     addLabel: "Add to Gemini CLI",
   },
   {
+    id: "opencode",
+    name: "OpenCode",
+    featured: false,
+    configPath: "~/.config/opencode/opencode.json",
+    hint: "OpenCode spawns command, so the launch line — including --mcp — is the command.",
+    addLabel: "Add to OpenCode",
+  },
+  {
     id: "claude-desktop",
     name: "Claude Desktop",
     featured: false,
     configPath:
       "~/Library/Application Support/Claude/claude_desktop_config.json",
-    windowsConfigPath: "%APPDATA%\\Claude\\claude_desktop_config.json",
-    hint: "Claude Desktop MCP shows Pond when connected.",
+    windowsConfigPath: String.raw`%APPDATA%\Claude\claude_desktop_config.json`,
+    hint: "Claude Desktop opens an install window. Settings, Extensions lists Pond once it's installed.",
     addLabel: "Add to Claude Desktop",
   },
   {
@@ -83,7 +96,7 @@ export const MCP_HOST_CATALOG: readonly McpHostDefinition[] = [
     name: "VS Code",
     featured: false,
     configPath: "~/Library/Application Support/Code/User/mcp.json",
-    windowsConfigPath: "%APPDATA%\\Code\\User\\mcp.json",
+    windowsConfigPath: String.raw`%APPDATA%\Code\User\mcp.json`,
     hint: "VS Code MCP shows Pond when connected.",
     addLabel: "Add to VS Code",
   },
@@ -112,18 +125,20 @@ export interface McpSetupCommand {
 }
 
 function shellToken(value: string): string {
-  return /[\s"']/.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value;
+  return /[\s"']/.test(value)
+    ? `"${value.replaceAll('"', String.raw`\"`)}"`
+    : value;
 }
 
-export function pondLaunchLine(command: string, args: string[]): string {
+export function pondLaunchLine(command: string, args: Array<string>): string {
   return [command, ...args].map(shellToken).join(" ");
 }
 
 export function hostSetupCommands(
   id: McpHostId,
   command: string,
-  args: string[],
-): McpSetupCommand[] {
+  args: Array<string>,
+): Array<McpSetupCommand> {
   const launch = pondLaunchLine(command, args);
   if (id === "claude-code") {
     return [
@@ -153,9 +168,18 @@ export function hostSetupCommands(
       { label: "Verify:", value: "gemini mcp list" },
     ];
   }
+  if (id === "opencode") {
+    return [
+      {
+        label: "Run in any terminal. OpenCode reads the command after --:",
+        value: `opencode mcp add pond -- ${launch}`,
+      },
+      { label: "Verify:", value: "opencode mcp list" },
+    ];
+  }
   return [];
 }
 
-export function isMcpDeeplinkHost(id: McpHostId): id is McpDeeplinkHost {
-  return MCP_DEEPLINK_HOSTS.some((host) => host === id);
+export function isMcpInstallHost(id: McpHostId): id is McpInstallHost {
+  return MCP_INSTALL_HOSTS.some((host) => host === id);
 }

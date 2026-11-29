@@ -20,7 +20,7 @@ it("publishes the saved host model without reverting it to the pre-write snapsho
       return host;
     },
   });
-  const published: string[] = [];
+  const published: Array<string> = [];
   preferences.subscribe((prefs) =>
     published.push(prefs.agent.modelIds.codex ?? ""),
   );

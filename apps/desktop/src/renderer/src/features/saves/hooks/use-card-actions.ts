@@ -1,12 +1,14 @@
+import { isHTMLElement } from "@pond/ui/dom";
 import { useCallback, useEffect } from "react";
 import { canImportDrop } from "@/features/saves/lib/import-feedback";
 import type { SaveListMode } from "@/features/saves/lib/list";
 import {
   notifyUnsupportedDrop,
-  type PasteImportTarget,
   pasteImportOf,
   runPasteImport,
 } from "@/features/saves/lib/paste-import";
+import type { PasteImportTarget } from "@/features/saves/lib/paste-import";
+import { isPeekClick } from "@/features/saves/lib/peek-click";
 import {
   clearSaveSelection,
   clickSave,
@@ -14,6 +16,7 @@ import {
 } from "@/features/saves/lib/select";
 import { isLibrarySaveDrag } from "@/features/saves/lib/start-drag";
 import { runViewerAction } from "@/features/saves/lib/viewer-actions";
+import { requestQuickPreview } from "@/features/saves/state/quick-preview";
 import {
   useSelectionActive,
   useSelectionSize,
@@ -59,12 +62,17 @@ export function useCardActions(
 
   const handleCardClick = useCallback(
     (id: string, e: React.MouseEvent) => {
+      if (isPeekClick(e, viewer.peekClick)) {
+        e.preventDefault();
+        requestQuickPreview(id, { peek: true });
+        return;
+      }
       const meta = e.metaKey || e.ctrlKey;
       const shift = e.shiftKey;
       if (meta || shift) e.preventDefault();
       clickSave(id, { meta, shift }, filteredIds);
     },
-    [filteredIds],
+    [filteredIds, viewer.peekClick],
   );
 
   const handleCardPick = useCallback(
@@ -84,7 +92,7 @@ export function useCardActions(
     const onPaste = (e: ClipboardEvent) => {
       const el = document.activeElement;
       if (
-        el instanceof HTMLElement &&
+        isHTMLElement(el) &&
         (el.isContentEditable ||
           el.tagName === "TEXTAREA" ||
           el.tagName === "INPUT")
@@ -119,9 +127,11 @@ export function useCardActions(
       if (!dt || isLibrarySaveDrag(dt)) return;
 
       const plan = pasteImportOf(dt);
-      if (plan && plan.kind !== "clipboard")
+      if (plan && plan.kind !== "clipboard") {
         await runPasteImport(plan, importFolder);
-      else notifyUnsupportedDrop();
+      } else {
+        notifyUnsupportedDrop();
+      }
     },
     [importFolder],
   );

@@ -3,12 +3,14 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inverse, type Transaction } from "@pond/schema/tx";
+import { inverse } from "@pond/schema/tx";
+import type { Transaction } from "@pond/schema/tx";
 import { afterEach, expect, it } from "vitest";
 import {
   prepareBatchJournal,
@@ -16,10 +18,11 @@ import {
   runRecoverableBatch,
 } from "./batch-journal";
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 afterEach(async () => {
-  for (const root of roots.splice(0))
+  for (const root of roots.splice(0)) {
     await rm(root, { recursive: true, force: true });
+  }
 });
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "pond-batch-"));
@@ -35,7 +38,7 @@ async function fixture() {
       `original-image-${id}`,
     );
   }
-  const transactions: Transaction[] = ["a", "b"].map((id) => ({
+  const transactions: Array<Transaction> = ["a", "b"].map((id) => ({
     kind: "update",
     model: "save",
     id,
@@ -213,4 +216,37 @@ it("recovers title-lock sidecars together with title metadata and includes lock 
     patch: { title: "Before" },
     titleLock: { before: true, after: false },
   });
+});
+
+it("restores the original file a failed batch moved a replacement over", async () => {
+  const { root } = await fixture();
+  const original = join(root, "items", "a.info", "image.jpg");
+  const replacement = join(root, "replacement.jpg");
+  await writeFile(replacement, "replacement");
+  await expect(
+    runRecoverableBatch({
+      root,
+      batchId: "file-move",
+      transactions: [
+        {
+          kind: "update",
+          model: "save",
+          id: "a",
+          patch: {},
+          before: {},
+          fileMoves: [{ sourcePath: replacement, filename: "image.jpg" }],
+        },
+      ],
+      async applyDisk() {
+        await rename(replacement, original);
+      },
+      commitIndex() {
+        throw new Error("index failure");
+      },
+      onCleanupError(error) {
+        throw error;
+      },
+    }),
+  ).rejects.toThrow("index failure");
+  expect(await readFile(original, "utf8")).toBe("original-image-a");
 });

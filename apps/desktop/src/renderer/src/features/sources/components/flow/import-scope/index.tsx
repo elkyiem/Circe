@@ -7,35 +7,37 @@ import {
   Switch,
   Tooltip,
 } from "@pond/ui";
-import {
-  type ImportCollectionKind,
-  importScopeOptions,
-  importsAnyList,
-} from "@shared/import-scope";
+import { importScopeOptions, importsAnyList } from "@shared/import-scope";
+import type { ImportCollectionKind } from "@shared/import-scope";
 import type { OkResult } from "@shared/query-contracts-shared";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { ChipsField } from "@/features/sources/components/chips-field";
 import {
   collectionNouns,
-  listKindDescription,
-  listKindLabel,
   localDay,
   mediaKindLabel,
   saveImportScope,
   sinceCopy,
   startImportSync,
 } from "@/features/sources/lib/import-scope";
+import {
+  listKindDescription,
+  listKindLabel,
+} from "@/features/sources/lib/list-kind-copy";
 import { getSourceDef } from "@/features/sources/lib/registry";
 import {
   draftChanged,
   draftFiles,
   draftImportScope,
   filingChanged,
-  type ImportScopeAccount,
-  type ImportScopeFlow,
   useImportScopeFlow,
   useImportScopeFlowActions,
+} from "@/features/sources/state/import-scope-flow";
+import type {
+  ImportScopeAccount,
+  ImportScopeFlow,
 } from "@/features/sources/state/import-scope-flow";
 import { formatNumber } from "@/shared/lib/format";
 import { BlueskySignIn, useBlueskySignedIn } from "./bluesky-sign-in";
@@ -45,7 +47,7 @@ import styles from "./styles.module.css";
 export function useImportScopeDraft(account: ImportScopeAccount): void {
   const flow = useImportScopeFlowActions();
   const draft = useImportScopeFlow();
-  const key = JSON.stringify({
+  const snapshot: ImportScopeAccount = {
     id: account.id,
     source: account.source,
     sync: {
@@ -53,7 +55,12 @@ export function useImportScopeDraft(account: ImportScopeAccount): void {
       importPending: account.sync.importPending,
       syncLikes: account.sync.syncLikes,
     },
-  } satisfies ImportScopeAccount);
+  };
+  const key = JSON.stringify(snapshot);
+  const [opened, setOpened] = useState({ key, account: snapshot });
+  if (opened.key !== key) {
+    setOpened({ key, account: snapshot });
+  }
   useEffect(
     () => () => {
       const left = flow.snapshot();
@@ -66,8 +73,8 @@ export function useImportScopeDraft(account: ImportScopeAccount): void {
     [flow],
   );
   useEffect(() => {
-    flow.open(JSON.parse(key));
-  }, [flow, key]);
+    flow.open(opened.account);
+  }, [flow, opened]);
   const unsaved =
     draft.accountId === account.id &&
     !draft.saving &&
@@ -114,8 +121,8 @@ export function ImportScopeLists({ accountId }: { accountId: string }) {
   }
   return (
     <p className={styles.note}>
-      Pond imports everything you've saved on {label}. Choosing specific lists
-      isn't available for {label} yet.
+      Pond imports everything you&apos;ve saved on {label}. Choosing specific
+      lists isn&apos;t available for {label} yet.
     </p>
   );
 }
@@ -288,7 +295,7 @@ function CollectionRows({
   );
   const details = new Map(
     available.flatMap((c) =>
-      c.itemCount == null ? [] : [[c.id, formatNumber(c.itemCount)] as const],
+      c.itemCount === null ? [] : [[c.id, formatNumber(c.itemCount)] as const],
     ),
   );
   const ids = Array.from(
@@ -379,7 +386,7 @@ function CollectionRows({
   );
 }
 
-function MediaKindsRow({ kinds }: { kinds: readonly ImportMediaKind[] }) {
+function MediaKindsRow({ kinds }: { kinds: ReadonlyArray<ImportMediaKind> }) {
   const flow = useImportScopeFlowActions();
   const draft = useImportScopeFlow();
   return (
@@ -412,6 +419,7 @@ function SinceRows({ source }: { source: Source }) {
   const draft = useImportScopeFlow();
   const custom = draft.sincePreset === "custom";
   const copy = sinceCopy(source);
+  const [today] = useState(() => localDay(new Date()));
   return (
     <>
       <Settings.Item>
@@ -466,7 +474,7 @@ function SinceRows({ source }: { source: Source }) {
             aria-label="Date"
             className={styles.date}
             value={draft.since}
-            max={localDay(new Date())}
+            max={today}
             disabled={!custom}
             onValueChange={(since) => flow.setSince(since)}
           />

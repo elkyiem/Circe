@@ -3,7 +3,7 @@ import { libraryAccess } from "../core/library-access";
 import { createWebEventQueue } from "./event-queue";
 
 it("retains every event during temporary closure and resumes in order without aborting", async () => {
-  const delivered: string[] = [];
+  const delivered: Array<string> = [];
   let aborted = false;
   const queue = createWebEventQueue({
     sessionValid: () => true,
@@ -43,7 +43,7 @@ it("retains every event during temporary closure and resumes in order without ab
 });
 
 it("discards queued events if reopening points at another Library", async () => {
-  const delivered: string[] = [];
+  const delivered: Array<string> = [];
   let current = true;
   let aborted = false;
   const queue = createWebEventQueue({

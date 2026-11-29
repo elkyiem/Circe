@@ -1,4 +1,5 @@
-import { SOURCES, type Source as SourceId } from "@pond/schema/db";
+import { SOURCES } from "@pond/schema/db";
+import type { Source as SourceId } from "@pond/schema/db";
 import { z } from "zod";
 import {
   isAllPaused,
@@ -41,7 +42,7 @@ export const WebCommandSchema = z.discriminatedUnion("name", [
   z.object({ name: z.literal("pipelinePause"), paused: z.boolean() }),
   z.object({
     name: z.literal("pipelineCancelSaves"),
-    ids: z.array(Id).max(100000),
+    ids: z.array(Id).max(100_000),
   }),
   z.object({ name: z.literal("pipelineCancelAll") }),
   z.object({ name: z.literal("connectSource"), source: Source }),
@@ -98,9 +99,8 @@ export async function runWebCommand(
       return connectSource(input.source);
     case "connectSourceHandle": {
       if (input.source !== "bluesky") return { ok: false, reason: "invalid" };
-      const { connectByHandle, liveConnectDeps } = await import(
-        "../core/refresh/harvest/bluesky/connect"
-      );
+      const { connectByHandle, liveConnectDeps } =
+        await import("../core/refresh/harvest/bluesky/connect");
       return connectByHandle(input.handle, liveConnectDeps());
     }
     case "sourceStatus":

@@ -1,0 +1,106 @@
+.glyph {
+  color: var(--ds-foreground-tertiary);
+}
+
+.item {
+  &[data-kind="save"] {
+    color: var(--ds-foreground-secondary);
+  }
+
+  &[data-kind="save"] .label {
+    font-weight: var(--ds-weight-regular);
+  }
+
+  &[data-unread] .label {
+    font-weight: var(--ds-weight-strong);
+    color: var(--ds-foreground-primary);
+  }
+
+  &[data-tone="danger"] .glyph {
+    color: var(--ds-danger);
+  }
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+/* Linear-style section band: pinned under the Inbox header while its section scrolls. */
+.sectionHeader {
+  position: sticky;
+  top: var(--window-header-height, 44px);
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  height: var(--sidebar-height-lg);
+  padding: 0 12px;
+  margin-block: var(--ds-space-2xs);
+  font: inherit;
+  font-size: var(--ds-text-small);
+  font-weight: var(--ds-weight-medium);
+  color: var(--ds-foreground-secondary);
+  text-align: left;
+  cursor: var(--ds-cursor-interactive, pointer);
+  /* Layered on the panel background so rows never show through while it is pinned. */
+  background:
+    linear-gradient(var(--ds-surface-primary), var(--ds-surface-primary)),
+    var(--ds-background-primary);
+  border: none;
+  border-radius: var(--ds-radius-md);
+
+  > svg {
+    flex: none;
+    margin-left: -5px;
+    color: var(--ds-foreground-tertiary);
+    transform: rotate(90deg);
+    transition: transform var(--ds-duration-fast) var(--ds-easing-standard);
+  }
+
+  &[aria-expanded="false"] > svg {
+    transform: none;
+  }
+}
+
+.section:first-child > .sectionHeader {
+  margin-top: 0;
+}
+
+.sectionCount {
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-foreground-tertiary);
+}
+
+.line {
+  display: flex;
+  gap: var(--ds-space-xs);
+  align-items: center;
+  min-width: 0;
+}
+
+.meta {
+  display: flex;
+  flex: none;
+  gap: var(--ds-space-xs);
+  align-items: center;
+  margin-left: var(--ds-space-sm);
+  font-size: var(--ds-text-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-foreground-tertiary);
+}
+
+.date {
+  font-weight: var(--ds-weight-medium);
+}
+
+.time {
+  flex: none;
+  margin-left: var(--ds-space-sm);
+  font-size: var(--ds-text-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-foreground-tertiary);
+}

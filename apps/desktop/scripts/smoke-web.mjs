@@ -74,7 +74,9 @@ if (process.argv.includes("--after-restart")) {
     do {
       save = await query("saves.get", { id: result.id });
       if (save.status === "complete" || save.status === "failed") break;
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 500);
+      });
     } while (Date.now() < deadline);
     assert.equal(
       save.status,

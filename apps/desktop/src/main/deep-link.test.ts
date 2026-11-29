@@ -11,7 +11,7 @@ describe("deepLinkArg", () => {
   it("finds a Windows protocol launch argument", () => {
     expect(
       deepLinkArg([
-        "C:\\Program Files\\Pond\\Pond.exe",
+        String.raw`C:\Program Files\Pond\Pond.exe`,
         "pond://settings/general",
       ]),
     ).toBe("pond://settings/general");
@@ -31,7 +31,19 @@ describe("deepLinkArg", () => {
 describe("handleDeepLink", () => {
   it("opens the Inbox from pond://inbox", () => {
     expect(handleDeepLink("pond://inbox", null)).toBe("library");
-    expect(consumePendingDeepLink()).toBe("/?inbox=1");
+    expect(consumePendingDeepLink()).toBe("/inbox");
+  });
+
+  it("opens folders and views at their routes", () => {
+    handleDeepLink("pond://folder/f1", null);
+    expect(consumePendingDeepLink()).toBe("/folders/f1");
+    handleDeepLink("pond://view/v1", null);
+    expect(consumePendingDeepLink()).toBe("/views/v1");
+  });
+
+  it("keeps item links on the Save path the renderer opens in place", () => {
+    handleDeepLink("pond://item/s1", null);
+    expect(consumePendingDeepLink()).toBe("/save/s1");
   });
 });
 
@@ -49,10 +61,11 @@ describe("handleSecondInstance", () => {
 
   it("routes a link once and opens the window once", () => {
     const deps = {
-      handleDeepLink: vi.fn(() => "library" as const),
+      handleDeepLink: () => "library" as const,
       getMainWindow: () => null,
       openLibraryWindow: vi.fn(),
     };
+    vi.spyOn(deps, "handleDeepLink");
     handleSecondInstance(["Pond.exe", "pond://settings/general"], deps);
     expect(deps.handleDeepLink).toHaveBeenCalledTimes(1);
     expect(deps.handleDeepLink).toHaveBeenCalledWith(
@@ -64,7 +77,7 @@ describe("handleSecondInstance", () => {
 
   it("does not open a window for a link that was ignored", () => {
     const deps = {
-      handleDeepLink: vi.fn(() => undefined),
+      handleDeepLink: () => undefined,
       getMainWindow: () => null,
       openLibraryWindow: vi.fn(),
     };

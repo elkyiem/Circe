@@ -1,4 +1,5 @@
 import { Button } from "@pond/ui";
+import { isHTMLTag } from "@pond/ui/dom";
 import { z } from "zod";
 import { webRequest } from "./adapter";
 
@@ -10,9 +11,9 @@ export function BrowserFixtureControls({
   onError,
 }: {
   busy: boolean;
-  onBusy(value: boolean): void;
-  onStatus(message: string): void;
-  onError(message: string): void;
+  onBusy: (value: boolean) => void;
+  onStatus: (message: string) => void;
+  onError: (message: string) => void;
 }) {
   return (
     <>
@@ -32,7 +33,7 @@ export function BrowserFixtureControls({
         disabled={busy}
         onClick={async () => {
           const select = document.getElementById("fixture-kind");
-          if (!(select instanceof HTMLSelectElement)) return;
+          if (!isHTMLTag(select, "select")) return;
           onBusy(true);
           onError("");
           try {

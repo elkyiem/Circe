@@ -2,9 +2,13 @@ import { IconChevronRight } from "@pond/icons";
 import type { Folder } from "@pond/schema/db";
 import { Button, Menu } from "@pond/ui";
 import type { FolderSummary } from "@shared/folder-contracts";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { dequal } from "dequal/lite";
+import log from "electron-log/renderer";
+import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { FolderCustomizeDialog } from "@/features/library/components/folder-customize-dialog";
 import { useLibrarySaveGap } from "@/features/library/components/layouts/save-gap";
+import { copyFolderLink } from "@/features/library/lib/copy-links";
 import {
   folderColorMenuItems,
   folderIconMenuItems,
@@ -25,8 +29,10 @@ import {
   SpecMenu,
 } from "@/shared/components/spec-context-menu";
 import { useResolvedTheme } from "@/shared/hooks/use-resolved-theme";
-import { FolderIcon, type FolderIconId } from "@/shared/lib/folder-icons";
+import { FolderIcon } from "@/shared/lib/folder-icons";
+import type { FolderIconId } from "@/shared/lib/folder-icons";
 import { formatNumber, formatPlural } from "@/shared/lib/format";
+import { onSyncRefetch } from "@/shared/lib/sync-refetch";
 import { usePrefs } from "@/shared/state/prefs";
 import { useOrganizationTree } from "../../hooks/use-organization-tree";
 import { openOrganizationRenameDialog } from "../../state/organization-rename-dialog";
@@ -43,7 +49,7 @@ function FolderCard({
   organization,
   galleryFit,
 }: {
-  organization: ReturnType<typeof useOrganizationTree>;
+  organization: Omit<ReturnType<typeof useOrganizationTree>, "root">;
   folder: Folder;
   summary: FolderSummary | undefined;
   customCoverSaveId: string | null;
@@ -121,6 +127,10 @@ function FolderCard({
             onClick: () => void enterFolder(folder.id),
           },
           {
+            label: "Copy Folder Link",
+            onClick: () => copyFolderLink(folder.id),
+          },
+          {
             type: "checkbox",
             label: "Quick Access",
             checked: presentation.quickAccess ?? false,
@@ -184,12 +194,16 @@ function FolderCard({
               event.preventDefault();
               event.stopPropagation();
               void enterFolder(folder.id);
-            } else organization.rowProps(folder.id, 0).onKeyDown(event);
+            } else {
+              organization.rowProps(folder.id, 0).onKeyDown(event);
+            }
           }}
           onClick={(event) => {
-            if (event.shiftKey || event.metaKey || event.ctrlKey)
+            if (event.shiftKey || event.metaKey || event.ctrlKey) {
               organization.select(folder.id, event);
-            else void enterFolder(folder.id);
+            } else {
+              void enterFolder(folder.id);
+            }
           }}
           onDoubleClick={() => void enterFolder(folder.id)}
         >
@@ -247,12 +261,17 @@ export function FolderBrowser({
     () => folders.filter((folder) => folder.parentId === parentId),
     [folders, parentId],
   );
-  const organization = useOrganizationTree(children, () => {});
-  const [summaries, setSummaries] = useState<FolderSummary[]>([]);
+  const { root: treeRoot, ...organization } = useOrganizationTree(
+    children,
+    () => {},
+  );
+  const [summaries, setSummaries] = useState<Array<FolderSummary>>([]);
+  if (children.length === 0 && summaries.length > 0) {
+    setSummaries([]);
+  }
 
   useEffect(() => {
     if (children.length === 0) {
-      setSummaries([]);
       return;
     }
     let active = true;
@@ -260,7 +279,7 @@ export function FolderBrowser({
       try {
         const next = await window.pond.query("folders.summaries", { parentId });
         if (!active) return;
-        setSummaries(next);
+        setSummaries((previous) => (dequal(previous, next) ? previous : next));
         const summaryById = new Map(
           next.map((summary) => [summary.id, summary]),
         );
@@ -273,18 +292,14 @@ export function FolderBrowser({
         });
         await ensureSaves(coverIds);
       } catch (error) {
-        console.warn("[pond] folder summaries failed", error);
+        log.warn("[pond] folder summaries failed", error);
       }
     };
     void load();
-    const unsubscribe = window.pond.onSyncAction((event) => {
-      if (
-        event.modelName === "folder" ||
-        event.modelName === "save_folder" ||
-        event.modelName === "save"
-      ) {
-        void load();
-      }
+    const unsubscribe = onSyncRefetch({
+      models: ["folder", "save_folder", "save"],
+      delayMs: 150,
+      run: load,
     });
     return () => {
       active = false;
@@ -299,7 +314,7 @@ export function FolderBrowser({
   const divided = pinned !== undefined && !pinned.collapsed && showContents;
   const contentsHeader = (
     <div className={styles.header}>
-      <h2 id="contents-title">Contents ({contentCount.toLocaleString()})</h2>
+      <h2 id="contents-title">Contents ({formatNumber(contentCount)})</h2>
       {downloading > 0 ? (
         <span className={styles.downloading} role="status">
           {`Downloading ${formatPlural(downloading, SAVES)}`}
@@ -355,7 +370,7 @@ export function FolderBrowser({
             </fieldset>
           ) : null}
           <div
-            ref={organization.root}
+            ref={treeRoot}
             role="tree"
             aria-label="Subfolders"
             aria-multiselectable
@@ -403,8 +418,8 @@ export function FolderBrowser({
                   data-pinned-toggle
                   onClick={pinned.onToggle}
                 >
-                  <IconChevronRight size={12} strokeWidth={2} />
-                  Pinned ({pinned.count.toLocaleString()})
+                  <IconChevronRight size={12} />
+                  Pinned ({formatNumber(pinned.count)})
                 </Button>
               </h2>
             </div>

@@ -1,11 +1,10 @@
 import { existsSync } from "node:fs";
-import {
-  DEFAULT_PREFS,
-  type DeepPartial,
-  type Prefs,
-  type PrefsPatchDeep,
-  PrefsSchema,
-  type StoredPrefsEnvelope,
+import { DEFAULT_PREFS, PrefsSchema } from "@pond/schema/db";
+import type {
+  DeepPartial,
+  Prefs,
+  PrefsPatchDeep,
+  StoredPrefsEnvelope,
 } from "@pond/schema/db";
 import { z } from "zod";
 import { readBundleJson, writeBundleJson } from "../lib/library-config";
@@ -23,12 +22,13 @@ const POND_PREF_KEYS = [
   "storage",
   "trash",
   "inbox",
+  "inboxDisplay",
   "ai",
   "tagPicker",
   "allTags",
   "saveRecents",
   "notices",
-] as const satisfies readonly (keyof Prefs)[];
+] as const satisfies ReadonlyArray<keyof Prefs>;
 
 type PondPrefKey = (typeof POND_PREF_KEYS)[number];
 type AppPrefKey = Exclude<keyof Prefs, PondPrefKey>;
@@ -58,7 +58,8 @@ const APP_PREF_KEYS = [
   "search",
   "extension",
   "folderAppearance",
-] as const satisfies readonly AppPrefKey[];
+  "folderTemplates",
+] as const satisfies ReadonlyArray<AppPrefKey>;
 
 const _DEFAULT_APP_PREFS: AppPrefs = pickPrefs(DEFAULT_PREFS, APP_PREF_KEYS);
 const _DEFAULT_POND_PREFS: PondPrefs = pickPrefs(DEFAULT_PREFS, POND_PREF_KEYS);
@@ -71,9 +72,11 @@ export function isUnboundLibraryId(libraryId: string): boolean {
   return libraryId === UNBOUND_LIBRARY_ID;
 }
 
-const StoredSliceSchema = z.custom<PrefsPatchDeep>(
-  (value) => value instanceof Object && !Array.isArray(value),
-);
+function isStoredSlice(value: unknown): value is PrefsPatchDeep {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const StoredSliceSchema = z.custom<PrefsPatchDeep>(isStoredSlice);
 
 export type StoredPrefsInput =
   | StoredPrefsEnvelope
@@ -111,6 +114,7 @@ function mergeAll(base: Prefs, patch: DeepPartial<Prefs>): Prefs {
     viewer: { ...base.viewer, ...patch.viewer },
     folderViews: { ...base.folderViews, ...patch.folderViews },
     folderAppearance: { ...base.folderAppearance, ...patch.folderAppearance },
+    folderTemplates: { ...base.folderTemplates, ...patch.folderTemplates },
     fileRing: { ...base.fileRing, ...patch.fileRing },
     savedViewViews: { ...base.savedViewViews, ...patch.savedViewViews },
     folderRules: { ...base.folderRules, ...patch.folderRules },
@@ -121,6 +125,7 @@ function mergeAll(base: Prefs, patch: DeepPartial<Prefs>): Prefs {
       ...patch.inbox,
       channels: { ...base.inbox.channels, ...patch.inbox?.channels },
     },
+    inboxDisplay: { ...base.inboxDisplay, ...patch.inboxDisplay },
     window: { ...base.window, ...patch.window },
     system: { ...base.system, ...patch.system },
     quickCapture: { ...base.quickCapture, ...patch.quickCapture },
@@ -195,13 +200,35 @@ export function mergeAppSlice(
   );
 }
 
+function withoutIds<T>(
+  record: Record<string, T> | undefined,
+  drop: ReadonlySet<string>,
+): Record<string, T> | undefined {
+  return (
+    record &&
+    Object.fromEntries(Object.entries(record).filter(([id]) => !drop.has(id)))
+  );
+}
+
+/** Removes folders' view settings and Auto-Tags, which a merge patch can only add to. */
+export function withoutFolderPrefs(
+  slice: DeepPartial<PondPrefs>,
+  ids: ReadonlyArray<string>,
+): DeepPartial<PondPrefs> {
+  const drop = new Set(ids);
+  return {
+    ...slice,
+    folderViews: withoutIds(slice.folderViews, drop),
+    folderRules: withoutIds(slice.folderRules, drop),
+  };
+}
+
 export function readBundlePondPrefs(): DeepPartial<PondPrefs> | null {
   const paths = resolvePaths();
-  if (!existsSync(paths.settingsFile)) return null;
-  const read = readBundleJson<Partial<PondPrefs>>(
-    paths.settingsFile,
-    paths.backupDir,
-  );
+  if (!existsSync(paths.settingsFile)) {
+    return null;
+  }
+  const read = readBundleJson(paths.settingsFile, paths.backupDir);
   const slice = StoredSliceSchema.safeParse(read?.data);
   return slice.success ? storedSlice(slice.data) : null;
 }
@@ -232,16 +259,26 @@ function assignSlice<T extends object, K extends keyof Prefs>(
   key: K,
   value: DeepPartial<Prefs>[K],
 ): void {
-  /** SAFETY: `key` indexes both objects with the same `Prefs` key, so the value type matches. */
-  (target as Record<K, DeepPartial<Prefs>[K]>)[key] = value;
+  Object.assign(target, { [key]: value });
 }
 
 function pickPrefs<K extends keyof Prefs>(
   prefs: Prefs,
-  keys: readonly K[],
+  keys: ReadonlyArray<K>,
 ): Pick<Prefs, K> {
-  /** SAFETY: filled from `keys` on the line below, which is exactly the picked key set. */
-  const out = {} as Pick<Prefs, K>;
-  for (const key of keys) out[key] = prefs[key];
+  const out: Partial<Pick<Prefs, K>> = {};
+  for (const key of keys) {
+    out[key] = prefs[key];
+  }
+  if (!hasPickedKeys(out, keys)) {
+    throw new Error("Picked preferences are missing a key");
+  }
   return out;
+}
+
+function hasPickedKeys<K extends keyof Prefs>(
+  value: Partial<Pick<Prefs, K>>,
+  keys: ReadonlyArray<K>,
+): value is Pick<Prefs, K> {
+  return keys.every((key) => Object.hasOwn(value, key));
 }

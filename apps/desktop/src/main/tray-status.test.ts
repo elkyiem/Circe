@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildTrayTemplate,
+  trayBadge,
   trayHeaderLabel,
   traySavingLabel,
   trayVersionLabel,
@@ -15,10 +16,14 @@ const actions = {
   onMenuAction: vi.fn(),
 };
 
-function labelsOf(items: ReturnType<typeof buildTrayTemplate>): string[] {
+function labelsOf(items: ReturnType<typeof buildTrayTemplate>): Array<string> {
   return items.flatMap((item) => {
-    if (item.label == null) return [];
-    if (item.submenu) return [item.label, ...labelsOf(item.submenu)];
+    if (item.label === undefined) {
+      return [];
+    }
+    if (item.submenu) {
+      return [item.label, ...labelsOf(item.submenu)];
+    }
     return [item.label];
   });
 }
@@ -33,6 +38,13 @@ function findByLabel(
     if (nested) return nested;
   }
 }
+
+describe("trayBadge", () => {
+  it("shows running work, not the ingest queue", () => {
+    expect(trayBadge({ inflight: 4 })).toBe("4");
+    expect(trayBadge({ inflight: 0 })).toBe("");
+  });
+});
 
 describe("traySavingLabel", () => {
   it("stays quiet when nothing is ingesting", () => {
@@ -81,7 +93,7 @@ describe("buildTrayTemplate", () => {
     );
 
     expect(
-      template.flatMap((item) => (item.label == null ? [] : item.label)),
+      template.flatMap((item) => (item.label === undefined ? [] : item.label)),
     ).toEqual([
       "Pond · 1200 saves",
       "Saving 4 of 248 items",

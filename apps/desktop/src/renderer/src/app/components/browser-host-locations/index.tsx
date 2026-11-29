@@ -1,9 +1,7 @@
 import { IconFolder } from "@pond/icons";
 import { Button, Dialog, Input } from "@pond/ui";
-import {
-  type HostLocationEntry,
-  HostLocationNameSchema,
-} from "@shared/web-host-locations";
+import { HostLocationNameSchema } from "@shared/web-host-locations";
+import type { HostLocationEntry } from "@shared/web-host-locations";
 import { useQuery } from "@tanstack/react-query";
 import { useSelector } from "@tanstack/react-store";
 import { useRef, useState } from "react";
@@ -59,9 +57,9 @@ function HostLocationDialog({
   const validName = HostLocationNameSchema.safeParse(name);
   const canSelect = Boolean(
     target &&
-      (!directories || target.kind === "directory") &&
-      (request.purpose !== "copy" || target.kind === "library") &&
-      (!destination || validName.success),
+    (!directories || target.kind === "directory") &&
+    (request.purpose !== "copy" || target.kind === "library") &&
+    (!destination || validName.success),
   );
   function browse(next?: string) {
     setHandle(next);
@@ -98,10 +96,10 @@ function HostLocationDialog({
         name: parsed.data,
       });
       browse(entry.handle);
-    } catch (failure) {
+    } catch (error_) {
       setError(
-        failure instanceof Error
-          ? failure.message
+        error_ instanceof Error
+          ? error_.message
           : "Couldn't create this folder.",
       );
     } finally {
@@ -177,7 +175,7 @@ function HostLocationDialog({
               const index = entries.findIndex(
                 (entry) => entry.handle === selected,
               );
-              let next = index;
+              let next: number;
               if (event.key === "ArrowDown")
                 next = Math.min(entries.length - 1, index + 1);
               else if (event.key === "ArrowUp") next = Math.max(0, index - 1);

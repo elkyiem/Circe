@@ -1,17 +1,14 @@
-import { IconCheck, IconCircleDashedClock } from "@pond/icons";
-import { Reveal, Shimmer } from "@pond/ui";
+import { Reveal, Shimmer, Swap } from "@pond/ui";
 import { useReducedMotionConfig } from "motion/react";
 import type { ReactNode } from "react";
 import styles from "./styles.module.css";
 
 export function RunStatus({
-  state = "working",
   icon,
   children,
 }: {
-  state?: "working" | "complete" | "stopped";
   icon?: ReactNode;
-  children: ReactNode;
+  children: string;
 }) {
   const reduced = useReducedMotionConfig();
   return (
@@ -21,20 +18,12 @@ export function RunStatus({
         role="status"
         data-reduced-motion={reduced || undefined}
       >
-        {state === "complete" ? (
-          <IconCheck />
-        ) : state === "stopped" ? (
-          <IconCircleDashedClock />
-        ) : (
-          icon
-        )}
-        {state === "working" ? (
+        {icon}
+        <Swap value={children} className={styles.label}>
           <Shimmer.Root className={styles["working-label"]}>
             {children}
           </Shimmer.Root>
-        ) : (
-          <span>{children}</span>
-        )}
+        </Swap>
       </div>
     </Reveal>
   );
