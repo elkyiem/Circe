@@ -259,6 +259,7 @@ export interface QueryInputs
   "folders.delete": { id: string; trashContainedSaves?: boolean };
   "folders.setSaveFolders": { saveId: string; folderIds: Array<string> };
   "folders.addSaves": { folderId: string; saveIds: Array<string> };
+  "folders.fileFromInbox": { saveIds: Array<string>; folderIds: Array<string> };
   "tags.create": NameInput;
   "tags.rename": RenameInput;
   "tags.merge": RenameInput;
@@ -324,6 +325,7 @@ export interface QueryInputs
   "library.recent.remove": PathInput;
   "library.mergeFrom": { source?: string };
   "library.switchTo": PathInput;
+  "library.switchCancel": EmptyInput;
   "library.move": { path?: string };
   "library.backupTo": { path?: string };
   "downloads.history": {
@@ -389,8 +391,10 @@ export interface QueryInputs
   "reset.preferences": EmptyInput;
   "reset.clearVideoCache": EmptyInput;
   "reset.clearThumbnails": EmptyInput;
+  "reset.clearWebCache": EmptyInput;
   "reset.factory": EmptyInput;
   "storage.snapshot": EmptyInput;
+  "storage.webCache": EmptyInput;
   "storage.largestSaves": {
     limit: number;
     search?: string;
@@ -501,6 +505,7 @@ export interface QueryResults
   "library.recent.removeIcon": OkResult;
   "library.recent.reveal": LibraryLocationResult;
   "library.recent.remove": OkResult;
+  "library.switchCancel": OkResult;
   "library.mergeFrom": CancellableResult<{
     path?: string;
     imported?: number;
@@ -567,6 +572,7 @@ export interface QueryResults
   "folders.memberships": Array<{ saveId: string; folderId: string }>;
   "folders.setSaveFolders": OkResult<UndoableChange>;
   "folders.addSaves": OkResult<UndoableChange>;
+  "folders.fileFromInbox": OkResult<UndoableChange>;
   "tags.create": OkResult;
   "agent.saveKey": OkResult;
   "settings.getPrefs": Prefs;

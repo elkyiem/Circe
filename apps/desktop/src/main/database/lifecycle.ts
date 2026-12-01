@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type Database from "better-sqlite3";
 import log from "electron-log/main.js";
 import { recoverBatchJournal } from "../core/batch-journal";
+import { syncDeletedSources } from "../core/deleted-sources-bundle";
 import { backfillFontActivationIndex } from "../core/font-activation";
 import { libraryAccess } from "../core/library-access";
 import { hydrateOrganizationBundle } from "../core/organization-bundle";
@@ -14,6 +15,7 @@ import { GLOBAL_CACHE_KIB, openSqlite, wrapSqlite } from "./client";
 import type { Db } from "./client";
 import { migrateGlobal } from "./migrations";
 import { initializePondSchema } from "./pond-schema";
+import { reclaimFreePages } from "./vacuum";
 
 let cachedPond: Db | null = null;
 let cachedGlobal: Db | null = null;
@@ -51,6 +53,13 @@ async function openPondDb(): Promise<Db> {
 
   readOrCreateLibraryId(paths.libraryRoot);
   const sqlite = openSqlite(paths.indexDb);
+  try {
+    const reclaimed = reclaimFreePages(sqlite);
+    if (reclaimed > 0)
+      log.info("[pond db] compacted pond index", { reclaimed });
+  } catch (error) {
+    log.warn("[pond db] compacting pond index failed", error);
+  }
   let vectorEnabled: boolean;
   let opened: Db;
   try {
@@ -66,6 +75,7 @@ async function openPondDb(): Promise<Db> {
     libraryAccess.assertDatabaseAvailable();
     sqlite.exec("DELETE FROM mutation_commits");
     hydrateOrganizationBundle(opened, paths.libraryRoot);
+    syncDeletedSources(opened, paths.libraryRoot);
   } catch (error) {
     sqlite.close();
     throw error;

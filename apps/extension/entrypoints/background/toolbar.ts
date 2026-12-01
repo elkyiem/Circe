@@ -1,4 +1,5 @@
 import type { ToolbarAction } from "@/utils/types";
+import { setToolbarTitle } from "./badge";
 
 /** An empty popup makes the browser fire `action.onClicked`, which saves in one click. */
 export async function applyToolbarAction(action: ToolbarAction): Promise<void> {
@@ -6,14 +7,8 @@ export async function applyToolbarAction(action: ToolbarAction): Promise<void> {
   await browser.action
     .setPopup({ popup: action === "popup" ? "popup.html" : "" })
     .catch(() => {});
-  await browser.action
-    .setTitle({
-      title:
-        action === "popup"
-          ? browser.runtime.getManifest().name
-          : `Save to ${browser.runtime.getManifest().name}`,
-    })
-    .catch(() => {});
+  const name = browser.runtime.getManifest().name;
+  await setToolbarTitle(action === "popup" ? name : `Save to ${name}`);
 }
 
 /** Save Page is one click. Ask Where to Save still covers the panel, menus, and gestures. */

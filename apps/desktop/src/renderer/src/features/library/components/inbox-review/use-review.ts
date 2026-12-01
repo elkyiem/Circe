@@ -1,5 +1,5 @@
 import { isHTMLElement, isHTMLTag } from "@pond/ui/dom";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useReviewFolders } from "@/features/library/components/inbox-review/collections";
 import type { FolderChoice } from "@/features/library/components/inbox-review/collections";
@@ -13,7 +13,7 @@ import type {
 } from "@/features/library/lib/review-queue";
 import { inboxReview } from "@/features/library/state/inbox-review";
 import {
-  assignSavesToFolder,
+  fileFromInbox,
   markProcessed,
   selectOnlySave,
   trashWithUndo,
@@ -53,7 +53,8 @@ export function useReview(
     ref.current?.focus({ preventScroll: true });
   }, []);
 
-  useEffect(() => {
+  /** Selects before paint, so the details panel never shows the deck's card with nothing selected. */
+  useLayoutEffect(() => {
     if (id) selectOnlySave(id);
   }, [id]);
 
@@ -99,12 +100,13 @@ export function useReview(
         advance("skip", fling);
       }
     },
-    file: (folder: FolderChoice) => {
-      if (!id) {
+    /** Filing settles the Save like Keep, so it doesn't come back on the next pass. */
+    file: (folders: ReadonlyArray<FolderChoice>) => {
+      if (!id || folders.length === 0) {
         return;
       }
       setChoosing(false);
-      void assignSavesToFolder([id], folder, rewindTo(id));
+      void fileFromInbox([id], folders, rewindTo(id));
       advance("collection", STILL);
     },
     back: () => {
@@ -156,7 +158,7 @@ export function useReview(
       actions.preview();
     } else if (key.kind === "folder") {
       const folder = slots[key.slot];
-      if (folder) actions.file(folder);
+      if (folder) actions.file([folder]);
     }
   }
 

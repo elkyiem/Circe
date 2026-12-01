@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { BrowserWindow, dialog } from "electron";
+import { join } from "node:path";
+import { app, BrowserWindow, dialog } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
 import { IPC } from "../../../shared/constants";
@@ -177,6 +178,32 @@ export const savesImportSourceQueries = {
     if (picked.canceled || !path) return { ok: false, reason: "cancelled" };
     return importMymindExport(path);
   },
+
+  async "saves.pickZoteroLibrary"(): Promise<
+    QueryResult<"saves.pickZoteroLibrary">
+  > {
+    const win = BrowserWindow.getFocusedWindow();
+    const options: Electron.OpenDialogOptions = {
+      properties: ["openDirectory"],
+      message: "Choose your Zotero data directory",
+      defaultPath: join(app.getPath("home"), "Zotero"),
+    };
+    const picked = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    const path = picked.filePaths[0];
+    if (picked.canceled || !path) return { ok: false, reason: "cancelled" };
+    return { ok: true, path };
+  },
+
+  "saves.importZotero": query(
+    z.object({ path: StringParam }),
+    async (params): Promise<QueryResult<"saves.importZotero">> => {
+      /** Loaded on use: its HTML parser would add megabytes to main's startup graph. */
+      const { importZoteroLibrary } = await import("../../core/zotero-import");
+      return importZoteroLibrary(params.path.trim());
+    },
+  ),
 
   async "saves.importDataExport"(): Promise<
     QueryResult<"saves.importDataExport">

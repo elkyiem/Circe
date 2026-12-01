@@ -1,5 +1,5 @@
 import { isElement } from "@pond/ui/dom";
-import { capture, installInterceptor, log } from "@/utils/intercept";
+import { captureWithSeed, installInterceptor, log } from "@/utils/intercept";
 import type { RequestLens } from "@/utils/intercept";
 import {
   asNumber,
@@ -7,8 +7,11 @@ import {
   isJsonValue,
   isRecord,
   parseJsonRecord,
+  parseJsonValue,
 } from "@/utils/json";
-import type { JsonRecord } from "@/utils/json";
+import type { JsonRecord, JsonValue } from "@/utils/json";
+import { createPostCache, walkRecords } from "@/utils/post-cache";
+import type { PostCache } from "@/utils/post-cache";
 
 declare global {
   interface Window {
@@ -306,9 +309,103 @@ function postUrlFromSaveRequest(
   return shortcode ? `https://www.threads.com/t/${shortcode}` : null;
 }
 
+const POST_CODE_RE = /^[A-Za-z0-9_-]+$/;
+
+/** Carousel items carry their own `code` but are part of the post around them. */
+const NOT_POSTS = new Set(["carousel_media"]);
+
+function postCodeOf(node: JsonRecord): string | undefined {
+  const code = asText(node.code);
+  if (!code || !POST_CODE_RE.test(code)) return undefined;
+  if (!isRecord(node.user) && !isRecord(node.owner)) return undefined;
+  if (!isRecord(node.text_post_app_info) && !isRecord(node.caption)) {
+    return undefined;
+  }
+  return code;
+}
+
+/** Remembers every post in a GraphQL response the page received, quoted and reposted ones included. */
+export function rememberThreadsPosts(
+  body: string | null,
+  posts: PostCache,
+  now = Date.now(),
+): void {
+  if (!body?.includes('"code"')) return;
+  const json = parseJsonValue(body.replace(/^for \(;;\);/, ""));
+  if (json === null) return;
+  walkRecords(
+    json,
+    (node) => {
+      const code = postCodeOf(node);
+      if (code) posts.remember(code, node, now);
+    },
+    NOT_POSTS,
+  );
+}
+
+/** Server-rendered payloads are large; only parse the ones that hold a post. */
+const POST_PAYLOAD_MARK = '"text_post_app_info"';
+
+/**
+ * The Seed for a post that reached the page server-rendered rather than through
+ * GraphQL, such as the first screen of a feed or a post page opened directly.
+ * `payloads` are the texts of the page's JSON scripts, and `observedAt` is when
+ * the page loaded, so freshness counts from when the server sent them.
+ */
+export function seedFromPagePayloads(
+  payloads: Iterable<string>,
+  code: string | null,
+  observedAt: number,
+): JsonValue | undefined {
+  if (!code) return undefined;
+  for (const text of payloads) {
+    if (!text.includes(POST_PAYLOAD_MARK) || !text.includes(code)) continue;
+    const json = parseJsonValue(text);
+    if (json === null) continue;
+    let found: JsonRecord | undefined;
+    walkRecords(
+      json,
+      (node) => {
+        if (!found && postCodeOf(node) === code) found = node;
+      },
+      NOT_POSTS,
+    );
+    if (found) return { source: "threads", observedAt, post: found };
+  }
+  return undefined;
+}
+
+function pagePayloads(): Iterable<string> {
+  return Array.from(
+    document.querySelectorAll('script[type="application/json"]'),
+    (script) => script.textContent ?? "",
+  );
+}
+
+function codeFromPostUrl(url: string): string | null {
+  try {
+    return POST_HREF_RE.exec(new URL(url).pathname)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function inject(): void {
   if (window.__pondThreadsInjected) return;
   window.__pondThreadsInjected = true;
+
+  const posts = createPostCache("threads");
+  const capture = (url: string, trigger: string) => {
+    const code = codeFromPostUrl(url);
+    const seed =
+      posts.seedFor(code) ??
+      seedFromPagePayloads(
+        pagePayloads(),
+        code,
+        Math.round(performance.timeOrigin),
+      );
+    captureWithSeed(url, trigger, seed);
+  };
 
   /** Save is a portaled menu item; keep the permalink from the last click that was still inside the post. */
   let pendingPostUrl: string | null = null;
@@ -351,7 +448,11 @@ export function inject(): void {
         if (url) capture(url, "threads:like");
         return;
       }
-      if (!isSaveMutation(req.getHeader, req.url, bodyStr)) return;
+      if (!isSaveMutation(req.getHeader, req.url, bodyStr)) {
+        if (isGraphqlUrl(req.url))
+          rememberThreadsPosts(await res.readText(), posts);
+        return;
+      }
       const url = postUrlFromSaveRequest(req.url, bodyStr) ?? pendingPostUrl;
       if (url) capture(url, "threads:graphql-save");
     },

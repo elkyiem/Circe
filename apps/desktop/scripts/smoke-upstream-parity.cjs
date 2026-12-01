@@ -53,6 +53,8 @@ const native = {
   revealed: [],
   downloads: [],
   completed: new Set(),
+  /** Folders the next desktop folder pickers answer with, in order. */
+  folderChoices: [],
 };
 if (LIVE) {
   mkdirSync(native.exportFolder, { recursive: true });
@@ -84,6 +86,12 @@ if (LIVE) {
       mkdirSync(native.exportFolder, { recursive: true });
       return { canceled: false, filePaths: [native.exportFolder] };
     }
+    // A scenario that imports a folder queues it before it opens the picker.
+    if (
+      native.folderChoices.length > 0 &&
+      args.at(-1)?.properties?.includes("openDirectory")
+    )
+      return { canceled: false, filePaths: [native.folderChoices.shift()] };
     return showOpenDialog(...args);
   };
   shell.showItemInFolder = (path) => native.revealed.push(path);
@@ -123,9 +131,18 @@ function driver(win) {
     await run(
       `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`,
     );
+    // A page that is still loading can move the target away again, so scroll it back on every check.
     await waitFor(
-      `(() => { const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()`,
-    );
+      `(() => { const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();if (node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) return true;node.scrollIntoView({block:'center',behavior:'instant'});return false;})()`,
+    ).catch(async (/** @type {unknown} */ error) => {
+      // Name what covers the target, so a timeout says what to wait for.
+      const cover = await run(
+        `(() => { const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return JSON.stringify({rect:[r.x,r.y,r.width,r.height],viewport:[innerWidth,innerHeight],top:top?.outerHTML.slice(0,300)}); })()`,
+      ).catch(() => "unknown");
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\nCovered by: ${cover}`,
+      );
+    });
     await run(
       "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
     );
@@ -138,7 +155,7 @@ function driver(win) {
     );
     // Pages that finish loading above the target (Settings sections since Pond 2.8.3.1)
     // can still move it, so re-measure until the centre point lands on the target.
-    const locate = `(() => {const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();const x=Math.round(r.x+r.width/2);const y=Math.round(r.y+r.height/2);return node.contains(document.elementFromPoint(x,y)) ? {x,y} : null;})()`;
+    const locate = `(() => {const node=document.querySelector(${JSON.stringify(selector)});const r=node.getBoundingClientRect();const x=Math.round(r.x+r.width/2);const y=Math.round(r.y+r.height/2);if (node.contains(document.elementFromPoint(x,y))) return {x,y};node.scrollIntoView({block:'center',behavior:'instant'});return null;})()`;
     const deadline = Date.now() + 20_000;
     point = await run(locate);
     while (!point) {
@@ -176,6 +193,49 @@ function driver(win) {
     );
   };
 
+  /** Answers the browser's real folder chooser that `action` opens with a folder on this device. */
+  const chooseFolder = async (path, action) => {
+    const api = contents.debugger;
+    const attached = api.isAttached();
+    if (!attached) api.attach("1.3");
+    let listener;
+    let timer;
+    try {
+      await api.sendCommand("Page.enable");
+      await api.sendCommand("Page.setInterceptFileChooserDialog", {
+        enabled: true,
+      });
+      const opened = new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("The folder chooser did not open.")),
+          20_000,
+        );
+        listener = (_event, method, params) => {
+          if (method === "Page.fileChooserOpened") resolve(params);
+        };
+        api.on("message", listener);
+      });
+      const [, chooser] = await Promise.all([action(), opened]);
+      const node = await api.sendCommand("DOM.describeNode", {
+        backendNodeId: chooser.backendNodeId,
+      });
+      assert.ok(
+        node.node.attributes.includes("webkitdirectory"),
+        "The browser must open a folder chooser.",
+      );
+      await api.sendCommand("DOM.setFileInputFiles", {
+        backendNodeId: chooser.backendNodeId,
+        files: [path],
+      });
+    } finally {
+      clearTimeout(timer);
+      if (listener) api.removeListener("message", listener);
+      await api
+        .sendCommand("Page.setInterceptFileChooserDialog", { enabled: false })
+        .catch(() => {});
+      if (!attached) api.detach();
+    }
+  };
   const press = async (keyCode) => {
     contents.sendInputEvent({ type: "keyDown", keyCode });
     contents.sendInputEvent({ type: "keyUp", keyCode });
@@ -186,6 +246,7 @@ function driver(win) {
     click,
     snapshot,
     press,
+    chooseFolder,
     type: (text) => contents.insertText(text),
   };
 }

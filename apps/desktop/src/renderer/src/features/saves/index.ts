@@ -5,6 +5,7 @@ export {
 } from "./components/card/context";
 export { CardThumb } from "./components/card/media";
 export { BlurHash } from "./components/card/media/blur-hash";
+export { BlurHashImage } from "./components/card/media/blur-hash-image";
 export { useSaveCardModel } from "./components/card/model";
 export { Card } from "./components/card/parts";
 export { SaveTile } from "./components/card/tile";
@@ -32,6 +33,7 @@ export {
   assignSavesToFolder,
   changeSaveFolders,
   createFolderWithSaves,
+  fileFromInbox,
   notifyFolderMembershipChange,
   notifyUndoableFolderChange,
 } from "./lib/folder-actions";

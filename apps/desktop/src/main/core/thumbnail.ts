@@ -8,12 +8,11 @@ import type { Metadata } from "sharp";
 import { eagleFormatGroup } from "../../shared/eagle-formats";
 import { THUMBNAIL_CACHE_VERSION } from "../../shared/media-index";
 import { thumbnailSidecarCandidates } from "../../shared/save-file-names";
-import { decodeHeicOnMac } from "../lib/heic";
+import { decodeHeicOnMacIfNeeded } from "../lib/heic";
 import {
   createThumbnailScheduler,
   isIsoBaseMediaHeader,
   isRasterImageHeader,
-  NATIVE_RASTER_EXT,
   thumbnailKindForExtension,
 } from "../lib/thumbnail";
 import type { ThumbnailKind, ThumbnailPriority } from "../lib/thumbnail";
@@ -26,6 +25,7 @@ import {
   readLibraryMediaRange,
   writeLibraryMedia,
 } from "./storage/library-media-storage";
+import { hasCachedThumbnail, thumbnailSaveDirName } from "./thumbnail-cache";
 
 const WEBP_QUALITY = 78;
 const MAX_CONCURRENT = 4;
@@ -53,10 +53,10 @@ export async function getOrCreateThumbnail(
   const { saveId, sourcePath, width } = req;
   const version = await resolveVersion(sourcePath, req.version);
   if (!version) return null;
-  const dir = join(thumbnailCacheRoot(), sanitizeSegment(saveId));
+  const dir = join(thumbnailCacheRoot(), thumbnailSaveDirName(saveId));
   const out = thumbnailOutput(dir, sourcePath, version, width);
 
-  if (existsSync(out)) return { path: out };
+  if (hasCachedThumbnail(out)) return { path: out };
 
   const existing = inflight.get(out);
   if (existing) {
@@ -90,9 +90,9 @@ function lookupExactCachedThumbnail(req: {
   version: string | null;
 }): { path: string } | null {
   if (!req.version) return null;
-  const dir = join(thumbnailCacheRoot(), sanitizeSegment(req.saveId));
+  const dir = join(thumbnailCacheRoot(), thumbnailSaveDirName(req.saveId));
   const out = thumbnailOutput(dir, req.sourcePath, req.version, req.width);
-  return existsSync(out) ? { path: out } : null;
+  return hasCachedThumbnail(out) ? { path: out } : null;
 }
 
 /** A versionless URL can outlive its file, so only a versioned thumbnail is immutable. */
@@ -252,11 +252,9 @@ async function nativeThumbnailPipeline(
 } | null> {
   const imported = await importedThumbnailSidecarPipeline(sourcePath);
   if (imported) return imported;
-  if (
-    process.platform === "darwin" &&
-    NATIVE_RASTER_EXT.has(extname(sourcePath).toLowerCase())
-  ) {
-    const pipeline = sharp(await decodeHeicOnMac(sourcePath, width));
+  const heic = await decodeHeicOnMacIfNeeded(sourcePath, width);
+  if (heic) {
+    const pipeline = sharp(heic);
     return { pipeline, metadata: await pipeline.metadata() };
   }
   const raw = await rawThumbnailPipeline(sourcePath);
@@ -349,8 +347,4 @@ async function readFileHeader(sourcePath: string): Promise<Buffer> {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
-}
-
-function sanitizeSegment(value: string): string {
-  return value.replaceAll(/[^a-zA-Z0-9_-]/g, "_");
 }

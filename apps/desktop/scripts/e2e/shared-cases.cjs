@@ -11,6 +11,7 @@ const { downloadsCases } = require("./downloads-cases.cjs");
 const { inboxHealthCases } = require("./inbox-health-cases.cjs");
 const { folderImportCases } = require("./folder-import-cases.cjs");
 const { upstream28Cases } = require("./upstream-2-8-cases.cjs");
+const { upstream284Cases } = require("./upstream-2-8-4-cases.cjs");
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -24,6 +25,7 @@ const cases = [
   ...inboxHealthCases,
   ...folderImportCases,
   ...upstream28Cases,
+  ...upstream284Cases,
 ];
 exports.sharedCases = cases;
 
@@ -54,6 +56,10 @@ exports.verifySharedFeatures = async (controls) => {
       const outcome = await scenario.verify({
         ...controls,
         query,
+        // The page's own calls, such as a menu action's, are counted once the scenario has proven their effect.
+        exercised: (...names) => {
+          for (const name of names) observed.add(name);
+        },
         nonce: randomUUID(),
       });
       for (const name of scenario.queries)

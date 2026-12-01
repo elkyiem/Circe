@@ -390,6 +390,12 @@ export const WEB_QUERY_ACCESS = {
   "storage.largestFiles": "read",
   "storage.largestSaves": "read",
   "transferJobs.reveal": "host",
+  "folders.fileFromInbox": "write",
+  "library.switchCancel": "write",
+  "reset.clearWebCache": "host",
+  "storage.webCache": "read",
+  "saves.pickZoteroLibrary": "browser",
+  "saves.importZotero": "browser",
 } as const satisfies Record<QueryName, "read" | "write" | "browser" | "host">;
 
 export type WebQueryName = {

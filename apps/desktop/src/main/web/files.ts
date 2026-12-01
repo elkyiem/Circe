@@ -26,6 +26,7 @@ import type { QueryName, QueryResult } from "../../shared/query-contracts";
 import { WebCanvasRenderSchema } from "../../shared/web-canvas-contracts";
 import {
   WebEagleImportSchema,
+  WebZoteroImportSchema,
   WebFileImportSchema,
   WebFileQuerySchema,
   WebSaveFileInputNameSchema,
@@ -69,6 +70,7 @@ import type {
 } from "./downloader-export";
 import { createWebEagleImport } from "./eagle-import";
 import { WebRequestError } from "./errors";
+import { createWebFolderTree } from "./folder-import";
 import { importUploadedFiles } from "./import-files";
 import { createWebInference } from "./inference";
 import { prepareWebManualSave } from "./manual-save-input";
@@ -123,6 +125,12 @@ export function createWebFiles(root: string) {
         progress,
       ),
     progress: (value) => broadcast(IPC.eagleImportProgress, value),
+  });
+  const zotero = createWebFolderTree({
+    root: join(root, "zotero-imports"),
+    name: "zotero-import",
+    uploads,
+    label: "Zotero data directory",
   });
   const conversions = new Map<
     string,
@@ -220,6 +228,11 @@ export function createWebFiles(root: string) {
             : await transfers.download(id, expected);
       } else if (name === "saves.importEagleLibrary") {
         result = await eagle(WebEagleImportSchema.parse(params), expected);
+      } else if (name === "saves.importZotero") {
+        const { files } = WebZoteroImportSchema.parse(params);
+        result = await zotero(files, expected, async (tree) =>
+          (await import("../core/zotero-import")).importZoteroLibrary(tree),
+        );
       } else if (name === "library.exportDebugReport") {
         z.strictObject({}).parse(params);
         const { createDebugReport } = await import("../core/debug-report");

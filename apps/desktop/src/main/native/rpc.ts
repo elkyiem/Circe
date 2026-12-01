@@ -3,8 +3,9 @@ import type { CaptureReceipt, CaptureWebDraft } from "@pond/schema/capture";
 import type { Source } from "@pond/schema/db";
 import type { JsonValue } from "@pond/schema/json";
 import { nativeRequestSchema } from "@pond/schema/native";
-import type { NativeResponse } from "@pond/schema/native";
+import type { NativeResponse, SaveLookup } from "@pond/schema/native";
 import type {
+  BrowserAgent,
   ExtensionCookie,
   SessionImportResponse,
   SessionRefreshResponse,
@@ -52,6 +53,7 @@ export interface NativePorts {
   ) => Promise<CaptureReceipt>;
   captureStatus?: (id: string) => Promise<CaptureReceipt>;
   enqueue: (url: string, opts: EnqueueOpts) => Promise<EnqueueResult>;
+  saveLookup?: (url: string) => Promise<SaveLookup>;
   libraryInfo: () => Promise<LibraryInfo>;
   foldersList?: () => Promise<Array<NativeFolder>>;
   tagsList?: () => Promise<Array<NativeTag>>;
@@ -61,10 +63,12 @@ export interface NativePorts {
   sessionImport: (
     source: Source,
     cookies: Array<ExtensionCookie>,
+    browser?: BrowserAgent,
   ) => Promise<SessionImportResponse>;
   sessionRefresh?: (
     source: Source,
     cookies: Array<ExtensionCookie>,
+    browser?: BrowserAgent,
   ) => Promise<SessionRefreshResponse>;
   importSharedFiles?: (paths: Array<string>) => Promise<{ ids: Array<string> }>;
   appVersion: () => string;
@@ -119,6 +123,10 @@ export async function dispatchNative(
       case "fish.list":
         if (!ports.fishList) return { ok: false, error: "fish_unavailable" };
         return { ok: true, data: await ports.fishList() };
+      case "saves.lookup":
+        if (!ports.saveLookup)
+          return { ok: false, error: "lookup_unavailable" };
+        return { ok: true, data: await ports.saveLookup(req.url) };
       case "extension.settings":
         if (!ports.extensionSettings) {
           return { ok: false, error: "settings_unavailable" };
@@ -133,14 +141,22 @@ export async function dispatchNative(
         return { ok: true, data: await ports.enqueue(req.url, opts) };
       }
       case "session.import": {
-        const data = await ports.sessionImport(req.source, req.cookies);
+        const data = await ports.sessionImport(
+          req.source,
+          req.cookies,
+          req.browser,
+        );
         return { ok: true, data };
       }
       case "session.refresh": {
         if (!ports.sessionRefresh) {
           return { ok: false, error: "session_refresh_unavailable" };
         }
-        const data = await ports.sessionRefresh(req.source, req.cookies);
+        const data = await ports.sessionRefresh(
+          req.source,
+          req.cookies,
+          req.browser,
+        );
         return { ok: true, data };
       }
       case "files.import": {

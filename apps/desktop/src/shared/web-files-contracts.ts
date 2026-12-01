@@ -22,6 +22,7 @@ export const WebFileQuerySchema = z.strictObject({
     "saves.importPackage",
     "saves.importEaglePackage",
     "saves.importEagleLibrary",
+    "saves.importZotero",
     "saves.importBookmarks",
     "saves.importMymind",
     "saves.importDataExport",
@@ -70,16 +71,20 @@ export const WebImportRelativePathsSchema = z.record(
   WebUploadTokenSchema,
   WebRelativePathSchema,
 );
+const WebUploadedFolderSchema = z
+  .array(
+    z.strictObject({
+      token: WebUploadTokenSchema,
+      path: WebRelativePathSchema,
+    }),
+  )
+  .min(1)
+  .max(1_000_000);
+export const WebZoteroImportSchema = z.strictObject({
+  files: WebUploadedFolderSchema,
+});
 export const WebEagleImportSchema = z.strictObject({
-  files: z
-    .array(
-      z.strictObject({
-        token: WebUploadTokenSchema,
-        path: WebRelativePathSchema,
-      }),
-    )
-    .min(1)
-    .max(1_000_000),
+  files: WebUploadedFolderSchema,
   dryRun: z.boolean().optional(),
   importShortcuts: z.boolean().optional(),
   progressId: z.string().min(1).max(200).optional(),

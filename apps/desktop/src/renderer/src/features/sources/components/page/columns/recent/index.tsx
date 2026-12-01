@@ -1,13 +1,19 @@
 import { cssVars } from "@pond/ui";
 import log from "electron-log/renderer";
 import { useEffect, useMemo } from "react";
+import { BlurHashImage } from "@/features/saves";
 import {
   layoutAspectFor,
   pickCardUnit,
   thumbUrlFor,
   useAspectVersion,
 } from "@/features/saves/media";
-import { ensureSaves, useRetainedSaves, useSave } from "@/features/saves/pool";
+import {
+  ensureSaves,
+  useRetainedSaves,
+  useSave,
+  useSavesById,
+} from "@/features/saves/pool";
 import { useSourceOverview } from "@/features/sources/hooks/use-source-activity";
 import type { SourceTableRow } from "../../lib/helpers";
 import styles from "./styles.module.css";
@@ -17,10 +23,7 @@ const THUMB_PX = 80;
 
 function useRecentIds(row: SourceTableRow): Array<string> {
   const overview = useSourceOverview(row.id);
-  const ids = useMemo(
-    () => (overview.data?.recent ?? []).slice(0, COUNT),
-    [overview.data],
-  );
+  const ids = useMemo(() => overview.data?.recent ?? [], [overview.data]);
   const key = ids.join(",");
   useEffect(() => {
     if (key) {
@@ -31,6 +34,16 @@ function useRecentIds(row: SourceTableRow): Array<string> {
   }, [key]);
   useRetainedSaves(ids);
   return ids;
+}
+
+function useThumbIds(candidates: ReadonlyArray<string>): Array<string> {
+  const saves = useSavesById(candidates);
+  return useMemo(() => {
+    const fileless = new Set(
+      saves.filter((save) => !pickCardUnit(save)).map((save) => save.id),
+    );
+    return candidates.filter((id) => !fileless.has(id)).slice(0, COUNT);
+  }, [candidates, saves]);
 }
 
 function Thumb({ id }: { id: string }) {
@@ -51,22 +64,15 @@ function Thumb({ id }: { id: string }) {
       style={cssVars({ "--ratio": String(ratio) })}
       aria-hidden
     >
-      {src ? (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-        />
-      ) : null}
+      {src ? <BlurHashImage src={src} hash={save?.blurhash} /> : null}
     </span>
   );
 }
 
 /** Newest saves at a shared height and their true widths. */
 export function RecentCell({ row }: { row: SourceTableRow }) {
-  const ids = useRecentIds(row);
+  const candidates = useRecentIds(row);
+  const ids = useThumbIds(candidates);
   if (ids.length === 0) return null;
   return (
     <span className={styles.strip}>

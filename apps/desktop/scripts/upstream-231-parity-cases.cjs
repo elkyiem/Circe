@@ -131,7 +131,7 @@ exports.verify231Parity = async ({
     assert.equal(
       existsSync(root),
       false,
-      "A displaced Library must not be recreated",
+      `A displaced Library must not be recreated: ${existsSync(root) ? JSON.stringify(require("node:fs").readdirSync(root, { recursive: true })) : ""}`,
     );
     renameSync(rootBackup, root);
     rootHidden = false;

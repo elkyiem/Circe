@@ -1,7 +1,7 @@
 {
   "name": "@pond/desktop",
   "productName": "Pond",
-  "version": "2.8.3",
+  "version": "2.8.4",
   "private": true,
   "type": "module",
   "description": "Pond desktop app: local-first archive with a menu-bar tray, local SQLite index and filesystem library.",
@@ -65,7 +65,7 @@
     "smoke:source-drift": "node ./scripts/smoke-source-drift.mjs",
     "smoke:offline-release": "node ./scripts/smoke-offline-release.mjs",
     "generate:harvest": "node scripts/generate-harvest-validation.mjs",
-    "generate": "pnpm generate:harvest",
+    "generate": "pnpm generate:harvest && tsr generate",
     "generate:check": "pnpm generate:harvest --check",
     "build:web": "vite build --config vite.browser.config.ts",
     "start:web": "node scripts/start-web.mjs",

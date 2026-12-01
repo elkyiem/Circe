@@ -34,13 +34,19 @@ async function removeOwned(directory: string) {
   await rmdir(directory);
 }
 
+const WORK_PURPOSES = {
+  replay: { prefix: "replay-", kind: "circe-replay" },
+  "eagle-import": { prefix: "eagle-", kind: "circe-eagle-import" },
+  "zotero-import": { prefix: "zotero-", kind: "circe-zotero-import" },
+} as const;
+export type WorkPurpose = keyof typeof WORK_PURPOSES;
+
 /** Cache ownership is explicit; cleanup never traverses a Library or another live host's directory. */
 export function createPrivateWorkDirectories(
   root: string,
-  purpose: "replay" | "eagle-import",
+  purpose: WorkPurpose,
 ) {
-  const prefix = purpose === "replay" ? "replay-" : "eagle-";
-  const kind = purpose === "replay" ? "circe-replay" : "circe-eagle-import";
+  const { prefix, kind } = WORK_PURPOSES[purpose];
   const Owner = z.strictObject({
     kind: z.literal(kind),
     version: z.literal(1),

@@ -3,7 +3,7 @@ import type { Capture } from "@pond/schema/raw";
 import { describe, expect, it } from "vitest";
 import {
   AuthRequiredError,
-  CaptureIncompleteError,
+  EmptyHarvestError,
   RateLimitedError,
   TerminalError,
   TransientError,
@@ -137,7 +137,7 @@ it("terminal-fails only when the signed-in pin page also reports PinNotFound", a
         partition: "persist:test",
         anonymousGet: htmlGet(notFoundHtml),
         signedGet: htmlGet(notFoundHtml),
-        harvest: harvestOf({ ok: false, reason: "harvest_failed" }),
+        harvest: harvestOf({ ok: false, reason: "empty" }),
       },
     ),
   ).rejects.toThrow(new TerminalError("pinterest item no longer exists"));
@@ -180,9 +180,34 @@ it("retries an empty scrape instead of calling the page deleted", async () => {
         url: "https://www.youtube.com/watch?v=abc",
         source: "youtube",
       },
-      { harvest: harvestOf({ ok: false, reason: "harvest_failed" }) },
+      { harvest: harvestOf({ ok: false, reason: "empty" }) },
     ),
-  ).rejects.toThrow(new TransientError("scrape returned no data"));
+  ).rejects.toThrow(new EmptyHarvestError("scrape returned no data"));
+});
+
+it("keeps a broken page read a source failure", async () => {
+  const failure = captureFromSource(
+    { url: "https://x.com/anyuser/status/1", source: "twitter", sourceId: "1" },
+    { harvest: harvestOf({ ok: false, reason: "harvest_failed" }) },
+  );
+
+  await expect(failure).rejects.toThrow(
+    new TransientError("scrape returned no data"),
+  );
+  await expect(failure).rejects.not.toBeInstanceOf(EmptyHarvestError);
+});
+
+it("cools the source down when its page is rate limited", async () => {
+  await expect(
+    captureFromSource(
+      {
+        url: "https://x.com/anyuser/status/1",
+        source: "twitter",
+        sourceId: "1",
+      },
+      { harvest: harvestOf({ ok: false, reason: "rate_limited" }) },
+    ),
+  ).rejects.toBeInstanceOf(RateLimitedError);
 });
 
 it("terminal-fails a harvest the source page reports as missing", async () => {
@@ -265,21 +290,15 @@ describe("github repo capture", () => {
     expect(capture.id).toBe("vercel/next.js");
   });
 
-  it("treats a valid repo page with zero media as incomplete, not finished", async () => {
-    await expect(
-      captureFromSource(
-        githubBase,
-        githubDeps(githubGet(200, githubPage([])), browserFailed),
-      ),
-    ).rejects.toBeInstanceOf(CaptureIncompleteError);
-  });
-
-  it("keeps the medialess capture on the final attempt so the Save still completes", async () => {
+  it("synthesizes the generated card when a valid repo page omits og:image", async () => {
     const capture = await captureFromSource(
-      { ...githubBase, finalAttempt: true },
+      githubBase,
       githubDeps(githubGet(200, githubPage([])), browserFailed),
     );
-    expect(capture.media).toEqual([]);
+    expect(capture.media).toHaveLength(1);
+    expect(capture.media[0]?.url).toMatch(
+      /^https:\/\/opengraph\.githubassets\.com\/[0-9a-f]{64}\/vercel\/next\.js$/,
+    );
     expect(capture.description).toContain("The React Framework");
   });
 
@@ -342,21 +361,15 @@ describe("github repo capture", () => {
     expect(capture.media[0]?.url).toBe(GITHUB_CARD);
   });
 
-  it("treats a zero-media browser fallback as incomplete too", async () => {
-    await expect(
-      captureFromSource(
-        githubBase,
-        githubDeps(githubGet(403), browserPage(githubPage([]))),
-      ),
-    ).rejects.toBeInstanceOf(CaptureIncompleteError);
-  });
-
-  it("keeps a zero-media browser fallback on the final attempt", async () => {
+  it("synthesizes the generated card on the browser fallback too", async () => {
     const capture = await captureFromSource(
-      { ...githubBase, finalAttempt: true },
+      githubBase,
       githubDeps(githubGet(403), browserPage(githubPage([]))),
     );
-    expect(capture.media).toEqual([]);
+    expect(capture.media).toHaveLength(1);
+    expect(capture.media[0]?.url).toMatch(
+      /^https:\/\/opengraph\.githubassets\.com\/[0-9a-f]{64}\/vercel\/next\.js$/,
+    );
     expect(capture.title).toBe("vercel/next.js");
   });
 

@@ -143,12 +143,16 @@ export interface ImageCrop {
 /**
  * Source ids removed on purpose.
  * Automatic fetching treats these as already known; Fetch Older Saves does not.
+ * `incomplete` marks a Save that never finished ingest, so a sync holding a Seed for it may import it again.
  */
 export const deletedSourceIds = sqliteTable(
   "deleted_source_ids",
   {
     source: text("source").$type<Source>().notNull(),
     sourceId: text("source_id").notNull(),
+    incomplete: integer("incomplete", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
   (t) => ({
     pk: unique("deleted_source_ids_pk").on(t.source, t.sourceId),
@@ -620,9 +624,13 @@ export const transactionsLog = sqliteTable(
   }),
 );
 
+/** What reconcile last read for a Save's `info.json`. Sync tools such as iCloud Drive keep the sender's mtime, so `ctime`, size and the content hash decide whether the file changed. A null hash means the record has to be read again. */
 export const libraryScan = sqliteTable("library_scan", {
   itemId: text("item_id").primaryKey(),
   mtimeMs: integer("mtime_ms").notNull(),
+  ctimeMs: integer("ctime_ms"),
+  size: integer("size"),
+  sha256: text("sha256"),
   scannedAt: integer("scanned_at", { mode: "timestamp_ms" })
     .notNull()
     .default(sql`(unixepoch() * 1000)`),

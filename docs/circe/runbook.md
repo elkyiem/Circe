@@ -147,11 +147,11 @@ the isolated host. It records the visible disconnection banner. Restart the same
 host and run the persistence check. Live account/source checks remain separate
 and require an explicitly connected test session.
 
-## Current shared host (2026-11-29)
+## Current shared host (2026-12-01)
 
 The Dock app (`~/Applications/Circé.app`) is the running host, serving the rebuilt
-Pond 2.8.3.1 bundles (upstream `main` after the v2.8.3 tag, untagged) from this
-checkout on loopback port 4789 and `https://circe.elkyiem`. The Pond 2.8.3.1 sync chat
+Pond 2.8.4.1 bundles (upstream `main` after the v2.8.4 tag, untagged) from this
+checkout on loopback port 4789 and `https://circe.elkyiem`. The Pond 2.8.4.1 sync chat
 was designated runtime owner and restarted it. A host that stops answering and ignores Quit can be force-stopped;
 the Library's SQLite write-ahead log survives that. Pond logo tints load from
 `packages/icons/brand/tints` because the launcher bundle does not ship them.

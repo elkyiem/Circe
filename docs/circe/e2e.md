@@ -109,6 +109,28 @@ starting another host. No dev or watch command belongs in E2E verification.
   window, the MCP server and Claude Desktop install, hover-play and Quick Preview
   gestures, and the card renderer. Each has upstream unit tests; the browser omits
   the macOS-only ones.
+- Pond 2.8.4.1 additions (upstream v2.8.4 and `main` after it) run as shared
+  scenarios (`e2e/upstream-2-8-4-cases.cjs`): Import Zotero from the New menu (a
+  `zotero.sqlite` fixture with a stored PDF, a child note, an author, an abstract, a
+  tag and a nested collection becomes one Save in nested Folders, and a second
+  import adds nothing), filing an Inbox Save into two Folders as one Undo step that
+  also undoes "processed", the Web Cache size, and cancelling a Library switch with
+  none waiting. Desktop answers its native folder dialog (the harness queues the
+  fixture folder); the browser answers its real folder chooser through the
+  DevTools file-chooser intercept. The browser uploads only `zotero.sqlite`, its
+  `-wal`/`-shm` files and `storage/<key>/<file>`, and the host assembles them in a
+  private work folder, the same way it does for the Eagle Library import. Zotero
+  linked files under a Base Directory count as missing in the browser, because the
+  host can't match the uploaded copy to a Zotero profile. Upstream's
+  `deleted-sources/<computer>.json` tombstone file and the Library's download
+  settings no longer recreate a missing Library folder (found by the displaced
+  Library parity check). Not covered end to end: Clear Web Cache
+  (`reset.clearWebCache`, host-only like the other cache resets), the extension's
+  "Already saved" badge (the paired extension asks `saves.lookup` through the host
+  bridge, covered by a unit test), picking up Library changes synced from another
+  Mac, waiting for iCloud Drive during a switch, the Fish chat restyle, the
+  Pinterest, Threads, LinkedIn, X and GitHub harvest fixes, and HEIC orientation.
+  Each has upstream unit tests.
 - Existing upstream parity scenarios cover carousel and batch splitting, media
   filename encoding, sensitivity overrides, video seeking, keyboard playback,
   arrow-key volume, click-to-pause, setting a carousel image as the thumbnail,

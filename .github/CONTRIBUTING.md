@@ -24,7 +24,7 @@ CI installs set `POND_SKIP_DOCK_ICONS=1`, so the desktop postinstall skips the D
 
 Use `pnpm knip` when removing unused code or dependencies. Check worker, HTML, generated, and dynamic entrypoints before accepting a deletion.
 
-`ELECTRON_RUN_AS_NODE=1 pnpm --filter @pond/desktop exec electron node_modules/vitest/vitest.mjs run src/main/db.test.ts src/main/core/vec-index.test.ts src/main/core/pipeline/task-recovery.test.ts src/main/core/pipeline/enqueue-scheduling.test.ts src/main/core/refresh/archive-backfill.test.ts src/main/core/session-downloads.test.ts` runs the native database and download recovery checks with Electron’s ABI. CI runs this separately from the Node test suite.
+`ELECTRON_RUN_AS_NODE=1 pnpm --filter @pond/desktop exec electron node_modules/vitest/vitest.mjs run src/main/db.test.ts src/main/core/vec-index.test.ts src/main/core/pipeline/task-recovery.test.ts src/main/core/pipeline/enqueue-scheduling.test.ts src/main/core/refresh/archive-backfill.test.ts src/main/core/session-downloads.test.ts src/main/core/sync/collection-folders.test.ts src/main/core/sync/sync-recovery.test.ts src/main/core/prefs-downloads.test.ts src/main/core/prefs-library-downloads.test.ts src/main/core/scan.test.ts` runs the native database, download recovery, download settings, and scan checks with Electron’s ABI. CI runs this separately from the Node test suite.
 
 After building the desktop, `pnpm --filter @pond/desktop exec electron scripts/smoke-desktop.cjs` verifies visible startup and preload queries using a temporary isolated library. It requires a desktop session. `pnpm --filter @pond/desktop smoke:memory` launches the same way, records per-process memory with the window open, after seeding synthetic Saves, and after closing the window, then fails when a ceiling in `apps/desktop/scripts/memory-budgets.json` is exceeded ([details](../apps/desktop/PERFORMANCE.md#whole-app-memory-budgets)). `pnpm --filter @pond/desktop exec electron scripts/smoke-agent-stream.cjs` verifies reply streaming, completion, and cancellation through the real isolated preload bridge with offline fixtures and no provider credentials. `pnpm --filter @pond/desktop exec electron scripts/smoke-agent-operations.cjs` checks capability registration, persisted review, replay prevention, and Undo using a temporary isolated Library.
 
@@ -191,12 +191,36 @@ per external source:
   // Optional — only if the source can sync a saved list. Omit for
   // capture-only sources (defaults to no list sync).
   sync: { strategy: "scroll" }, // "cursor" | "scroll" | "full" | "none"
+  // What its Saves hold, so its download settings page shows only what applies.
+  downloads: {
+    images: false,             // Captures carry images (posters don't count)
+    multiple: false,           // one post can hold several images or videos
+    video: { path: "yt-dlp", extras: ["chapters", "subtitles"] },
+  },
 }
 ```
 
 Adding an entry automatically widens the `Source` union (`@pond/schema/db`) and
 re-derives `sourceLabel` / `isSource` / `hostToSource` (`@pond/schema/sources`).
 The descriptor is the **only** place these cross-runtime facts are defined.
+
+#### Download settings
+
+`downloads` decides which settings the source's page under Settings, Sources
+shows. Set it from what the harvest stores and how ingest downloads it:
+
+- `video.path` is `"direct"` when the Capture links the video file and the blob
+  fetch downloads it, `"yt-dlp"` when yt-dlp downloads from the Save's link, and
+  `"direct-or-yt-dlp"` when both happen. Quality, codec, container, and file
+  detail settings only reach yt-dlp downloads.
+- `video.extras` lists the yt-dlp extras the platform serves: `"chapters"`,
+  `"subtitles"`, and `"sponsorblock"` (YouTube only).
+- Omit `video` when Saves never hold a video. A source with no images, no
+  multi-media posts, and no video gets no settings page.
+
+Update `SOURCE_CONTROLS` in
+`apps/desktop/src/renderer/src/features/settings/lib/download-sources.test.ts`
+to match.
 
 #### Sync + rate limiting (account safety)
 

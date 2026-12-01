@@ -194,12 +194,10 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
   );
   const archive = nodePath.join(directory, `parity-${nonce}.pondpack.zip`);
   writeFileSync(archive, await zip.generateAsync({ type: "nodebuffer" }));
+  // Finds and marks in one step, so a re-render between a check and a lookup can't lose the node.
   const mark = async (selector, predicate) => {
     await waitFor(
-      `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).some(node => ${predicate})`,
-    );
-    await run(
-      `(() => { document.querySelectorAll('[data-upstream-target]').forEach(node => node.removeAttribute('data-upstream-target')); const node=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(node => ${predicate}); node.scrollIntoView({block:'center',behavior:'instant'}); node.setAttribute('data-upstream-target','true'); })()`,
+      `(() => { const node=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(node => ${predicate}); if (!node) return false; document.querySelectorAll('[data-upstream-target]').forEach(node => node.removeAttribute('data-upstream-target')); node.scrollIntoView({block:'center',behavior:'instant'}); node.setAttribute('data-upstream-target','true'); return true; })()`,
     );
     return '[data-upstream-target="true"]';
   };

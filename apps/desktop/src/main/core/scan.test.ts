@@ -1,14 +1,46 @@
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { libraryScan, saveFolders, saves, tasks } from "@pond/schema/db";
+import {
+  deletedSourceIds,
+  libraryScan,
+  saveFolders,
+  saves,
+  tasks,
+} from "@pond/schema/db";
+import type { SyncAction } from "@pond/schema/db";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { wrapSqlite } from "../database/client";
 import { initializePondSchema } from "../db";
+import { duplicateSourceId } from "../lib/duplicate-source-id";
+import { isForeignInfo } from "../lib/info-ledger";
+import { writeBundleJson } from "../lib/library-config";
+import {
+  mergeIntoNewerInfo,
+  personFieldsIn,
+  StoredInfoDocSchema,
+} from "../lib/library-format";
+import { loadLibrarySaves } from "./duplicates/library";
+import { sourceMatches } from "./duplicates/matchers/source";
+import { writeFolderMemberships } from "./folder-transaction";
 import { createMutationQueue } from "./mutation-queue";
-import { reconcileLibraryIndex } from "./scan";
+import {
+  applyLibraryChanges,
+  indexUnseenLibraryItems,
+  reconcileLibraryIndex,
+} from "./scan";
+import type { DuplicateCopies } from "./scan";
 
 function nativeAvailable() {
   try {
@@ -35,7 +67,19 @@ async function fixture() {
   initializePondSchema(raw, () => false);
   const db = wrapSqlite(raw);
   const mutate = createMutationQueue().run;
-  const scan = () => reconcileLibraryIndex({ root, db, mutate, changed() {} });
+  const actions: Array<SyncAction> = [];
+  const changes = actions;
+  const runtime = {
+    root,
+    db,
+    mutate,
+    changed: (action: SyncAction) => {
+      actions.push(action);
+    },
+  };
+  const scan = () => reconcileLibraryIndex(runtime);
+  const changed = (ids: Array<string>, organization = false) =>
+    applyLibraryChanges(runtime, { saves: new Set(ids), organization });
   raw.exec("insert into folders(id,name) values('folder','References')");
   const directory = join(root, "items", "image.info");
   await mkdir(directory, { recursive: true });
@@ -79,7 +123,34 @@ async function fixture() {
   const path = join(directory, "info.json");
   await writeFile(path, JSON.stringify(metadata));
   await writeFile(join(directory, "photo.png"), "data");
-  return { db, raw, directory, path, metadata, scan };
+  return {
+    db,
+    raw,
+    root,
+    directory,
+    path,
+    metadata,
+    scan,
+    changed,
+    actions,
+    changes,
+  };
+}
+
+const folderRow = (id: string, name: string) => ({
+  id,
+  parent_id: null,
+  name,
+  color: null,
+  sort_order: 0,
+  created_at: 0,
+});
+
+/** A sync tool such as iCloud Drive replaces the file but keeps the sender's mtime. */
+async function replaceKeepingMtime(path: string, text: string): Promise<void> {
+  const before = await stat(path);
+  await writeFile(path, text);
+  await utimes(path, before.atime, before.mtime);
 }
 describe.skipIf(!nativeAvailable())("portable index reconciliation", () => {
   it("rebuilds attachment metadata, organization, notes and readiness into a fresh index", async () => {
@@ -186,7 +257,10 @@ describe.skipIf(!nativeAvailable())("portable index reconciliation", () => {
       .set({ status: "failed" })
       .where(eq(saves.id, "image"))
       .run();
-    await writeFile(f.path, JSON.stringify(f.metadata));
+    await writeFile(
+      f.path,
+      JSON.stringify({ ...f.metadata, title: "Renamed" }),
+    );
     expect((await f.scan()).updated).toBe(1);
     expect(f.db.select().from(saves).get()?.status).toBe("failed");
   });
@@ -199,5 +273,388 @@ describe.skipIf(!nativeAvailable())("portable index reconciliation", () => {
     await utimes(f.directory, future, future);
     expect((await f.scan()).updated).toBe(0);
     expect(f.db.select().from(saves).get()?.status).toBe("complete");
+  });
+  it("reads a record a sync tool replaced with the same mtime and size", async () => {
+    const f = await fixture();
+    f.raw.exec("insert into folders(id,name) values('other1','Elsewhere')");
+    await f.scan();
+    await replaceKeepingMtime(
+      f.path,
+      JSON.stringify({ ...f.metadata, folderIds: ["other1"] }),
+    );
+    expect((await f.scan()).updated).toBe(1);
+    expect(f.db.select().from(saveFolders).all()).toEqual([
+      { saveId: "image", folderId: "other1" },
+    ]);
+    expect((await f.scan()).updated).toBe(0);
+  });
+
+  it("files a Save into a Folder whose record arrived before the Folder did", async () => {
+    const f = await fixture();
+    await writeFile(
+      f.path,
+      JSON.stringify({ ...f.metadata, folderIds: ["folder", "later"] }),
+    );
+    await f.scan();
+    expect(f.db.select().from(saveFolders).all()).toEqual([
+      { saveId: "image", folderId: "folder" },
+    ]);
+
+    writeBundleJson(join(f.root, "organization.json"), {
+      folders: [folderRow("folder", "References"), folderRow("later", "New")],
+      folderMetadata: [],
+      views: [],
+    });
+    await f.changed([], true);
+    expect(
+      f.db
+        .select()
+        .from(saveFolders)
+        .all()
+        .map((row) => row.folderId)
+        .sort(),
+    ).toEqual(["folder", "later"]);
+    expect(f.actions.map((action) => action.modelName)).toContain(
+      "save_folder",
+    );
+  });
+
+  it("files a Save again on the next launch once its Folder is in the index", async () => {
+    const f = await fixture();
+    await writeFile(
+      f.path,
+      JSON.stringify({ ...f.metadata, folderIds: ["folder", "later"] }),
+    );
+    await f.scan();
+    f.raw.exec("insert into folders(id,name) values('later','New')");
+    expect((await f.scan()).updated).toBe(1);
+    expect(f.db.select().from(saveFolders).all()).toHaveLength(2);
+  });
+
+  it("applies a Trash change synced from another Mac while Pond runs", async () => {
+    const f = await fixture();
+    await f.scan();
+    f.actions.length = 0;
+    await replaceKeepingMtime(
+      f.path,
+      JSON.stringify({ ...f.metadata, deletedAt: "2021-01-01T00:00:00.000Z" }),
+    );
+    expect(await f.changed(["image"])).toBe(1);
+    expect(f.db.select().from(saves).get()?.deletedAt).toEqual(
+      new Date("2021-01-01T00:00:00.000Z"),
+    );
+    expect(f.actions).toMatchObject([
+      { modelName: "save", modelId: "image", action: "U" },
+    ]);
+  });
+
+  it("adds a Save created on another Mac while Pond runs", async () => {
+    const f = await fixture();
+    await f.scan();
+    const directory = join(f.root, "items", "other.info");
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "info.json"),
+      JSON.stringify({ ...f.metadata, id: "other", sourceId: "other" }),
+    );
+    await writeFile(join(directory, "photo.png"), "data");
+    expect(await f.changed(["other"])).toBe(1);
+    expect(
+      f.db
+        .select({ id: saves.id })
+        .from(saves)
+        .where(eq(saves.id, "other"))
+        .get(),
+    ).toEqual({ id: "other" });
+  });
+
+  it("ignores a record Pond wrote itself", async () => {
+    const f = await fixture();
+    await f.scan();
+    f.actions.length = 0;
+    await writeFolderMemberships("image", ["folder"], f.directory);
+    expect(await f.changed(["image"])).toBe(0);
+    expect(f.actions).toEqual([]);
+  });
+
+  it("still reads a newer record after Pond writes its own change into it", async () => {
+    const f = await fixture();
+    f.raw.exec("insert into folders(id,name) values('other1','Elsewhere')");
+    await f.scan();
+    await replaceKeepingMtime(
+      f.path,
+      JSON.stringify({ ...f.metadata, deletedAt: "2021-01-01T00:00:00.000Z" }),
+    );
+    await writeFolderMemberships("image", ["other1"], f.directory);
+    expect(await f.changed(["image"])).toBe(1);
+    expect(f.db.select().from(saves).get()?.deletedAt).toEqual(
+      new Date("2021-01-01T00:00:00.000Z"),
+    );
+    expect(f.db.select().from(saveFolders).all()).toEqual([
+      { saveId: "image", folderId: "other1" },
+    ]);
+  });
+  it("keeps newer synced fields when this Mac rewrites a record from its stale row", async () => {
+    const f = await fixture();
+    await f.scan();
+    const stale = f.db.select().from(saves).get();
+    if (!stale) throw new Error("expected the scanned Save");
+    const newer = {
+      ...f.metadata,
+      tags: ["Design", "Synced"],
+      folderIds: ["folder", "elsewhere"],
+      deletedAt: "2021-01-01T00:00:00.000Z",
+      notes: "Edited on the other Mac",
+    };
+    await writeFile(f.path, JSON.stringify(newer));
+    const disk = await readFile(f.path, "utf8");
+    expect(isForeignInfo(f.path, disk)).toBe(true);
+
+    const patch = { title: "Harvested title", width: 40 };
+    const merged = mergeIntoNewerInfo(
+      StoredInfoDocSchema.parse(JSON.parse(disk)),
+      { ...stale, ...patch },
+      personFieldsIn(patch),
+    );
+    expect(merged).toMatchObject({
+      title: "Harvested title",
+      width: 40,
+      tags: ["Design", "Synced"],
+      folderIds: ["folder", "elsewhere"],
+      deletedAt: "2021-01-01T00:00:00.000Z",
+      notes: "Edited on the other Mac",
+    });
+  });
+
+  it("drops a trashed Save that another computer emptied from Trash", async () => {
+    const f = await fixture();
+    await writeFile(
+      f.path,
+      JSON.stringify({ ...f.metadata, deletedAt: "2021-01-01T00:00:00Z" }),
+    );
+    await f.scan();
+    expect(f.db.select().from(saves).get()?.deletedAt).not.toBeNull();
+    await rm(f.directory, { recursive: true });
+    f.changes.length = 0;
+
+    expect((await f.scan()).missingFiles).toEqual([]);
+    expect(f.db.select().from(saves).all()).toEqual([]);
+    expect(f.db.select().from(saveFolders).all()).toEqual([]);
+    expect(f.db.select().from(libraryScan).all()).toEqual([]);
+    expect(f.changes).toMatchObject([
+      { modelName: "save", modelId: "image", action: "D" },
+    ]);
+  });
+
+  it("drops a purged Save whose folder holds only a late enrichment, and removes the folder", async () => {
+    const f = await fixture();
+    await f.scan();
+    f.db
+      .insert(deletedSourceIds)
+      .values({ source: "local", sourceId: "image" })
+      .run();
+    await rm(f.directory, { recursive: true });
+    await mkdir(f.directory);
+    await writeFile(join(f.directory, "enrichment.json"), "{}");
+
+    await f.scan();
+    expect(f.db.select().from(saves).all()).toEqual([]);
+    expect(await readdir(join(f.root, "items"))).toEqual([]);
+  });
+
+  it("keeps a trashed Save whose record is gone but whose originals remain", async () => {
+    const f = await fixture();
+    await writeFile(
+      f.path,
+      JSON.stringify({ ...f.metadata, deletedAt: "2021-01-01T00:00:00Z" }),
+    );
+    await f.scan();
+    await rm(f.path);
+
+    await f.scan();
+    expect(f.db.select().from(saves).get()?.id).toBe("image");
+  });
+
+  it("keeps a trashed Save the scan has never seen on disk", async () => {
+    const f = await fixture();
+    f.db
+      .insert(saves)
+      .values({
+        id: "queued",
+        source: "web",
+        sourceId: "queued",
+        url: "https://example.com",
+        status: "ingesting",
+        deletedAt: new Date(),
+      })
+      .run();
+
+    await f.scan();
+    expect(f.db.select({ id: saves.id }).from(saves).all()).toEqual(
+      expect.arrayContaining([{ id: "queued" }, { id: "image" }]),
+    );
+  });
+});
+
+/** One post saved by two computers that share a Library, before either indexed the other's copy. */
+async function sharedLibrary() {
+  const root = await mkdtemp(join(tmpdir(), "pond-scan-shared-"));
+  roots.push(root);
+  async function writeCopy(id: string, savedAt: string, tags: Array<string>) {
+    const directory = join(root, "items", `${id}.info`);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "photo.jpg"), "data");
+    await writeFile(
+      join(directory, "info.json"),
+      JSON.stringify({
+        schema: 3,
+        id,
+        source: "twitter",
+        sourceId: "1900",
+        url: "https://x.com/pond/status/1900",
+        title: "A post",
+        tags,
+        folderIds: [],
+        files: [{ kind: "image", path: "photo.jpg", sha256: id, size: 4 }],
+        savedAt,
+        createdAt: savedAt,
+      }),
+    );
+  }
+  function computer() {
+    const raw = new Database(":memory:");
+    opened.push(raw);
+    initializePondSchema(raw, () => false);
+    const db = wrapSqlite(raw);
+    const reports: Array<DuplicateCopies> = [];
+    const runtime = {
+      root,
+      db,
+      mutate: createMutationQueue().run,
+      changed() {},
+      async duplicates(report: DuplicateCopies) {
+        reports.push(report);
+      },
+    };
+    const keys = () =>
+      Object.fromEntries(
+        db
+          .select({ id: saves.id, sourceId: saves.sourceId })
+          .from(saves)
+          .all()
+          .map((row) => [row.id, row.sourceId]),
+      );
+    return {
+      raw,
+      db,
+      reports,
+      keys,
+      scan: () => reconcileLibraryIndex(runtime),
+      indexUnseen: () => indexUnseenLibraryItems(runtime),
+    };
+  }
+  return { root, writeCopy, computer };
+}
+
+describe.skipIf(!nativeAvailable())("one post saved on two computers", () => {
+  it("indexes the later copy as a Duplicate instead of failing on every scan", async () => {
+    const library = await sharedLibrary();
+    await library.writeCopy("first", "2026-11-01T00:00:00Z", ["Design"]);
+    const mac = library.computer();
+    await mac.scan();
+    await library.writeCopy("second", "2026-11-02T00:00:00Z", ["Type"]);
+
+    expect(await mac.scan()).toMatchObject({ updated: 1, total: 2 });
+    expect(mac.keys()).toEqual({
+      first: "1900",
+      second: duplicateSourceId("1900", "second"),
+    });
+    expect(mac.reports.at(-1)).toEqual({
+      pairs: [["first", "second"]],
+      found: true,
+    });
+
+    expect(await mac.scan()).toMatchObject({ updated: 0, total: 2 });
+    expect(mac.reports.at(-1)).toEqual({
+      pairs: [["first", "second"]],
+      found: false,
+    });
+  });
+
+  it("keeps the post's Source ID on the copy saved first, whichever copy a computer indexed first", async () => {
+    const library = await sharedLibrary();
+    await library.writeCopy("from-a", "2026-11-01T00:00:00Z", []);
+    const a = library.computer();
+    await a.scan();
+    await library.writeCopy("from-b", "2026-11-02T00:00:00Z", []);
+    const b = library.computer();
+    await b.indexUnseen();
+    await a.scan();
+
+    expect(b.keys()).toEqual(a.keys());
+    expect(a.keys()).toEqual({
+      "from-a": "1900",
+      "from-b": duplicateSourceId("1900", "from-b"),
+    });
+  });
+
+  it("moves the Source ID to the copy saved first when it arrives after the later one", async () => {
+    const library = await sharedLibrary();
+    await library.writeCopy("from-b", "2026-11-02T00:00:00Z", []);
+    const b = library.computer();
+    await b.scan();
+    await library.writeCopy("from-a", "2026-11-01T00:00:00Z", []);
+
+    await b.scan();
+
+    expect(b.keys()).toEqual({
+      "from-a": "1900",
+      "from-b": duplicateSourceId("1900", "from-b"),
+    });
+    expect(b.reports.at(-1)?.pairs).toEqual([["from-a", "from-b"]]);
+  });
+
+  it("pairs both copies as an exact Duplicate", async () => {
+    const library = await sharedLibrary();
+    await library.writeCopy("first", "2026-11-01T00:00:00Z", []);
+    await library.writeCopy("second", "2026-11-02T00:00:00Z", []);
+    const mac = library.computer();
+    await mac.scan();
+
+    const found = sourceMatches(loadLibrarySaves(mac.raw, null), () => null);
+
+    expect(found).toEqual([
+      {
+        ids: ["first", "second"],
+        save: { matcher: "source", source: "twitter", sourceId: "1900" },
+      },
+    ]);
+  });
+
+  it("gives the Source ID back to the remaining copy once the other leaves the index", async () => {
+    const library = await sharedLibrary();
+    await library.writeCopy("first", "2026-11-01T00:00:00Z", []);
+    await library.writeCopy("second", "2026-11-02T00:00:00Z", []);
+    const mac = library.computer();
+    await mac.scan();
+    mac.raw.exec("delete from saves where id = 'first'");
+    await rm(join(library.root, "items", "first.info"), { recursive: true });
+
+    await mac.scan();
+
+    expect(mac.keys()).toEqual({ second: "1900" });
+    expect(mac.reports.at(-1)).toEqual({ pairs: [], found: false });
+  });
+
+  it("indexes only item folders the index has never seen", async () => {
+    const library = await sharedLibrary();
+    await library.writeCopy("first", "2026-11-01T00:00:00Z", []);
+    const mac = library.computer();
+    await mac.scan();
+    await library.writeCopy("second", "2026-11-02T00:00:00Z", []);
+
+    expect(await mac.indexUnseen()).toBe(1);
+    expect(await mac.indexUnseen()).toBe(0);
+    expect(mac.db.select().from(libraryScan).all()).toHaveLength(2);
   });
 });

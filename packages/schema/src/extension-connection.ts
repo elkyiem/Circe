@@ -17,6 +17,7 @@ export const EXTENSION_REQUEST_ACCESS = {
   enqueue: false,
   "files.import": false,
   "fish.list": true,
+  "saves.lookup": true,
 } satisfies Record<NativeRequest["type"], boolean>;
 
 /** A separate unpacked build leaves an installed Pond extension and native host untouched. */

@@ -25,10 +25,20 @@ import {
   measureDirectory,
 } from "../../core/storage-stats";
 import { VIDEO_CACHE_DIR } from "../../core/video-preview-proxy";
+import {
+  electronWebCacheSessions,
+  measureWebCache,
+  trimWebCache,
+} from "../../core/web-cache";
 import { closeDb, getDb } from "../../db";
 import { showDock } from "../../dock";
 import { broadcast } from "../../lib/broadcast";
-import { libraryId, libraryRoot, thumbnailCacheRoot } from "../../paths";
+import {
+  appDataRoot,
+  libraryId,
+  libraryRoot,
+  thumbnailCacheRoot,
+} from "../../paths";
 import { runtimeControls } from "../../runtime";
 import { query } from "./params";
 import type { QueryHandlerMap } from "./params";
@@ -139,6 +149,19 @@ export const libraryMaintenanceQueries = {
     return { ok: true as const, ...cleared };
   },
 
+  async "reset.clearWebCache"() {
+    const trimmed = await trimWebCache({
+      userData: appDataRoot(),
+      sessions: electronWebCacheSessions,
+      thresholdBytes: 0,
+    });
+    return {
+      ok: true as const,
+      removed: trimmed.cleared,
+      freedBytes: trimmed.freedBytes,
+    };
+  },
+
   async "reset.factory"() {
     const dbPath = (await import("../../paths")).resolvePaths().indexDb;
     closeDb();
@@ -181,6 +204,10 @@ export const libraryMaintenanceQueries = {
   async "storage.snapshot"(): Promise<QueryResult<"storage.snapshot">> {
     const { getStorageSnapshot } = await import("../../core/storage-stats");
     return await getStorageSnapshot();
+  },
+
+  async "storage.webCache"() {
+    return { bytes: await measureWebCache(appDataRoot()) };
   },
 
   async "storage.applyGuardPrefs"() {

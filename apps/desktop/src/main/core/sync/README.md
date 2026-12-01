@@ -16,7 +16,7 @@ syncAccount(accountId)
   → loadSyncBaseline(account, forceFull)  # full set OR bounded recent window
   → harvestSourceList / harvestTwitterBookmarks  # paced by the governor, early-stops on known ids
   → dedupe vs knownIds → fresh / recovery
-  → enqueue(fresh)                        # one chunked, transactional insert path
+  → enqueue(fresh + recovery)             # one chunked, transactional insert path
   → persistWatermark(accountId)           # only AFTER a successful enqueue
 ```
 
@@ -45,12 +45,32 @@ ids, so the post isn't fetched again while any slide survives.
 
 Deleting a Save keeps that Source ID known to automatic fetching. Trash still
 holds the row, and permanently removing it records the Source ID in
-`deleted_source_ids`. Scheduled fetches, Fetch New Saves, and Watches skip
+`deleted_source_ids` and in the Library's `deleted-sources/` folder, which
+every computer that opens the Library merges into its index. Scheduled fetches, Fetch New Saves, and Watches skip
 those ids, so a bookmark, collection item, or watched post you deleted is not
 downloaded again. Fetch Older Saves (`forceFull`) leaves them out of the known
 set, and that explicit walk can import them again. A purge that releases an import-filtered Save, rolls
 back a split, or rolls back an Eagle import does not record the id, because
 those deletes exist so a later fetch can import the source again.
+
+### Healing Saves from a Seed
+
+X and Threads list walks read each post's full Capture, so their syncs carry a
+Seed. `loadSyncRecovery` (`sync-recovery.ts`) finds the posts such a sync can
+heal, and every one it sees in the list with a Seed is queued as recovery:
+
+- Saves whose ingest failed, and Saves still `ingesting` with a task that
+  already failed and waits to retry (`healable-saves.ts`). Enqueue replaces
+  their Capture with the Seed and resets their tasks, so the next attempt skips
+  the harvest that kept failing. A retrying Save that already holds a fresh
+  Capture keeps its own retries, so a Save failing for another reason still
+  settles.
+- Posts deleted while their Save was still ingesting or failed. Their
+  `deleted_source_ids` row has `incomplete` set: the Save never showed its
+  content, so deleting it most likely cleared a broken row. The tombstone still
+  bars bare imports, Watches, and Sources without Seeds. Only a sync holding a
+  Seed brings the post back, and the tombstone is dropped once its Save exists
+  again. Deleting a finished Save makes the tombstone complete for good.
 
 **Full re-sync escape hatch:** pass `forceFull: true` (exposed over IPC via
 `syncRunNow` / `syncRunAll`) to ignore the watermark and walk the whole remote
@@ -139,6 +159,20 @@ Watch Later, not every playlist, so it files only picked playlists. The run walk
 the lists as usual, then `walkEveryCollection` lists and walks each collection
 only to tag entries. Those walks never add saves to the import, because filing
 only touches saves already in the Library. A failed pass becomes a gap note.
+
+When every collection files, a save in no collection goes in the `<Source>`
+Folder itself, so that Folder holds the whole saved list the way X's All
+Bookmarks does, with each collection's Folder inside it. Only a save in no
+Folder moves in, so a save you filed elsewhere stays put, and a save you only
+liked never does. A save is in no collection only when no walk could have
+missed it (`uncollectedFiling` in `every-collection.ts`): after a read of every
+collection to its end, that is each such save of the Account in the Library;
+after walks that stopped at saves Pond already had, only the run's new saves,
+which sit above where each walk stopped. A walk that failed or ran out of time
+files none. The `<Source>` Folder is the one holding the collection Folders, so
+renaming it keeps it in use. Libraries synced before this filing read every
+collection once on their next run (`SourceSyncPrefs.uncollectedFiledAt`), which
+files the saves they're missing.
 
 Collection walks early-stop like any other walk, so an old save moved into a
 collection sits below saves Pond already has and never turns up. Once a day

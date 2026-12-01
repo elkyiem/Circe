@@ -1,4 +1,9 @@
-import type { CaptureMetadata, CaptureWebDraft } from "@pond/schema/capture";
+import { CaptureSeedSchema } from "@pond/schema/capture";
+import type {
+  CaptureMetadata,
+  CaptureSeed,
+  CaptureWebDraft,
+} from "@pond/schema/capture";
 import type { ExtensionCookie } from "@pond/schema/session";
 import { hostToSource, sourceLabel } from "@pond/schema/source-ids";
 import { allowsSiteCapture } from "@/utils/hook-capture";
@@ -10,8 +15,9 @@ import type { OverlayToast } from "@/utils/overlay-messaging";
 import { rememberTargets } from "@/utils/recent-targets";
 import { getSettings } from "@/utils/settings";
 import type { PondCapturePayload } from "@/utils/types";
+import { flashBadge } from "./badge";
 import { libraryTargets } from "./library";
-import { announce, flashBadge, showOverlay } from "./overlay";
+import { announce, showOverlay } from "./overlay";
 import { cookiesForUrl } from "./session";
 import { syncSettings } from "./settings";
 
@@ -56,6 +62,19 @@ async function pollUntilSettled(id: string): Promise<CaptureOutcome | null> {
   return null;
 }
 
+const savedListeners = new Set<(tabId: number) => void>();
+
+/** Runs after a save from a tab lands, so the tab can show its page is now in the Library. */
+export function onTabSaved(listener: (tabId: number) => void): void {
+  savedListeners.add(listener);
+}
+
+function settle(tab: number | undefined, outcome: CaptureOutcome) {
+  if (tab === undefined) return;
+  if (outcome.status !== "saved" && outcome.status !== "duplicate") return;
+  for (const listener of savedListeners) listener(tab);
+}
+
 export async function submitCapture(
   request: CaptureRequest,
 ): Promise<CaptureOutcome> {
@@ -84,11 +103,14 @@ export async function submitCapture(
     void rememberTargets(folderIds, tags);
   }
   if (tab !== undefined) void announce(tab, toastFor(title, outcome));
-  if (!isSettled(outcome)) {
+  if (isSettled(outcome)) {
+    settle(tab, outcome);
+  } else {
     void pollUntilSettled(id).then(async (polled) => {
       /** Pond accepted the save, so without a final state it is queued, not lost. */
       const settled: CaptureOutcome = polled ?? { status: "saved", id };
       if (tab !== undefined) await announce(tab, toastFor(title, settled));
+      settle(tab, settled);
     });
   }
   return outcome;
@@ -224,9 +246,24 @@ function siteTitle(url: string, trigger: string | undefined): string {
   return `${label} ${SITE_ACTIONS.has(action) ? action : "save"}`;
 }
 
+/** The page wrote the Seed, so only one for this site's own Source rides along; any other makes a bare save. */
+export function seedForSite(
+  url: string,
+  seed: PondCapturePayload["seed"],
+): CaptureSeed | undefined {
+  if (seed === undefined) return undefined;
+  const parsed = CaptureSeedSchema.safeParse(seed);
+  if (!parsed.success || parsed.data.source !== hostToSource(url)) {
+    return undefined;
+  }
+  return parsed.data;
+}
+
+type UrlItem = Extract<CaptureWebDraft["items"][number], { kind: "url" }>;
+
 /** Saves an item a site hook saw you save, like, or bookmark. */
 export async function saveFromSite(
-  { url, trigger, collectionIds }: PondCapturePayload,
+  { url, trigger, collectionIds, seed }: PondCapturePayload,
   tabId: number | undefined,
 ): Promise<CaptureOutcome> {
   await syncSettings(true);
@@ -234,12 +271,12 @@ export async function saveFromSite(
     /** The page hook ignores this result, so a like that is turned off stays quiet. */
     return { status: "sending", id: crypto.randomUUID() };
   }
+  const item: UrlItem = { kind: "url", url };
+  if (collectionIds?.length) item.collectionIds = collectionIds;
+  const parsed = seedForSite(url, seed);
+  if (parsed) item.seed = parsed;
   return submitCapture({
-    items: [
-      collectionIds?.length
-        ? { kind: "url", url, collectionIds }
-        : { kind: "url", url },
-    ],
+    items: [item],
     title: siteTitle(url, trigger),
     trigger,
     announceTab: tabId,

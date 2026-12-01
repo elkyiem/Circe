@@ -95,7 +95,9 @@ export async function runWebQuery(
     name === "shareLinks.publish" ||
     name === "shareLinks.update" ||
     name === "shareLinks.stop" ||
-    name === "rules.cancelApply"
+    name === "rules.cancelApply" ||
+    // A switch waiting on iCloud Drive holds the Library; its cancel must reach it.
+    name === "library.switchCancel"
   ) {
     if (expectedLibrary !== libraryId())
       throw new WebRequestError(

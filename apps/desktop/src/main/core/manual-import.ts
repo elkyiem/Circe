@@ -13,6 +13,7 @@ import type { InboxChannel } from "@pond/schema/inbox";
 import {
   classifyLibraryFileFromHeader,
   libraryFilename,
+  storageKindForFormat,
 } from "@shared/file-format";
 import type { LibraryFileFormat } from "@shared/file-format";
 import { isAuxiliaryKind, THUMBNAIL_KIND } from "@shared/save-file-names";
@@ -47,6 +48,10 @@ export interface ManualSaveInput {
   title?: string | null;
   url?: string | null;
   note?: string | null;
+  /** Byline from an external library, such as a paper's authors in Zotero. */
+  author?: string | null;
+  /** Summary from an external library, such as an abstract; a text Save shows it above its body. */
+  description?: string | null;
   tags?: Array<string>;
   filePaths?: Array<string>;
   memoryFiles?: Array<ManualSaveMemoryFile>;
@@ -160,23 +165,7 @@ export function classifyManualSave(input: {
 export function storageKindForImport(
   format: LibraryFileFormat,
 ): SaveFile["kind"] {
-  switch (format.mediaType) {
-    case "image":
-      if (format.previewKind === "generic") return "file";
-      return "image";
-    case "video":
-      return "video";
-    case "audio":
-      return "audio";
-    case "document":
-      return "document";
-    case "font":
-      return "font";
-    case "text":
-      return "text_file";
-    default:
-      return "file";
-  }
+  return storageKindForFormat(format);
 }
 
 /** A note keeps its own spacing, such as an indented first line; one that is only whitespace counts as no note. */
@@ -298,7 +287,12 @@ async function importManualSave(
     importedFrom: input.importedFrom ?? null,
     url: input.url?.trim() || `pond:local/${id}`,
     title,
-    description: isTextSave ? textBody : null,
+    author: input.author?.trim() || null,
+    description: isTextSave
+      ? keepNote(
+          [input.description?.trim(), textBody].filter(Boolean).join("\n\n"),
+        )
+      : input.description?.trim() || null,
     notes: isTextSave ? null : note,
     mediaType,
     siteName: null,

@@ -11,6 +11,8 @@ import type { WebValue } from "@shared/web-serialization";
 import pLimit from "p-limit";
 import { z } from "zod";
 import { createBrowserEagleImport } from "./eagle-import";
+import type { FolderImportDevice } from "./folder-import";
+import { createBrowserZoteroImport } from "./zotero-import";
 
 type Json = z.infer<ReturnType<typeof z.json>>;
 /** Clipboard imports file into the folder on screen, matching the native handler. */
@@ -62,6 +64,8 @@ const DEVICE_QUERIES = new Set<string>([
   "saves.importEaglePackage",
   "saves.pickEagleLibrary",
   "saves.importEagleLibrary",
+  "saves.pickZoteroLibrary",
+  "saves.importZotero",
   "saves.importBookmarks",
   "saves.importMymind",
   "saves.importDataExport",
@@ -207,14 +211,14 @@ export function createBrowserFiles(transport: FileTransport) {
     });
     return selected.upload;
   }
-  const eagleUploads = new Map<string, string>();
-  const eagle = createBrowserEagleImport({
+  const folderUploads = new Map<string, string>();
+  const folderDevice: FolderImportDevice = {
     pick: () => pickDeviceFiles(true),
     upload: async (file) => {
       const selected = pathForFile(file);
       try {
         const token = await upload(selected);
-        eagleUploads.set(token, selected);
+        folderUploads.set(token, selected);
         return token;
       } catch (error) {
         files.delete(selected);
@@ -222,7 +226,6 @@ export function createBrowserFiles(transport: FileTransport) {
       }
     },
     request: (path, body) => transport.request(path, body),
-    progress: (value) => transport.eagleProgress?.(value),
     remove: async (token, keepalive) => {
       try {
         const response = await transport.fetch(
@@ -236,12 +239,17 @@ export function createBrowserFiles(transport: FileTransport) {
         if (!response.ok)
           throw new Error("The host could not remove a temporary upload.");
       } finally {
-        const selected = eagleUploads.get(token);
+        const selected = folderUploads.get(token);
         if (selected) files.delete(selected);
-        eagleUploads.delete(token);
+        folderUploads.delete(token);
       }
     },
+  };
+  const eagle = createBrowserEagleImport({
+    ...folderDevice,
+    progress: (value) => transport.eagleProgress?.(value),
   });
+  const zotero = createBrowserZoteroImport(folderDevice);
   async function media(
     input: { id: string; fileIndex?: number },
     kind: "selected" | "thumbnail" | "video" = "selected",
@@ -331,6 +339,8 @@ export function createBrowserFiles(transport: FileTransport) {
     ): Promise<WebValue> {
       if (name === "saves.pickEagleLibrary") return eagle.pick();
       if (name === "saves.importEagleLibrary") return eagle.import(params);
+      if (name === "saves.pickZoteroLibrary") return zotero.pick();
+      if (name === "saves.importZotero") return zotero.import(params);
       if (
         [
           "saves.setCustomThumbnail",

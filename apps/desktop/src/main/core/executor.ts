@@ -2,7 +2,6 @@ import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { NewSave, SyncAction, Tag } from "@pond/schema/db";
 import {
-  deletedSourceIds,
   folders as foldersTable,
   savedViews as savedViewsTable,
   saveFolders as saveFoldersTable,
@@ -31,7 +30,11 @@ import { withRawSlim } from "../lib/raw-slim";
 import { renameWithRetry } from "../lib/rename-retry";
 import { libraryRoot, saveDir } from "../paths";
 import { BatchRecoveryError, runRecoverableBatch } from "./batch-journal";
-import { deletedSourceKeys, remembersDeletedSource } from "./deleted-sources";
+import {
+  rememberDeletedSource,
+  remembersDeletedSource,
+} from "./deleted-sources";
+import { syncDeletedSources } from "./deleted-sources-bundle";
 import {
   replaceFolderMemberships,
   writeFolderMemberships,
@@ -255,6 +258,7 @@ async function executeSerializedBatch(
   });
 
   if (withBatch.some((tx) => isTagModel(tx.model))) scheduleTagsDump();
+  if (withBatch.some(removesSave)) syncDeletedSources(db, root);
 
   writesSinceTrim += actions.length;
   if (writesSinceTrim >= 500) {
@@ -281,6 +285,10 @@ async function executeSerializedBatch(
   const ingestChange = trashIngestChange(withBatch);
   if (ingestChange && onTrashIngest) await onTrashIngest(ingestChange);
   return actions;
+}
+
+function removesSave(tx: Transaction): boolean {
+  return tx.model === "save" && (tx.kind === "delete" || tx.kind === "purge");
 }
 
 async function applyToDisk(tx: Transaction): Promise<void> {
@@ -481,13 +489,7 @@ function applyToIndex(
       case "delete":
       case "purge": {
         if (remembersDeletedSource(tx.before, tx.meta?.actorReason)) {
-          const keys = deletedSourceKeys(tx.before);
-          if (keys.length > 0) {
-            db.insert(deletedSourceIds)
-              .values(keys)
-              .onConflictDoNothing()
-              .run();
-          }
+          rememberDeletedSource(db, tx.before);
         }
         db.delete(savesTable).where(eq(savesTable.id, tx.id)).run();
         return;

@@ -186,6 +186,18 @@ describe("remote extension boundary", () => {
     expect(stale.status).toBe(409);
     expect(test.calls).toHaveLength(1);
   });
+  it("answers whether a paired tab's page is already a Save", async () => {
+    const test = await fixture();
+    const input = { type: "saves.lookup", url: "https://example.com/a" };
+    const response = await test.request("/extension/request", {
+      method: "POST",
+      headers: await test.pair(),
+      body: JSON.stringify(input),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, data: "saves.lookup" });
+    expect(test.calls).toEqual([input]);
+  });
   it("rejects unlisted operations, host file capture, oversized bodies and revoked credentials", async () => {
     const test = await fixture();
     const headers = await test.pair();

@@ -1,10 +1,48 @@
 import type { NewSave, Save } from "@pond/schema/db";
 import { InboxStateSchema } from "@pond/schema/inbox";
 import type { InboxFields, InboxState } from "@pond/schema/inbox";
+import {
+  ARTICLE_FILE,
+  TEXT_THUMBNAIL_FILE,
+  TEXT_THUMBNAIL_WEBP_FILE,
+  THUMBNAIL_DARK_FILE,
+} from "@shared/save-file-names";
 import { z } from "zod";
+import { canonicalSourceId } from "./duplicate-source-id";
 
 export const INFO_FILE = "info.json";
 export const SOURCE_FILE = "source.json";
+export const ENRICHMENT_FILE = "enrichment.json";
+export const USER_TITLE_FILE = "user-title.json";
+export const FONT_ACTIVATION_FILE = "font-activation.json";
+
+/** Names Pond writes into a Save folder itself; compared in lowercase because macOS and Windows folders ignore case. */
+const POND_SAVE_FILES: ReadonlySet<string> = new Set([
+  INFO_FILE,
+  SOURCE_FILE,
+  ENRICHMENT_FILE,
+  USER_TITLE_FILE,
+  FONT_ACTIVATION_FILE,
+  ARTICLE_FILE,
+  TEXT_THUMBNAIL_FILE,
+  TEXT_THUMBNAIL_WEBP_FILE,
+  THUMBNAIL_DARK_FILE,
+]);
+
+/**
+ * A Save's own file must never take a name Pond writes next to it: renaming over
+ * `info.json` would replace the Save's record, and `{name}_thumbnail.png` would be
+ * read as its Thumbnail. Hidden names are left to Pond's staging and system files.
+ */
+export function isReservedSaveFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    POND_SAVE_FILES.has(lower) ||
+    lower.startsWith(".") ||
+    lower.endsWith("_thumbnail.png") ||
+    lower.endsWith("_thumbnail.webp")
+  );
+}
 export const INFO_SCHEMA = 4 as const;
 
 export interface InfoFile {
@@ -196,7 +234,7 @@ export function infoDocFromSave(
     schema: INFO_SCHEMA,
     id: save.id,
     source: save.source,
-    sourceId: save.sourceId,
+    sourceId: canonicalSourceId(save.sourceId),
     ...(save.importedFrom && { importedFrom: save.importedFrom }),
     url: save.url,
     title: save.title ?? null,
@@ -372,4 +410,45 @@ export function applyPatchToInfo(
     next.deletedAt = toIso(patch.deletedAt);
   }
   return next;
+}
+
+/** Fields people edit. Another Mac can change them while this index still holds older values. */
+const PERSON_FIELDS = [
+  "title",
+  "notes",
+  "tags",
+  "deletedAt",
+  "inboxState",
+  "inboxUntil",
+  "rating",
+  "favorite",
+  "rotate",
+  "flipX",
+  "flipY",
+  "crop",
+] as const satisfies ReadonlyArray<keyof Save>;
+
+export type PersonField = (typeof PERSON_FIELDS)[number];
+
+/**
+ * Rewrites a record that changed on disk since the index last read it, such as one
+ * synced from another Mac. The index row supplies everything Pond derives, while the
+ * file keeps its Folders and the fields people edit, unless the caller changed them.
+ */
+export function mergeIntoNewerInfo(
+  disk: StoredInfoDoc,
+  save: Save,
+  changed: ReadonlySet<PersonField>,
+): InfoDoc {
+  const patch: Partial<Save> = { ...save };
+  for (const key of PERSON_FIELDS) {
+    if (!changed.has(key)) {
+      Reflect.deleteProperty(patch, key);
+    }
+  }
+  return applyPatchToInfo(disk, patch);
+}
+
+export function personFieldsIn(patch: Partial<NewSave>): Set<PersonField> {
+  return new Set(PERSON_FIELDS.filter((key) => patch[key] !== undefined));
 }

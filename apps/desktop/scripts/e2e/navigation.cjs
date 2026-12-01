@@ -15,11 +15,9 @@ exports.createNavigation = ({ run, waitFor, click }) => {
   /** Marks the first element whose text matches so the native pointer can click it. */
   const clickText = async (selector, text) => {
     const marker = `e2e-${Math.random().toString(36).slice(2)}`;
+    // Finds and marks in one step, so a re-render between a check and a lookup can't lose the node.
     await waitFor(
-      `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).some(node => node.textContent.trim().includes(${JSON.stringify(text)}))`,
-    );
-    await run(
-      `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(node => node.textContent.trim().includes(${JSON.stringify(text)})).setAttribute('data-e2e-target', ${JSON.stringify(marker)})`,
+      `(() => { const node = Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(node => node.textContent.trim().includes(${JSON.stringify(text)})); node?.setAttribute('data-e2e-target', ${JSON.stringify(marker)}); return Boolean(node); })()`,
     );
     await click(`[data-e2e-target="${marker}"]`);
   };

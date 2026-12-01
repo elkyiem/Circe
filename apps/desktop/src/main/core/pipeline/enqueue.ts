@@ -1,6 +1,7 @@
 import type { Save, Source } from "@pond/schema/db";
 import { mergeListKinds } from "@pond/schema/list-kinds";
 import log from "electron-log/main.js";
+import { getDb } from "../../db";
 import { broadcastSyncAction } from "../executor";
 import { newSaveInboxForTrigger } from "../inbox";
 import { persistSave } from "../persist-save";
@@ -12,6 +13,7 @@ import {
   enqueueCandidateKey,
   normalizeEnqueueItems,
   normalizeUrl,
+  saveIdentityForUrl,
 } from "./enqueue-input";
 import type {
   EnqueueCandidate,
@@ -23,6 +25,7 @@ import {
   openEnqueuePersistence,
   persistMergedListKinds,
 } from "./enqueue-persistence";
+import type { EnqueuePersistence } from "./enqueue-persistence";
 import {
   promoteInteractiveSaveTasks,
   rependArchiveForCookies,
@@ -33,9 +36,10 @@ import { UnsupportedError } from "./extractors/errors";
 import {
   harvestShouldAdoptSave,
   harvestShouldIgnoreSave,
-  harvestShouldReseedFailedSave,
+  harvestShouldReseedSave,
   harvestShouldRestoreSave,
 } from "./harvest-policy";
+import { isHealableSave } from "./healable-saves";
 import { listKindsFromTrigger } from "./list-kinds";
 import { stashPageCookies } from "./page-cookies";
 import { isInteractiveTrigger } from "./priority";
@@ -126,6 +130,28 @@ export async function enqueue(
   return enqueueOne(input, opts);
 }
 
+/** The Save enqueue would answer "Already in Pond" with, or null. Trashed and skipped Saves don't count. */
+export async function findSaveForUrl(rawUrl: string): Promise<string | null> {
+  const identity = saveIdentityForUrl(rawUrl);
+  if (!identity) return null;
+  const persistence = await openEnqueuePersistence();
+  const current = await persistence.loadExistingSave(
+    identity.source,
+    identity.sourceId,
+  );
+  return current && !harvestShouldIgnoreSave(current) ? current.id : null;
+}
+
+/** Another computer sharing the Library may have saved this post already; its item folder is on disk before this index sees it. */
+async function existingSaveOnDisk(
+  persistence: EnqueuePersistence,
+  source: Source,
+  sourceId: string,
+): Promise<Save | undefined> {
+  if ((await persistence.indexUnseenLibraryItems()) === 0) return undefined;
+  return persistence.loadExistingSave(source, sourceId);
+}
+
 async function enqueueOne(
   rawUrl: string,
   opts: EnqueueOptions = {},
@@ -144,7 +170,9 @@ async function enqueueOne(
   }
 
   const persistence = await openEnqueuePersistence();
-  const current = await persistence.loadExistingSave(source, sourceId);
+  const current =
+    (await persistence.loadExistingSave(source, sourceId)) ??
+    (await existingSaveOnDisk(persistence, source, sourceId));
   const incomingKinds = mergeListKinds(
     opts.listKinds,
     listKindsFromTrigger(opts.trigger),
@@ -182,7 +210,12 @@ async function enqueueOne(
     if (isInteractiveTrigger(opts.trigger) && current.status === "ingesting") {
       await promoteInteractiveSaveTasks(current.id);
     }
-    if (opts.seed && harvestShouldReseedFailedSave(current, true)) {
+    const retrying =
+      opts.seed !== undefined &&
+      current.status === "ingesting" &&
+      isHealableSave(await getDb(), current.id);
+    if (opts.seed && harvestShouldReseedSave(current, { retrying })) {
+      const wasStatus = current.status;
       await resetTasksForSave(
         current.id,
         opts.trigger ?? "enqueue:reseed-failed",
@@ -194,11 +227,10 @@ async function enqueueOne(
         rawJson: narrowToSplit(opts.seed.rawJson, current.rawJson?.split),
       });
       stashWebCookiesThenKick(current.id, source, opts.cookies);
-      log.info("[pond pipeline:enqueue] reseeded failed save", {
-        id: current.id,
-        source,
-        trigger: opts.trigger,
-      });
+      log.info(
+        `[pond pipeline:enqueue] reseeded ${wasStatus === "failed" ? "failed" : "retrying"} save`,
+        { id: current.id, source, trigger: opts.trigger },
+      );
       return { ...existing, reseeded: true };
     }
     if (opts.force) {
@@ -285,7 +317,15 @@ async function enqueueMany(
   result.failed = normalized.failed;
   if (candidates.length === 0) return result;
 
-  const existingKeys = await persistence.loadExistingCandidateKeys(candidates);
+  let existingKeys = await persistence.loadExistingCandidateKeys(candidates);
+  if (
+    candidates.some(
+      (candidate) => !existingKeys.has(enqueueCandidateKey(candidate)),
+    ) &&
+    (await persistence.indexUnseenLibraryItems()) > 0
+  ) {
+    existingKeys = await persistence.loadExistingCandidateKeys(candidates);
+  }
 
   const fresh: Array<EnqueueCandidate> = [];
   const existing: Array<EnqueueCandidate> = [];
