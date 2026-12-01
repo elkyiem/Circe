@@ -12,6 +12,7 @@ const { inboxHealthCases } = require("./inbox-health-cases.cjs");
 const { folderImportCases } = require("./folder-import-cases.cjs");
 const { upstream28Cases } = require("./upstream-2-8-cases.cjs");
 const { upstream284Cases } = require("./upstream-2-8-4-cases.cjs");
+const { backlogCases } = require("./backlog-cases.cjs");
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -26,6 +27,7 @@ const cases = [
   ...folderImportCases,
   ...upstream28Cases,
   ...upstream284Cases,
+  ...backlogCases,
 ];
 exports.sharedCases = cases;
 

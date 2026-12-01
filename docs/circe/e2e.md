@@ -131,6 +131,18 @@ starting another host. No dev or watch command belongs in E2E verification.
   Mac, waiting for iCloud Drive during a switch, the Fish chat restyle, the
   Pinterest, Threads, LinkedIn, X and GitHub harvest fixes, and HEIC orientation.
   Each has upstream unit tests.
+- Backlog scenarios (`e2e/backlog-cases.cjs`) cover host queries that had no
+  shared assertion: folder batch create, create with Saves, summaries, filing one
+  Save into two Folders, batch rename, move to the top level and color; converting
+  a tag into a tag group, merging groups and batch-renaming Saved Views; full-text
+  and rule search, raw JSON, paging the whole Library, trashing, Restore All and
+  Empty Trash with the sidebar counts; renaming a Save from a pattern, changing a
+  file extension, analyzing colors and choosing a primary color (a color the Save
+  doesn't have is refused), and creating a blank Word document; API tokens (the
+  list never returns the secret) and rotating the ingest token; conversion presets;
+  the queue, downloads, sync, storage, integrity, rescan, onboarding, auto-import
+  and enrichment status reads; placing Saves on a Canvas; and storing a disabled
+  Fish MCP server, setting a tool's access and removing it.
 - Existing upstream parity scenarios cover carousel and batch splitting, media
   filename encoding, sensitivity overrides, video seeking, keyboard playback,
   arrow-key volume, click-to-pause, setting a carousel image as the thumbnail,
