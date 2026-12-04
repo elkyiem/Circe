@@ -93,6 +93,33 @@ function zoteroDataDirectory(nonce) {
   return root;
 }
 
+/**
+ * Imports a Zotero data directory through the New menu.
+ * @remarks Desktop answers its native folder dialog; the browser answers its real folder chooser.
+ */
+async function importZoteroFromMenu(controls, directory, expected) {
+  const { click, type, waitFor, mode, native } = controls;
+  const { clickText } = createNavigation(controls);
+  const open = async () => {
+    await click('[aria-label="New"]');
+    await waitFor("document.activeElement?.tagName === 'INPUT'");
+    await type("Zotero");
+    await clickText('[role="menuitem"]', "Import Zotero");
+  };
+  if (mode === "web") await controls.chooseFolder(directory, open);
+  else {
+    native.folderChoices.push(directory);
+    await open();
+  }
+  await waitFor(
+    `document.body.innerText.includes(${JSON.stringify(expected)})`,
+    60_000,
+  );
+}
+
+exports.zoteroDataDirectory = zoteroDataDirectory;
+exports.importZoteroFromMenu = importZoteroFromMenu;
+
 /** Pond 2.8.4.1 additions (upstream v2.8.4 and `main` after it). */
 exports.upstream284Cases = [
   {
@@ -107,8 +134,8 @@ exports.upstream284Cases = [
       "folders.delete",
     ],
     async verify(controls) {
-      const { query, click, type, waitFor, nonce, mode, native } = controls;
-      const { navigate, clickText } = createNavigation(controls);
+      const { query, nonce, mode } = controls;
+      const { navigate } = createNavigation(controls);
       // Start from a settled Library view; the previous scenario may leave Settings open.
       await navigate(
         "/",
@@ -117,24 +144,8 @@ exports.upstream284Cases = [
       const directory = zoteroDataDirectory(nonce);
       const title = `E2E Zotero paper ${nonce}`;
       let id = null;
-      const importFromMenu = async (expected) => {
-        const open = async () => {
-          await click('[aria-label="New"]');
-          await waitFor("document.activeElement?.tagName === 'INPUT'");
-          await type("Zotero");
-          await clickText('[role="menuitem"]', "Import Zotero");
-        };
-        // Desktop answers its native folder dialog; the browser answers its real folder chooser.
-        if (mode === "web") await controls.chooseFolder(directory, open);
-        else {
-          native.folderChoices.push(directory);
-          await open();
-        }
-        await waitFor(
-          `document.body.innerText.includes(${JSON.stringify(expected)})`,
-          60_000,
-        );
-      };
+      const importFromMenu = (expected) =>
+        importZoteroFromMenu(controls, directory, expected);
       try {
         await importFromMenu("Imported 1 Save from Zotero");
         const row = (await query("saves.list", { limit: 10_000 })).find(

@@ -82,10 +82,13 @@ export interface WebTransferOperations<Result> {
   /** Writes the page folder at `destination` itself, so it must not exist yet. */
   exportSharePage(
     ids: ReadonlyArray<string>,
-    folderId: string | undefined,
+    page: SharePageOwner,
     destination: string,
   ): Promise<{ exported: number }>;
 }
+/** The Folder or Smart Folder a Share Page is named after. */
+export type SharePageOwner = Pick<TransferRequest, "folderId" | "savedViewId">;
+
 async function removeOutput(path: string) {
   const file = await lstat(path).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
@@ -272,7 +275,7 @@ export function createWebTransfers<Result>(options: {
       kind: z.infer<typeof ExportKind>,
       ids: Array<string>,
       expected: string,
-      folderId?: string,
+      page: SharePageOwner = {},
     ) {
       const directory = { id: randomUUID(), path: "" };
       directory.path = join(downloads, directory.id);
@@ -295,7 +298,8 @@ export function createWebTransfers<Result>(options: {
         destination: join(directory.path, layouts[kind].destination),
         ids,
       };
-      if (folderId) request.folderId = folderId;
+      if (page.folderId) request.folderId = page.folderId;
+      if (page.savedViewId) request.savedViewId = page.savedViewId;
       return options.operations.run(request, async () => {
         await owned(request, expected);
         let result: { exported: number };
@@ -312,7 +316,7 @@ export function createWebTransfers<Result>(options: {
         else if (kind === "export_share_page")
           result = await options.operations.exportSharePage(
             ids,
-            folderId,
+            page,
             request.destination,
           );
         else {
@@ -337,8 +341,10 @@ export function createWebTransfers<Result>(options: {
         const job = (await options.operations.list()).find(
           (entry) => entry.id === id,
         );
-        // Native legacy jobs retain their original path-based retry policy.
-        // Browser staging always requires an explicit Library identity.
+        /**
+         * Native legacy jobs retain their original path-based retry policy.
+         * Browser staging always requires an explicit Library identity.
+         */
         requireLibraryIdentity =
           !job ||
           isPathInside(downloads, resolve(job.request.destination)) ||

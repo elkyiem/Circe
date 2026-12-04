@@ -42,8 +42,10 @@ export function createBrowserPreferences(input: {
       window: { ...host.window, ...DeviceWindow.parse(stored.window ?? {}) },
       setup: { version: 1 },
     });
-    // Older device snapshots copied the Mac's scroll default into Windows too.
-    // Upgrade it once; subsequent explicit Image Scrolling choices remain local.
+    /**
+     * Older device snapshots copied the Mac's scroll default into Windows too.
+     * Upgrade it once; subsequent explicit Image Scrolling choices remain local.
+     */
     if (
       input.platform.toLowerCase().includes("win") &&
       stored.mouseControlsVersion !== 1 &&

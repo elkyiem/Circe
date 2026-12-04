@@ -7,7 +7,7 @@ import { getDb } from "../../../db";
 import { commitSaveIngestEvent } from "../../../lib/wide-event";
 import { persistSave } from "../../persist-save";
 import { TaskPayloadSchema } from "../priority";
-import { CAPTURE_EXPECTATIONS } from "../specs";
+import { CAPTURE_EXPECTATIONS, requiredCaptureFields } from "../specs";
 import type { CaptureField } from "../specs";
 import { readSave } from "./apply";
 
@@ -162,8 +162,23 @@ const FIELD_PRESENT = {
   "capture.upstream.url": (s) => hasText(s.rawJson?.capture?.upstream?.url),
 } satisfies Record<CaptureField, (save: Save) => boolean>;
 
+/** A profile Save carries identity instead of post fields, so post expectations like publishedAt would re-harvest forever. */
+const PROFILE_EXPECTATION = {
+  required: ["author"],
+  recommended: [
+    "capture.author.name",
+    "capture.author.handle",
+    "capture.author.avatarUrl",
+  ],
+} as const;
+
 function computeCaptureReport(save: Save): CaptureReport {
-  const expectation = CAPTURE_EXPECTATIONS[save.source];
+  const expectation = save.rawJson?.capture?.extras?.profile
+    ? PROFILE_EXPECTATION
+    : {
+        required: requiredCaptureFields(save),
+        recommended: CAPTURE_EXPECTATIONS[save.source].recommended,
+      };
 
   const required = partition(expectation.required, save);
   const recommended = partition(expectation.recommended, save);

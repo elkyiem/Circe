@@ -48,7 +48,7 @@ export function importUploadedFiles(
     const candidates = await reviewImportDuplicates(
       staged.map((file) => file.path),
     );
-    // Decisions arrive keyed by the visiting device's tokens; the host matches by staged path.
+    /** Decisions arrive keyed by the visiting device's tokens; the host matches by staged path. */
     const decisions = Object.fromEntries(
       candidates.flatMap((candidate) => {
         const choice =

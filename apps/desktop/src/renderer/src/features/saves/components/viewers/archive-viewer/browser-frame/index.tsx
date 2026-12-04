@@ -144,7 +144,7 @@ export default function BrowserArchiveFrame({
       ) : null}
       {error || !ticket ? (
         <p className={styles.status} role="status">
-          {error || "Opening archived page…"}
+          {error || "Opening archived page"}
         </p>
       ) : null}
       <Dialog.Root

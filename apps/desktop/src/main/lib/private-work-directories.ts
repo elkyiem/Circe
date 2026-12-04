@@ -25,7 +25,7 @@ function processAlive(pid: number): boolean {
 }
 
 async function removeOwned(directory: string) {
-  // Retain the ownership marker until payload cleanup finishes, including after a crash.
+  /** Retain the ownership marker until payload cleanup finishes, including after a crash. */
   for (const name of await readdir(directory)) {
     if (name !== "owner.json")
       await rm(join(directory, name), { recursive: true, force: true });

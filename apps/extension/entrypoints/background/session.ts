@@ -362,7 +362,7 @@ async function scheduleForPairedHost(): Promise<void> {
 }
 
 async function markSchedulerIdle(): Promise<void> {
-  // A missing paired connection must not stop session scheduling.
+  /** A missing paired connection must not stop session scheduling. */
   const connection = await readConnection().catch(() => null);
   await writeSchedulerState({
     ...DEFAULT_SCHEDULER_STATE,

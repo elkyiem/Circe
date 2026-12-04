@@ -143,7 +143,7 @@ export function WorkspaceMenu() {
             variant="ghost"
             rounding="rounded"
             aria-label={name}
-            // Circé browser and E2E checks find the menu without depending on the Library's name.
+            /** Circé browser and E2E checks find the menu without depending on the Library's name. */
             data-library-menu=""
           >
             <span className={styles.mark} aria-hidden>

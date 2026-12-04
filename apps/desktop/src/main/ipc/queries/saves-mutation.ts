@@ -210,7 +210,7 @@ export const savesMutationQueries = {
           sensitiveModel,
           ...otherDerived
         } = params.patch;
-        // A classifier from another window may have started before the user's correction.
+        /** A classifier from another window may have started before the user's correction. */
         const patch =
           isManualSensitiveDecision(current.sensitiveModel) &&
           !isManualSensitiveDecision(sensitiveModel)

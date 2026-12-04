@@ -59,7 +59,7 @@ export function BrowserFixtureControls({
           }
         }}
       >
-        {busy ? "Enqueuing…" : "Enqueue fixture"}
+        {busy ? "Enqueuing" : "Enqueue fixture"}
       </Button>
     </>
   );

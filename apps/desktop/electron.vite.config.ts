@@ -24,7 +24,7 @@ interface ChunkInfo {
 /** Rolldown otherwise parks a vendor export in an app chunk and circular-inits (drizzle-orm `count` in library-retrieval). */
 function vendorChunkName(id: string) {
   if (!id.includes("node_modules")) return null;
-  // Only the lazily loaded Fish composer uses these, and they import nothing from other UI SDK components.
+  /** Only the lazily loaded Fish composer uses these, and they import nothing from other UI SDK components. */
   if (
     /@ui-sdk\/(?:core|react)\/dist\/(?:components\/)?(?:token-input|trigger-menu)[/.]/.test(
       id,
@@ -124,6 +124,10 @@ export default defineConfig({
           "queue-worker": resolve(
             __dirname,
             "src/main/core/pipeline/queue-worker.ts",
+          ),
+          "post-render-worker": resolve(
+            __dirname,
+            "src/main/core/render-post/worker.ts",
           ),
         },
         /** Native modules resolve their platform .node binaries at runtime; `re2` isn't built here, so external lets url-regex-safe fall back to plain RegExp. */

@@ -166,8 +166,10 @@ export async function reviewChanges(
               "This value changed since the review. Your newer edit was kept.",
             );
           }
-          // The reading tool displays null notes as empty text. Keep the exact
-          // stored value for the executor's conflict check and a faithful Undo.
+          /**
+           * The reading tool displays null notes as empty text. Keep the exact
+           * stored value for the executor's conflict check and a faithful Undo.
+           */
           if (input.action === "apply" && change.field === "note") {
             change.before = current.notes;
           }

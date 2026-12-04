@@ -3,6 +3,7 @@ import type { Capture } from "@pond/schema/raw";
 import { describe, expect, it } from "vitest";
 import {
   AuthRequiredError,
+  ChallengedError,
   EmptyHarvestError,
   RateLimitedError,
   TerminalError,
@@ -60,6 +61,63 @@ const base = {
   source: "pinterest" as const,
   sourceId: "123",
 };
+
+it("routes exact profile URLs to the profile capture instead of post harvest", async () => {
+  const profile: Capture = {
+    id: "https://cosmos.so/raphaelsalaja",
+    source: "cosmos",
+    url: "https://cosmos.so/raphaelsalaja",
+    media: [],
+    extras: { profile: {} },
+  };
+  const profileCalls: Array<{
+    url: string;
+    source: string;
+    signal?: AbortSignal;
+  }> = [];
+  let harvestCalls = 0;
+  const capture = await captureFromSource(
+    {
+      url: "https://cosmos.so/raphaelsalaja",
+      source: "cosmos",
+      sourceId: "profile:raphaelsalaja",
+    },
+    {
+      captureProfile: async (input) => {
+        profileCalls.push(input);
+        return profile;
+      },
+      harvest: async () => {
+        harvestCalls += 1;
+        return { ok: false as const, reason: "empty" as const };
+      },
+    },
+  );
+
+  expect(capture).toBe(profile);
+  expect(profileCalls).toEqual([
+    {
+      url: "https://cosmos.so/raphaelsalaja",
+      source: "cosmos",
+      signal: undefined,
+    },
+  ]);
+  expect(harvestCalls).toBe(0);
+});
+
+it("retries a profile harvest that returns no identity data", async () => {
+  const failure = captureFromSource(
+    {
+      url: "https://www.instagram.com/nasa/",
+      source: "instagram",
+      sourceId: "profile:nasa",
+    },
+    { captureProfile: async () => null },
+  );
+
+  await expect(failure).rejects.toBeInstanceOf(EmptyHarvestError);
+  await expect(failure).rejects.toThrow("profile harvest returned no data");
+});
 
 it("returns the anonymous pin when the logged-out page has media", async () => {
   const capture = await captureFromSource(base, {
@@ -208,6 +266,21 @@ it("cools the source down when its page is rate limited", async () => {
       { harvest: harvestOf({ ok: false, reason: "rate_limited" }) },
     ),
   ).rejects.toBeInstanceOf(RateLimitedError);
+});
+
+it("names the bot check that blocked a harvest", async () => {
+  await expect(
+    captureFromSource(
+      {
+        url: "https://www.tiktok.com/@scout2015/video/6718335390845095173",
+        source: "tiktok",
+        sourceId: "6718335390845095173",
+      },
+      { harvest: harvestOf({ ok: false, reason: "challenged" }) },
+    ),
+  ).rejects.toThrow(
+    new ChallengedError("TikTok blocked Pond with a bot check"),
+  );
 });
 
 it("terminal-fails a harvest the source page reports as missing", async () => {

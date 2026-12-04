@@ -1,7 +1,7 @@
 .popup {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ds-space-lg);
   width: min(700px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
   padding: 20px;
@@ -9,9 +9,9 @@
 .navigation,
 .options,
 .footer,
-.folderForm {
+.folder-form {
   display: flex;
-  gap: 8px;
+  gap: var(--ds-space-md);
   align-items: center;
   min-width: 0;
 }
@@ -20,7 +20,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--ds-text-small);
   white-space: nowrap;
   opacity: 0.7;
 }
@@ -29,7 +29,7 @@
   min-height: 120px;
   overflow: auto;
   border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-md);
 }
 .entry {
   display: flex;
@@ -37,7 +37,7 @@
   align-items: center;
   width: 100%;
   min-height: 44px;
-  padding: 10px 12px;
+  padding: 10px var(--ds-space-lg);
   font: inherit;
   color: inherit;
   text-align: start;
@@ -59,14 +59,14 @@
 }
 .entry > small,
 .options {
-  font-size: 12px;
+  font-size: var(--ds-text-small);
 }
 .options > span {
   flex: 1;
 }
 .options > label {
   display: flex;
-  gap: 6px;
+  gap: var(--ds-space-sm);
   align-items: center;
 }
 .empty {
@@ -75,9 +75,9 @@
 }
 .filename {
   display: grid;
-  gap: 6px;
+  gap: var(--ds-space-sm);
 }
-.folderForm > :first-child {
+.folder-form > :first-child {
   flex: 1;
 }
 @media (max-width: 600px) {
@@ -86,7 +86,7 @@
   }
   .navigation,
   .options,
-  .folderForm {
+  .folder-form {
     flex-wrap: wrap;
   }
   .navigation > .path {

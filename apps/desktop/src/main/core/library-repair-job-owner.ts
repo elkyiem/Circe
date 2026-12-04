@@ -135,7 +135,7 @@ export function createLibraryRepairJobs(dependencies: {
       if (!record) return null;
       if (record.job.status === "queued" || record.job.status === "running")
         record.controller.abort();
-      // Cancellation requests stop between recoverable units; only settlement is terminal.
+      /** Cancellation requests stop between recoverable units; only settlement is terminal. */
       return structuredClone(record.job);
     },
     get: (id: string): LibraryRepairJob | null => {

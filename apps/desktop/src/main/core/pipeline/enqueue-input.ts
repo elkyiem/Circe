@@ -1,10 +1,11 @@
 import type { ListKind, Source } from "@pond/schema/db";
 import { mergeListKinds } from "@pond/schema/list-kinds";
+import { GITHUB_REPO_PATTERN } from "@pond/schema/sources";
 import type { ImportableCookie } from "../refresh/harvest-window/session";
 import { classifyUrlToSource } from "./extractors";
-import { firstMatch, GITHUB_PATTERNS } from "./extractors/url-patterns";
 import { listKindsFromTrigger } from "./list-kinds";
 import type { EnqueueSeed } from "./seed";
+import type { FollowShortLink } from "./short-links";
 import { sourceIdFromUrl } from "./url";
 
 export interface EnqueueItem {
@@ -23,6 +24,8 @@ export interface EnqueueOptions {
   generationId?: string | null;
   cookies?: Array<ImportableCookie>;
   listKinds?: Array<ListKind>;
+  /** Answers for the network when a short link needs its real address. */
+  followShortLink?: FollowShortLink;
 }
 
 export interface EnqueueCandidate {
@@ -42,10 +45,14 @@ export interface NormalizedEnqueueItems {
 const OPEN_SUBSTACK_POST =
   /^open\.substack\.com\/pub\/([a-z0-9-]+)\/p\/([A-Za-z0-9_-]+)\/?$/i;
 
+/** Twitter's old mobile hosts serve the same posts and profiles. */
+const TWITTER_MOBILE_HOST = /^mobile\.(x\.com|twitter\.com)$/;
+
 export function normalizeUrl(rawUrl: string): string {
   try {
     const url = new URL(rawUrl);
     url.hash = "";
+    url.hostname = url.hostname.replace(TWITTER_MOBILE_HOST, "$1");
     for (const key of Array.from(url.searchParams.keys())) {
       if (
         key.startsWith("utm_") ||
@@ -56,7 +63,7 @@ export function normalizeUrl(rawUrl: string): string {
         url.searchParams.delete(key);
       }
     }
-    const repo = firstMatch(url, GITHUB_PATTERNS)?.[1];
+    const repo = GITHUB_REPO_PATTERN.exec(url.href)?.[1];
     /** GitHub repo names are case-insensitive, so every spelling of a repo lands on one save. */
     if (repo) return `https://github.com/${repo.toLowerCase()}`;
     const shared = OPEN_SUBSTACK_POST.exec(`${url.host}${url.pathname}`);
@@ -76,6 +83,29 @@ export function saveIdentityForUrl(
   if (!source) return null;
   const sourceId = sourceIdFromUrl(source, url);
   return sourceId ? { url, source, sourceId } : null;
+}
+
+/** Identity keys older Libraries may use for the same profile URL. */
+export function legacyProfileIdentities(
+  candidate: Pick<EnqueueCandidate, "url" | "source" | "sourceId">,
+): Array<Pick<EnqueueCandidate, "source" | "sourceId">> {
+  if (!candidate.sourceId.startsWith("profile:")) return [];
+  const legacy: Array<Pick<EnqueueCandidate, "source" | "sourceId">> = [
+    { source: "web", sourceId: candidate.url },
+  ];
+  if (candidate.source === "cosmos") {
+    legacy.push({
+      source: "cosmos",
+      sourceId: candidate.sourceId.slice("profile:".length),
+    });
+  }
+  return legacy.filter(
+    (identity) =>
+      !(
+        identity.source === candidate.source &&
+        identity.sourceId === candidate.sourceId
+      ),
+  );
 }
 
 export function enqueueCandidateKey(

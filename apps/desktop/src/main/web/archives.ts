@@ -38,7 +38,7 @@ export async function zipWebDirectory(directory: string, destination: string) {
       }
     },
   });
-  // Attach before adding entries: yazl can start the first lazy reader immediately.
+  /** Attach before adding entries: yazl can start the first lazy reader immediately. */
   const output = pipeline(
     zip.outputStream,
     cancellation,

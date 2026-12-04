@@ -93,7 +93,7 @@ export function BrowserConnectionForm({
           <>
             <Field.Label
               htmlFor="pairing-code"
-              className={styles.visuallyHidden}
+              className={styles["visually-hidden"]}
             >
               Connection code
             </Field.Label>
@@ -125,7 +125,7 @@ export function BrowserConnectionForm({
         <Reveal visible={busy && !useKey} initial={false}>
           <div role="status" className={styles.progress}>
             <Loader.Spinner />
-            <span className={styles.visuallyHidden}>Connecting…</span>
+            <span className={styles["visually-hidden"]}>Connecting</span>
           </div>
         </Reveal>
         <Reveal visible={Boolean(error)} initial={false}>
@@ -149,7 +149,7 @@ export function BrowserConnectionForm({
           <span id="remember-browser-label">Remember this browser</span>
           <span
             id="remember-browser-description"
-            className={styles.visuallyHidden}
+            className={styles["visually-hidden"]}
           >
             Stay connected for 90 days.
           </span>

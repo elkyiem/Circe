@@ -439,7 +439,7 @@ export async function completeWithTools(
         fixedTokens,
         encode,
       );
-      // Reserve the final step for an answer, including an honest account of missing evidence.
+      /** Reserve the final step for an answer, including an honest account of missing evidence. */
       return stepNumber >= 15
         ? {
             messages: nextMessages,

@@ -49,7 +49,7 @@ export async function writeBundleJsonAsync<T>(
     updatedAt: Date.now(),
     data,
   };
-  // Sidecars belong to an existing Save; never recreate a moved Library or Save.
+  /** Sidecars belong to an existing Save; never recreate a moved Library or Save. */
 
   const tmp = join(dirname(file), `.${basename(file)}.${randomUUID()}.tmp`);
   await writeFile(tmp, JSON.stringify(body, null, 2));

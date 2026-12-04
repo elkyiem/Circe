@@ -153,7 +153,7 @@ function HostLocationDialog({
           <Input.Root>
             <Input.Field
               aria-label="Filter host folders"
-              placeholder="Filter folders…"
+              placeholder="Search…"
               value={filter}
               disabled={!handle}
               onValueChange={(value) => {
@@ -231,7 +231,7 @@ function HostLocationDialog({
             ) : null}
           </div>
           {listing.isFetching ? (
-            <p role="status">Loading host folders…</p>
+            <p role="status">Loading host folders</p>
           ) : null}
           {listing.error || error ? (
             <p role="alert">{error ?? listing.error?.message}</p>
@@ -287,7 +287,7 @@ function HostLocationDialog({
           </div>
           {newFolder !== null ? (
             <form
-              className={styles.folderForm}
+              className={styles["folder-form"]}
               onSubmit={(event) => {
                 event.preventDefault();
                 void createFolder();

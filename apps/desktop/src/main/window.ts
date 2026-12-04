@@ -197,7 +197,7 @@ async function buildLibraryWindow(): Promise<BrowserWindow> {
 
   const win = new BrowserWindow({ ...options, title: app.name });
   win.on("page-title-updated", (event, title) => {
-    // The shared renderer's fallback title must not rename the Circé host window.
+    /** The shared renderer's fallback title must not rename the Circé host window. */
     if (title !== "Pond" || app.name === "Pond") return;
     event.preventDefault();
     win.setTitle(app.name);
@@ -343,16 +343,26 @@ async function buildLibraryWindow(): Promise<BrowserWindow> {
       }
     }
   });
-  if (devUrl) {
-    await win.loadURL(devUrl);
-    if (
-      process.env.POND_OPEN_DEVTOOLS === "1" ||
-      process.env.POND_DEVTOOLS === "1"
-    ) {
-      win.webContents.openDevTools({ mode: "detach" });
+  try {
+    await (devUrl
+      ? win.loadURL(devUrl)
+      : win.loadFile(resolveMainOut("../renderer/index.html")));
+  } catch (error) {
+    /** A reload can replace this load, and then the window still works. */
+    const replaced =
+      error instanceof Error && "code" in error && error.code === "ERR_ABORTED";
+    if (!replaced) {
+      /** Left in place, the broken window would be shown again instead of rebuilt. */
+      if (!win.isDestroyed()) win.destroy();
+      throw error;
     }
-  } else {
-    await win.loadFile(resolveMainOut("../renderer/index.html"));
+  }
+  if (
+    devUrl &&
+    (process.env.POND_OPEN_DEVTOOLS === "1" ||
+      process.env.POND_DEVTOOLS === "1")
+  ) {
+    win.webContents.openDevTools({ mode: "detach" });
   }
 
   void applyPreferredAppIcon(prefs?.window);
@@ -371,6 +381,9 @@ async function ensureMainWindow(): Promise<BrowserWindow> {
   if (openingLibraryWindow) return openingLibraryWindow;
   if (!mainWindowState.current || mainWindowState.current.isDestroyed()) {
     return createWindow();
+  }
+  if (mainWindowState.current.webContents.isCrashed()) {
+    mainWindowState.current.webContents.reload();
   }
   return mainWindowState.current;
 }

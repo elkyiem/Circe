@@ -99,8 +99,10 @@ async function validateReferences(
   root: string,
   files: ReadonlyArray<BackupEntry>,
 ) {
-  // Portable snapshots do not contain SQLite commit receipts. Replaying a copied
-  // journal against a fresh index could undo a successfully committed edit.
+  /**
+   * Portable snapshots do not contain SQLite commit receipts. Replaying a copied
+   * journal against a fresh index could undo a successfully committed edit.
+   */
   const journals = join(root, ".transactions");
   const journalStat = await lstat(journals).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")

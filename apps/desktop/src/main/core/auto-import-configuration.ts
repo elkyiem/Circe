@@ -23,7 +23,7 @@ export function createAutoImportConfiguration(dependencies: {
       const next = await dependencies.normalize({ ...previous, ...patch });
       assertOpen();
       await dependencies.write(next);
-      // A preference committed before quit remains useful at the next launch.
+      /** A preference committed before quit remains useful at the next launch. */
       if (closed) return { ok: true as const, path: next.path };
       try {
         await dependencies.start();

@@ -51,7 +51,7 @@ export function observeReplayLinks(input: {
         try {
           if (element.contentDocument) scan(element.contentDocument);
         } catch {
-          // Cross-origin documents cannot participate in this read-only link bridge.
+          /** Cross-origin documents cannot participate in this read-only link bridge. */
         }
       }
       if (

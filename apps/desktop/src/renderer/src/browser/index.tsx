@@ -16,9 +16,11 @@ import "../styles.css";
 import "../app/boot-shell";
 import styles from "./styles.module.css";
 
-// A visiting browser has no preload bridge to main's log file, so the renderer
-// logger keeps its console transport and drops the IPC one, which would only
-// report "logger isn't initialized" on every call.
+/**
+ * A visiting browser has no preload bridge to main's log file, so the renderer
+ * logger keeps its console transport and drops the IPC one, which would only
+ * report "logger isn't initialized" on every call.
+ */
 log.transports.ipc.level = false;
 
 function BrowserConnectionStatus({
@@ -92,7 +94,7 @@ function BrowserConnection() {
     typeof WebSessionSchema.parse
   > | null>(null);
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("Connecting to Circé…");
+  const [status, setStatus] = useState("Connecting to Circé");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -159,7 +161,7 @@ function BrowserConnection() {
             <Button onClick={() => location.reload()}>Reload</Button>
           </>
         ) : (
-          <p role="status">Connecting to your Library…</p>
+          <p role="status">Connecting to your Library</p>
         )}
       </section>
     );

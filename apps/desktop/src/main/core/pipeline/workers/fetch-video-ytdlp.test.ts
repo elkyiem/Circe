@@ -14,6 +14,8 @@ import type {
 } from "../../refresh/yt-dlp";
 import type { downloadCaptions as downloadCaptionsImpl } from "../../refresh/yt-dlp-captions";
 import { TerminalError, TransientError } from "../extractors/errors";
+import { classifyError, isTerminalTaskError } from "../retry-policy";
+import { skippedAtSizeLimit } from "../video-size-limit";
 import { runFetchVideoYtdlp } from "./fetch-video-ytdlp";
 import type { VideoDownloadSave } from "./fetch-video-ytdlp";
 
@@ -159,6 +161,38 @@ describe("fetch_video_ytdlp download gate", () => {
     expect(prefsSources).toContain("youtube");
   });
 
+  it("settles a video over the size limit as a skip instead of retrying it", async () => {
+    const { runtime, capturedDownloads } = setup(true, videoSave, {
+      video: { ok: false, reason: "oversized", limitMb: 100 },
+    });
+
+    const [run] = await Promise.allSettled([
+      runFetchVideoYtdlp("yt1", {}, undefined, runtime),
+    ]);
+    if (run.status !== "rejected") throw new Error("expected a failure");
+    const { status, lastError } = classifyError(run.reason, {
+      attempts: 0,
+      maxAttempts: 3,
+    });
+    expect(status).toBe("dead");
+    expect(isTerminalTaskError(lastError)).toBe(true);
+    expect(skippedAtSizeLimit(lastError)).toBe(100);
+    expect(capturedDownloads).toEqual([]);
+  });
+
+  it("drops the size limit for a video you ask for", async () => {
+    const { runtime, videoDownloads } = setup(true);
+    await expect(
+      runFetchVideoYtdlp(
+        "yt1",
+        { requested: true, priority: "interactive" },
+        undefined,
+        runtime,
+      ),
+    ).rejects.toThrow("no video produced");
+    expect(videoDownloads).toMatchObject([{ anySize: true }]);
+  });
+
   it("downloads when you request it, even with auto-download off", async () => {
     const { runtime, videoDownloads } = setup(false);
 
@@ -249,10 +283,14 @@ describe("fetch_video_ytdlp requested downloads", () => {
 
     await runFetchVideoYtdlp("yt1", { requested: true }, undefined, runtime);
 
-    const [, patch] = persisted[0] ?? [];
+    const [, patch, opts] = persisted[0] ?? [];
     expect(patch?.fileSize).toBe(
       subtitleSize + video.byteLength + poster.byteLength,
     );
+    /** The video reaches the Library by path, so a long download is never read into memory. */
+    const written = opts?.newFiles?.find((file) => file.kind === "video");
+    expect(written).toMatchObject({ sourcePath: path, size: video.byteLength });
+    expect(written?.bytes).toBeUndefined();
   });
 
   it("stores Instagram platform covers beside their matching carousel videos", async () => {

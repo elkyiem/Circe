@@ -93,7 +93,7 @@ export function createBrowserPreviews(dependencies: {
     if (!entry?.state || !dependencies.isCurrent()) return;
     const previousMuted = entry.state.videoMuted;
     entry.state = { ...entry.state, ...patch, opacity: 1, alwaysOnTop: false };
-    // Mute follows the device's viewer preference, like native previews.
+    /** Mute follows the device's viewer preference, like native previews. */
     if (patch.videoMuted !== undefined && patch.videoMuted !== previousMuted)
       dependencies.setVideoMuted(patch.videoMuted);
     publish(entry);
@@ -105,7 +105,7 @@ export function createBrowserPreviews(dependencies: {
       const windowId = ++nextId;
       const channelName = crypto.randomUUID();
       const address = `/browser-preview.html#${new URLSearchParams({ channel: channelName, windowId: String(windowId) })}`;
-      // Reserve synchronously while the opening click still has browser activation.
+      /** Reserve synchronously while the opening click still has browser activation. */
       const popup = window.open(
         address,
         "_blank",
@@ -174,7 +174,7 @@ export function createBrowserPreviews(dependencies: {
                   }),
                 );
             break;
-          // State and errors flow from the opener to the preview window, so the opener ignores them.
+          /** State and errors flow from the opener to the preview window, so the opener ignores them. */
           case "state":
           case "error":
             break;

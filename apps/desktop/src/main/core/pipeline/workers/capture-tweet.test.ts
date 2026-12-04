@@ -221,6 +221,25 @@ describe("runCaptureTweet for Bluesky", () => {
   });
 });
 
+describe("runCaptureTweet for profiles", () => {
+  it("never renders a post card for a profile capture", async () => {
+    const raw = postRaw();
+    if (!raw.capture) throw new Error("capture missing");
+    raw.capture.extras = { profile: {} };
+    const harness = makePorts(save(raw), {
+      light: { ok: true, png: rendered },
+      dark: { ok: true, png: rendered },
+    });
+
+    await expect(
+      harness.runCaptureTweet("save-1", { force: true }),
+    ).resolves.toMatchObject({ captured: 0 });
+    expect(harness.renders.tweet).toBe(0);
+    expect(harness.tweetShots).toEqual([]);
+    expect(harness.persisted).toEqual([]);
+  });
+});
+
 describe("post card renderer provenance", () => {
   it("records the React renderer without conflating it with xeet", async () => {
     const harness = makePorts(
@@ -448,6 +467,34 @@ describe("isCaptureTweetStale", () => {
       isCaptureTweetStale({
         ...replyRaw(),
         capture: post,
+        captureTweetVersion: 13,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("isCaptureTweetStale for long posts", () => {
+  it("renders a long post again so its card is cut, but leaves short posts", () => {
+    const { replyTo: _, ...post } = replyRaw().capture;
+    const long = { ...post, description: "word ".repeat(400) };
+    expect(
+      isCaptureTweetStale({
+        ...replyRaw(),
+        capture: long,
+        captureTweetVersion: 16,
+      }),
+    ).toBe(true);
+    expect(
+      isCaptureTweetStale({
+        ...replyRaw(),
+        capture: long,
+        captureTweetVersion: 17,
+      }),
+    ).toBe(false);
+    expect(
+      isCaptureTweetStale({
+        ...replyRaw(),
+        capture: { ...post, description: "short" },
         captureTweetVersion: 13,
       }),
     ).toBe(false);

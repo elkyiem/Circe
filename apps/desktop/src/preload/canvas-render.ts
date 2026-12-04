@@ -6,7 +6,7 @@ import type {
   WebCanvasRenderInput,
 } from "../shared/web-canvas-contracts";
 
-// Sandboxed preloads cannot load sibling chunks; these deliberately match the shared contract.
+/** Sandboxed preloads cannot load sibling chunks; these deliberately match the shared contract. */
 const channels = {
   ready: "iris:canvas-render-ready",
   query: "iris:canvas-render-query",

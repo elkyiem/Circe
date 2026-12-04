@@ -407,7 +407,7 @@ export function createBrowserFiles(transport: FileTransport) {
         name === "downloader.pickExportFolder"
       )
         return DEVICE_EXPORT_FOLDER;
-      // Browser downloads are revealed by the browser itself.
+      /** Browser downloads are revealed by the browser itself. */
       if (name === "downloader.reveal") return { ok: false };
       if (name === "downloader.export") {
         const result = z

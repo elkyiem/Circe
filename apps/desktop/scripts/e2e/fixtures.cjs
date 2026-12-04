@@ -1,4 +1,5 @@
 /** Fixtures shared by scenarios that run on both the desktop preload and the browser adapter. */
+const assert = require("node:assert/strict");
 const { mkdtempSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const nodePath = require("node:path");
@@ -58,7 +59,8 @@ async function borrowClipboard() {
   for (const item of await clipboard.read().catch(() => [])) {
     const data = {};
     for (const type of item.types) data[type] = await item.getType(type);
-    saved.push(data);
+    // An item with no readable type (a file promise, say) can't be written back.
+    if (Object.keys(data).length) saved.push(data);
   }
   return {
     async writePng(base64) {
@@ -82,8 +84,38 @@ async function borrowClipboard() {
   };
 }
 
+/** Polls a host query until `accept` returns a value, for work that settles after the call returns. */
+async function eventually(read, accept, label, timeout = 30_000) {
+  const start = Date.now();
+  for (;;) {
+    const value = accept(await read());
+    if (value) return value;
+    if (Date.now() - start > timeout) throw new Error(`Timed out: ${label}`);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
+  }
+}
+
+/** Imports one generated PNG through the transport, the way a picked file arrives. */
+async function importImage(controls, name, seed, extra = {}) {
+  const path = await deviceImage(
+    controls,
+    name,
+    await pngBytes(controls.run, seed),
+  );
+  const imported = await controls.query("saves.importFiles", {
+    paths: [path],
+    ...extra,
+  });
+  assert.equal(imported.ok, true, JSON.stringify(imported));
+  return imported.ids;
+}
+
 module.exports = {
   byCodeUnit,
+  eventually,
+  importImage,
   pngBytes,
   deviceImage,
   folderIdsOf,

@@ -1,5 +1,18 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as pause } from "node:timers/promises";
+
+/** Whether any process in the group is still running rather than already exiting. */
+function groupHasLiveMember(pgid) {
+  const rows = execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
+    encoding: "utf8",
+  });
+  return rows
+    .split("\n")
+    .map((row) => row.trim().split(/\s+/))
+    .some(
+      ([group, state]) => Number(group) === pgid && !state?.startsWith("Z"),
+    );
+}
 
 /** Own the launcher and its descendants until fixture cleanup has finished. */
 export function spawnProcessGroup(command, args, options) {
@@ -15,10 +28,11 @@ export function spawnProcessGroup(command, args, options) {
     try {
       process.kill(-child.pid, value);
     } catch (error) {
-      if (
-        !(error instanceof Error && "code" in error && error.code === "ESRCH")
-      )
-        throw error;
+      const code = error instanceof Error && "code" in error && error.code;
+      if (code === "ESRCH") return;
+      // macOS refuses to signal a group whose last members are already exiting.
+      if (code === "EPERM" && !groupHasLiveMember(child.pid)) return;
+      throw error;
     }
   };
   return {

@@ -141,7 +141,7 @@ export function createTransferJobStore(directory: string) {
         checkpoints.set(copy.key, copy);
       },
     };
-    // Reserve before checkpoint I/O so another retry cannot start the same job.
+    /** Reserve before checkpoint I/O so another retry cannot start the same job. */
     running.set(job.id, context);
     try {
       if (previous) {

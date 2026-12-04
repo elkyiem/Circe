@@ -18,6 +18,7 @@ import { runLibraryTransfer } from "../core/library-transfers";
 import { createTransferJobStore } from "../core/transfer-jobs";
 import { createTransferRetry } from "../core/transfer-retry";
 import { createWebTransfers } from "./transfers";
+import type { SharePageOwner } from "./transfers";
 
 const state = { root: "", finishFailure: false, fail: false };
 let fixtureStore: ReturnType<typeof createTransferJobStore> | undefined;
@@ -50,14 +51,14 @@ const exportPackage = async (
   await writeFile(join(destination, "original.txt"), "package fixture bytes");
   return { exported: 1 };
 };
-const sharePageFolders: Array<string | undefined> = [];
+const sharePageOwners: Array<SharePageOwner> = [];
 /** Like the real export, the page folder is created at the destination, never before it. */
 const exportSharePage = async (
   _ids: ReadonlyArray<string>,
-  folderId: string | undefined,
+  page: SharePageOwner,
   destination: string,
 ) => {
-  sharePageFolders.push(folderId);
+  sharePageOwners.push(page);
   await mkdir(destination);
   await writeFile(join(destination, "index.html"), "<!doctype html>");
   return { exported: 1 };
@@ -91,7 +92,7 @@ const nativeOwner = {
       : request.kind === "export_share_page"
         ? exportSharePage(
             request.ids ?? [],
-            request.folderId,
+            { folderId: request.folderId, savedViewId: request.savedViewId },
             request.destination,
           )
         : request.kind === "export_eagle_package"
@@ -262,18 +263,27 @@ it("rejects a different Library and a replaced export directory without writing 
     readFile(join(foreign, "package", "original # é.txt")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
-it("exports a Folder's Share Page as one browser download", async () => {
-  const { transfers } = await setup();
-  sharePageFolders.length = 0;
-  await expect(
-    transfers.export("export_share_page", ["fixture"], "library", "folder-1"),
-  ).resolves.toMatchObject({
-    ok: true,
-    filename: "Share Page.zip",
-    exported: 1,
-  });
-  expect(sharePageFolders).toEqual(["folder-1"]);
-});
+it.each([
+  ["Folder", { folderId: "folder-1" }],
+  ["Smart Folder", { savedViewId: "view-1" }],
+] as const)(
+  "exports a %s's Share Page as one browser download",
+  async (_kind, page) => {
+    const { transfers } = await setup();
+    sharePageOwners.length = 0;
+    await expect(
+      transfers.export("export_share_page", ["fixture"], "library", page),
+    ).resolves.toMatchObject({
+      ok: true,
+      filename: "Share Page.zip",
+      exported: 1,
+    });
+    expect(sharePageOwners).toEqual([page]);
+    // A retry rebuilds the page from the stored request, so the owner must be kept there too.
+    const [job] = await store().list();
+    expect(job?.request).toMatchObject(page);
+  },
+);
 
 it("returns the native retry rejection for an unknown job without accepting a host path", async () => {
   const { transfers } = await setup();

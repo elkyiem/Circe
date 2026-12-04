@@ -195,9 +195,7 @@ it("disables code controls while connecting and ignores another form submission"
   await renderForm({ onConnect, busy: true }, reported);
   expect(host.querySelector('button[type="submit"]')).toBeNull();
   expect(host.querySelector("form")?.getAttribute("aria-busy")).toBe("true");
-  expect(host.querySelector('[role="status"]')?.textContent).toBe(
-    "Connecting…",
-  );
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Connecting");
   expect(button("Use an access key instead").disabled).toBe(true);
   expect(input("#pairing-code").disabled).toBe(true);
   const checkbox = host.querySelector<HTMLButtonElement>('[role="checkbox"]');

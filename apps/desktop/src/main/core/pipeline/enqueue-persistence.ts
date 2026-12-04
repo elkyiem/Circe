@@ -20,7 +20,7 @@ import {
   DUPLICATE_SOURCE_ID_PATTERN,
 } from "../../lib/duplicate-source-id";
 import { persistSave } from "../persist-save";
-import { enqueueCandidateKey } from "./enqueue-input";
+import { enqueueCandidateKey, legacyProfileIdentities } from "./enqueue-input";
 import type { EnqueueCandidate, EnqueueOptions } from "./enqueue-input";
 import { createPendingTasks } from "./enqueue-scheduling";
 import { seedToInsertColumns } from "./seed";
@@ -32,13 +32,19 @@ export interface EnqueueBundle {
 }
 
 export interface EnqueuePersistence {
-  loadExistingSave(source: Source, sourceId: string): Promise<Save | undefined>;
+  loadExistingSave(
+    source: Source,
+    sourceId: string,
+    url?: string,
+  ): Promise<Save | undefined>;
   /** Indexes Saves another computer wrote to the Library on disk; returns how many it found. */
   indexUnseenLibraryItems(): Promise<number>;
   loadExistingCandidateKeys(
     candidates: ReadonlyArray<EnqueueCandidate>,
   ): Promise<Set<string>>;
+  /** Undefined when another caller saved the same Source identity first. */
   insertBundle(bundle: EnqueueBundle): SyncAction | undefined;
+  /** Returns the actions of the Saves it inserted, leaving out any another caller saved first. */
   insertBundles(
     bundles: Array<EnqueueBundle>,
     groupSize: number,
@@ -56,24 +62,64 @@ function chunk<T>(rows: Array<T>, size: number): Array<Array<T>> {
   return groups;
 }
 
+/** One transaction, so a crash can't leave a half-ingested Save and a lost race leaves no tasks behind. */
+function insertNewBundles(
+  db: Awaited<ReturnType<typeof getDb>>,
+  bundles: Array<EnqueueBundle>,
+): Array<SyncAction> {
+  return db.transaction((tx) => {
+    const inserted = new Set(
+      tx
+        .insert(saves)
+        .values(bundles.map((bundle) => bundle.save))
+        .onConflictDoNothing({ target: [saves.source, saves.sourceId] })
+        .returning({ id: saves.id })
+        .all()
+        .map((row) => row.id),
+    );
+    const won = bundles.filter((bundle) => inserted.has(bundle.action.modelId));
+    if (won.length === 0) return [];
+    tx.insert(tasks)
+      .values(won.flatMap((bundle) => bundle.tasks))
+      .run();
+    return tx
+      .insert(syncActions)
+      .values(won.map((bundle) => bundle.action))
+      .returning()
+      .all();
+  });
+}
+
 export async function openEnqueuePersistence(): Promise<EnqueuePersistence> {
   const db = await getDb();
+  const loadIdentity = async (
+    source: Source,
+    sourceId: string,
+  ): Promise<Save | undefined> => {
+    const existing = await db
+      .select()
+      .from(saves)
+      .where(and(eq(saves.source, source), eq(saves.sourceId, sourceId)));
+    const held = existing[0];
+    if (held && held.deletedAt === null) return held;
+    /** Merge Duplicates may have kept the copy and trashed the Save that holds the Source ID. */
+    const copies = db
+      .select()
+      .from(saves)
+      .where(and(eq(saves.source, source), indexedAsDuplicate))
+      .all()
+      .filter((row) => canonicalSourceId(row.sourceId) === sourceId);
+    return copies.find((row) => row.deletedAt === null) ?? held ?? copies[0];
+  };
   return {
-    async loadExistingSave(source, sourceId) {
-      const existing = await db
-        .select()
-        .from(saves)
-        .where(and(eq(saves.source, source), eq(saves.sourceId, sourceId)));
-      const held = existing[0];
-      if (held && held.deletedAt === null) return held;
-      /** Merge Duplicates may have kept the copy and trashed the Save that holds the Source ID. */
-      const copies = db
-        .select()
-        .from(saves)
-        .where(and(eq(saves.source, source), indexedAsDuplicate))
-        .all()
-        .filter((row) => canonicalSourceId(row.sourceId) === sourceId);
-      return copies.find((row) => row.deletedAt === null) ?? held ?? copies[0];
+    async loadExistingSave(source, sourceId, url) {
+      const exact = await loadIdentity(source, sourceId);
+      if (exact || !url) return exact;
+      for (const legacy of legacyProfileIdentities({ url, source, sourceId })) {
+        const held = await loadIdentity(legacy.source, legacy.sourceId);
+        if (held) return held;
+      }
+      return undefined;
     },
     async indexUnseenLibraryItems() {
       try {
@@ -124,37 +170,61 @@ export async function openEnqueuePersistence(): Promise<EnqueuePersistence> {
           );
         }
       }
+      const profileCandidates = candidates.filter((candidate) =>
+        candidate.sourceId.startsWith("profile:"),
+      );
+      for (const urlChunk of chunk(
+        profileCandidates.map((candidate) => candidate.url),
+        400,
+      )) {
+        if (urlChunk.length === 0) continue;
+        const legacyWebRows = db
+          .select({ sourceId: saves.sourceId })
+          .from(saves)
+          .where(
+            and(eq(saves.source, "web"), inArray(saves.sourceId, urlChunk)),
+          )
+          .all();
+        const legacyUrls = new Set(legacyWebRows.map((row) => row.sourceId));
+        for (const candidate of profileCandidates) {
+          if (legacyUrls.has(candidate.url)) {
+            existingKeys.add(enqueueCandidateKey(candidate));
+          }
+        }
+      }
+      const cosmosHandles = profileCandidates.flatMap((candidate) =>
+        candidate.source === "cosmos"
+          ? [candidate.sourceId.slice("profile:".length)]
+          : [],
+      );
+      for (const idChunk of chunk(cosmosHandles, 400)) {
+        if (idChunk.length === 0) continue;
+        const rows = db
+          .select({ sourceId: saves.sourceId })
+          .from(saves)
+          .where(
+            and(eq(saves.source, "cosmos"), inArray(saves.sourceId, idChunk)),
+          )
+          .all();
+        const legacyIds = new Set(rows.map((row) => row.sourceId));
+        for (const candidate of profileCandidates) {
+          if (
+            candidate.source === "cosmos" &&
+            legacyIds.has(candidate.sourceId.slice("profile:".length))
+          ) {
+            existingKeys.add(enqueueCandidateKey(candidate));
+          }
+        }
+      }
       return existingKeys;
     },
     insertBundle(bundle) {
-      /** Atomic insertion prevents a crash from leaving a half-ingested Save. */
-      return db.transaction((tx) => {
-        tx.insert(saves).values(bundle.save).run();
-        tx.insert(tasks).values(bundle.tasks).run();
-        return tx
-          .insert(syncActions)
-          .values(bundle.action)
-          .returning()
-          .all()[0];
-      });
+      return insertNewBundles(db, [bundle])[0];
     },
     async insertBundles(bundles, groupSize) {
       const insertedActions: Array<SyncAction> = [];
       for (const group of chunk(bundles, groupSize)) {
-        const groupActions = db.transaction((tx) => {
-          tx.insert(saves)
-            .values(group.map((bundle) => bundle.save))
-            .run();
-          tx.insert(tasks)
-            .values(group.flatMap((bundle) => bundle.tasks))
-            .run();
-          return tx
-            .insert(syncActions)
-            .values(group.map((bundle) => bundle.action))
-            .returning()
-            .all();
-        });
-        insertedActions.push(...groupActions);
+        insertedActions.push(...insertNewBundles(db, group));
         await new Promise<void>((resolve) => {
           setImmediate(resolve);
         });
@@ -213,6 +283,7 @@ export function createEnqueueBundle(
       opts.trigger,
       ulid,
       opts.generationId,
+      candidate.url,
     ),
     action: {
       modelName: "save",

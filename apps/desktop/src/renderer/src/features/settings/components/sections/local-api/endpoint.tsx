@@ -27,7 +27,7 @@ export function LocalApiEndpoint() {
           ) : status.isError ? (
             "Couldn’t read the API status."
           ) : status.isPending ? (
-            "Checking the API…"
+            "Checking the API"
           ) : (
             "The Local API is not running."
           )}

@@ -1,18 +1,11 @@
 const assert = require("node:assert/strict");
-const { byCodeUnit, deviceImage, pngBytes, purge } = require("./fixtures.cjs");
-
-/** Polls a host query until `accept` returns a value, for work that settles after the call returns. */
-async function eventually(read, accept, label, timeout = 30_000) {
-  const start = Date.now();
-  for (;;) {
-    const value = accept(await read());
-    if (value) return value;
-    if (Date.now() - start > timeout) throw new Error(`Timed out: ${label}`);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 200);
-    });
-  }
-}
+const {
+  byCodeUnit,
+  deviceImage,
+  eventually,
+  pngBytes,
+  purge,
+} = require("./fixtures.cjs");
 
 async function manualSave(query, title) {
   const created = await query("saves.createManual", {

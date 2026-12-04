@@ -20,7 +20,7 @@ export function followBrowserInterfaceZoom(input: {
       frame = null;
       const focused = document.activeElement;
       if (isHTMLElement(focused) && focused !== document.body) {
-        // Base UI's focused range input is visually hidden; its thumb owns the visible position.
+        /** Base UI's focused range input is visually hidden; its thumb owns the visible position. */
         const control =
           isHTMLTag(focused, "input") && focused.type === "range"
             ? (focused.parentElement ?? focused)

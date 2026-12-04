@@ -264,6 +264,7 @@ export const WEB_QUERY_ACCESS = {
   "saves.restoreAll": "write",
   "saves.retrieve": "read",
   "saves.related": "read",
+  "saves.rediscover": "read",
   "saves.semanticClusters": "read",
   "saves.retryFailed": "write",
   "saves.skipIngest": "write",
@@ -292,6 +293,7 @@ export const WEB_QUERY_ACCESS = {
   "settings.setSourceDownloadsCustom": "write",
   "settings.setVideoDownload": "write",
   "sources.overview": "read",
+  "sources.recent": "read",
   "sources.extensionLastSeen": "read",
   "sources.setSchedule": "write",
   "storage.applyGuardPrefs": "write",
@@ -340,7 +342,7 @@ export const WEB_QUERY_ACCESS = {
   "watches.resolve": "read",
   "watches.setLabel": "write",
   "window.applyPrefs": "write",
-  // Pond 2.8.3.1
+  /** Pond 2.8.3.1 */
   "agent.regenerate": "write",
   "conversion.compressVideos": "write",
   "fish.arrange": "write",

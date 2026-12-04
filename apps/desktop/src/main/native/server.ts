@@ -7,6 +7,7 @@ import { basename, dirname } from "node:path";
 import type { JsonValue } from "@pond/schema/json";
 import type { NativeMessage, NativeResponse } from "@pond/schema/native";
 import log from "electron-log/main.js";
+import { labelWork } from "../lib/main-thread-work";
 import { encodeReplyFrame, tryDecodeFrame } from "./frame";
 import { nativeSocketPath } from "./paths";
 import { liveNativePorts } from "./ports";
@@ -55,7 +56,7 @@ function handleConn(socket: Socket, dispatch: NativeDispatch): void {
       return;
     }
     settled = true;
-    void dispatch(decoded.value).then(
+    void labelWork("native-host", () => dispatch(decoded.value)).then(
       (res) => writeFrame(socket, res),
       (cause: unknown) => {
         log.error("[pond native] handler threw", cause);
@@ -71,7 +72,7 @@ function handleConn(socket: Socket, dispatch: NativeDispatch): void {
 
 function bindPath(server: Server, path: string): void {
   if (stoppingServers.has(server)) return;
-  // An older Unix listener can unlink the replacement between listen and chmod.
+  /** An older Unix listener can unlink the replacement between listen and chmod. */
   const ino = statSync(path, { throwIfNoEntry: false })?.ino ?? 0;
   const existing = listenPaths.get(server);
   if (existing) {

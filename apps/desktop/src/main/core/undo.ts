@@ -44,7 +44,7 @@ export function createUndoHistory(
   let revision = 0;
   let commandTail = Promise.resolve();
   let pending: { kind: "undo" | "redo"; epoch: number } | null = null;
-  // A popped step remains part of the committed history until its write settles.
+  /** A popped step remains part of the committed history until its write settles. */
   function canUndo() {
     return (
       undoStack.length > 0 ||

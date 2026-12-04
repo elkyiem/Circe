@@ -7,13 +7,13 @@
   align-content: safe center;
   justify-content: center;
   justify-items: center;
-  padding: 24px;
+  padding: var(--ds-space-2xl);
   overflow: auto;
   color: var(--ds-gray-12);
   background: var(--ds-background-1);
 }
 .connect input {
-  font-size: 16px;
+  font-size: var(--ds-text-title);
 }
 
 @media (pointer: coarse) {
@@ -25,11 +25,11 @@
 .bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ds-space-md);
   align-items: center;
   min-height: 40px;
-  padding: 4px 12px;
-  font-size: 12px;
+  padding: var(--ds-space-xs) var(--ds-space-lg);
+  font-size: var(--ds-text-small);
   color: var(--ds-gray-12);
   background: var(--ds-gray-2);
   border-bottom: 1px solid var(--ds-gray-4);
@@ -39,7 +39,7 @@
 }
 .bar label {
   display: flex;
-  gap: 8px;
+  gap: var(--ds-space-md);
   align-items: center;
 }
 .bar p {
@@ -76,7 +76,7 @@
 }
 @media (max-width: 700px) {
   .bar {
-    padding: 8px;
+    padding: var(--ds-space-md);
   }
   .bar button,
   .bar select {

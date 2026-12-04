@@ -131,6 +131,23 @@ starting another host. No dev or watch command belongs in E2E verification.
   Mac, waiting for iCloud Drive during a switch, the Fish chat restyle, the
   Pinterest, Threads, LinkedIn, X and GitHub harvest fixes, and HEIC orientation.
   Each has upstream unit tests.
+- Pond 2.8.6.1 additions (upstream v2.8.6 and `main` after it) run as shared
+  scenarios (`e2e/upstream-2-8-6-cases.cjs`): Rediscover from the command menu (a
+  Zotero item keeps its 2024 date added, so it is old enough; the other older Saves
+  are marked as shown, so the pick is that Save on any Library; Show Another then
+  says there is nothing else or goes back to the one shown longest ago), a Share
+  Page exported from a Smart Folder takes the Smart Folder's name (zip download in
+  the browser, folder on desktop), and Select Multiple in the Save inspector stages
+  two Folders and assigns them in one step. The Sources watch scenario also checks
+  the Recent Saves column (`sources.recent`) newest first. The web host now passes
+  a Smart Folder's `savedViewId` to the Share Page export, which it dropped before.
+  A cancelled video frame sample is never recorded as a file ffmpeg can't read.
+  Not covered end to end: private Pinterest boards through an Account, TikTok photo
+  posts and collections, rate-governor pacing, ingest recovery and repair of
+  half-finished Saves, profile identity cards, post cards rendered in a worker
+  process, the exit watchdog, MCP processes on update, and the slider restyle.
+  These need provider accounts, crashes or native quit paths; each has upstream
+  unit tests.
 - Backlog scenarios (`e2e/backlog-cases.cjs`) cover host queries that had no
   shared assertion: folder batch create, create with Saves, summaries, filing one
   Save into two Folders, batch rename, move to the top level and color; converting

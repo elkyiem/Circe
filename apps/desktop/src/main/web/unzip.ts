@@ -109,7 +109,7 @@ export async function unzipWebDirectory(
   let written = 0;
   let entries = 0;
   try {
-    // Never remove or merge a pre-existing destination when an archive fails.
+    /** Never remove or merge a pre-existing destination when an archive fails. */
     await mkdir(directory, { mode: 0o700 });
     created = true;
     let entry = await nextEntry(zip, controller.signal);

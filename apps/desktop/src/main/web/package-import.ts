@@ -130,7 +130,7 @@ export function createWebPackageImports(options: {
     return true;
   }
   async function complete(request: TransferRequest, expected: string) {
-    // The native job must be Completed before removing its retry source.
+    /** The native job must be Completed before removing its retry source. */
     try {
       const directory = await owned(request, expected);
       if (directory) await rm(directory.path, { recursive: true });

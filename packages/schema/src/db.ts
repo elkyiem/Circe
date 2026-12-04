@@ -53,12 +53,12 @@ export type SaveStatus = (typeof SAVE_STATUSES)[number];
 export const OPS = [
   "harvest_metadata",
   "capture_tweet",
+  "fetch_avatar",
   "render_text_cover",
   "fetch_blobs",
   "archive_page",
   "fetch_video_ytdlp",
   "ensure_poster",
-  "fetch_avatar",
   "finalize",
 ] as const;
 export type Op = (typeof OPS)[number];
@@ -143,7 +143,7 @@ export interface ImageCrop {
 /**
  * Source ids removed on purpose.
  * Automatic fetching treats these as already known; Fetch Older Saves does not.
- * `incomplete` marks a Save that never finished ingest, so a sync holding a Seed for it may import it again.
+ * `incomplete` marks a Save deleted before it held a Capture, so a sync holding a Seed for it may import it again.
  */
 export const deletedSourceIds = sqliteTable(
   "deleted_source_ids",

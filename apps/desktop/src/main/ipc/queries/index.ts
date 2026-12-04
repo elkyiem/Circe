@@ -11,6 +11,7 @@ import {
 import { combineImagesWindowOwnsSender } from "../../core/combine-images-window";
 import { libraryAccess } from "../../core/library-access";
 import { currentLibraryId } from "../../core/prefs-scope";
+import { labelWork } from "../../lib/main-thread-work";
 import { agentControlOperations } from "../agent-controls";
 import { safeHandle } from "../helpers";
 import { accountsQueries } from "./accounts";
@@ -132,7 +133,9 @@ export function registerQueryHandler(): void {
     if (!handler) throw new Error(`unknown query: ${name}`);
     const startedAt = performance.now();
     try {
-      return await libraryAccess.run(async () => handler(raw, event));
+      return await libraryAccess.run(async () =>
+        labelWork(`query:${parsedName.data}`, () => handler(raw, event)),
+      );
     } catch (error) {
       log.error("[pond ipc] query failed", name, error);
       throw error;

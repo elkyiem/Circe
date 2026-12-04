@@ -2,6 +2,7 @@ import { OPS } from "@pond/schema/db";
 import type { Op, Save, Source } from "@pond/schema/db";
 import { walkCaptureMedia } from "@pond/schema/raw";
 import type { RawJson } from "@pond/schema/raw";
+import { profileHandleFromUrl } from "@pond/schema/sources";
 import { rendersPostCard } from "@shared/save-file-names";
 
 const UNIVERSAL_SPEC: ReadonlyArray<Op> = OPS;
@@ -23,13 +24,14 @@ export function maxAttemptsFor(op: Op): number {
   return MAX_ATTEMPTS[op];
 }
 
-export function planOps(source: Source): ReadonlyArray<Op> {
+export function planOps(source: Source, url?: string): ReadonlyArray<Op> {
   if (source === "local") {
     return [];
   }
   if (source === "web") {
     return [
       "harvest_metadata",
+      "fetch_avatar",
       "render_text_cover",
       "fetch_blobs",
       "archive_page",
@@ -45,8 +47,11 @@ export function planOps(source: Source): ReadonlyArray<Op> {
     );
   }
   if (rendersPostCard(source)) {
+    const profile = url ? profileHandleFromUrl(source, url) !== null : false;
     return UNIVERSAL_SPEC.filter(
-      (op) => op !== "archive_page" && op !== "render_text_cover",
+      (op) =>
+        op !== "archive_page" &&
+        (profile ? op !== "capture_tweet" : op !== "render_text_cover"),
     );
   }
   return UNIVERSAL_SPEC.filter(
@@ -221,6 +226,19 @@ export const CAPTURE_EXPECTATIONS = {
   },
   local: { required: [], recommended: [] },
 } satisfies Record<Source, CaptureExpectation>;
+
+/** A post whose media are all images has no duration to wait for. */
+export function requiredCaptureFields(
+  save: Pick<Save, "source" | "rawJson">,
+): ReadonlyArray<CaptureField> {
+  const { required }: CaptureExpectation = CAPTURE_EXPECTATIONS[save.source];
+  const photosOnly =
+    walkCaptureMedia(save.rawJson?.capture).length > 0 &&
+    countCaptureVideos(save.rawJson) === 0;
+  return photosOnly
+    ? required.filter((field) => field !== "capture.duration")
+    : required;
+}
 
 /** yt-dlp has no extractor for these Sources, so their videos come from the links the harvest put in the Capture. */
 const CAPTURED_VIDEO_SOURCES: ReadonlySet<Source> = new Set(["threads"]);

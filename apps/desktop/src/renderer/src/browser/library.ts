@@ -95,7 +95,7 @@ export function createBrowserLibrary(
     if (state.ok && (state.restarting || state.reloading)) {
       window.dispatchEvent(
         new CustomEvent("iris-connection", {
-          detail: "Opening the Library · reconnecting to the host…",
+          detail: "Opening the Library · reconnecting to the host",
         }),
       );
       if (state.restarting)

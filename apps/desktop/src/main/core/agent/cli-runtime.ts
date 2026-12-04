@@ -13,7 +13,11 @@ import { delimiter, join, resolve } from "node:path";
 import which from "which";
 import { z } from "zod";
 import type { OkResult } from "../../../shared/query-contracts-shared";
-import { killProcessTree, trackChildProcess } from "../../lib/process-tree";
+import {
+  killProcessTree,
+  ownProcessGroup,
+  trackChildProcess,
+} from "../../lib/process-tree";
 
 export type CliProvider = "codex" | "claude-code";
 
@@ -150,6 +154,7 @@ const CODEX_BASE_INSTRUCTIONS =
 
 let bundledCodexCatalog: z.infer<typeof codexCatalogSchema> | undefined;
 
+/** Safe mode rather than bare mode, which reads neither the subscription sign-in nor the keychain. */
 const CLAUDE_ISOLATION_ARGS = [
   "--no-session-persistence",
   "--safe-mode",
@@ -401,7 +406,7 @@ export async function runCli(input: {
       shell: false,
       windowsVerbatimArguments: shim.file !== executable,
       windowsHide: true,
-      detached: process.platform !== "win32",
+      detached: ownProcessGroup(),
       stdio: ["pipe", "pipe", "pipe"],
     });
     trackChildProcess(child);
@@ -413,8 +418,7 @@ export async function runCli(input: {
     const kill = (signal: NodeJS.Signals) => {
       if (!child.pid) return;
       try {
-        if (process.platform !== "win32") process.kill(-child.pid, signal);
-        else killProcessTree(child, signal);
+        killProcessTree(child, signal);
       } catch {
         /* The process group may already have exited. */
       }

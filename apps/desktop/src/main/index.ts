@@ -9,6 +9,8 @@ import { IPC } from "../shared/constants";
 import type { RecentMenuEntry } from "../shared/constants";
 import type { ShortcutId } from "../shared/shortcuts";
 import { fishMcp } from "./core/agent/fish-mcp/live";
+import { endMcpProcesses } from "./core/agent/mcp-processes";
+import { createMcpSessionData } from "./core/agent/mcp-session-data";
 import { shutdownAutoImport, startAutoImport } from "./core/auto-import";
 import { captures } from "./core/captures";
 import {
@@ -28,6 +30,7 @@ import { stopLibraryTransfers } from "./core/library-transfers";
 import { startMachinePace } from "./core/machine-pace";
 import { flushGovernor } from "./core/pipeline/rate-governor";
 import {
+  releaseReconcilerForQuit,
   resumeReconcilerAfterSuspend,
   startReconciler,
   suspendReconciler,
@@ -41,6 +44,7 @@ import {
   restoreInterruptedScreenshotThemes,
 } from "./core/refresh/harvest-window";
 import { disposeRenderCardWindow } from "./core/render-card";
+import { disposePostRenderHost } from "./core/render-post";
 import {
   startStorageWatcher,
   stopStorageWatcher,
@@ -79,6 +83,7 @@ import {
 import { ensureIngestToken } from "./keychain";
 import { broadcast } from "./lib/broadcast";
 import { applyChromiumMemoryLimits } from "./lib/chromium-memory";
+import { armExitWatchdog } from "./lib/exit-watchdog";
 import { rotateBundleBackups } from "./lib/library-config";
 import { LibraryMetadataError } from "./lib/library-id";
 import { readLibraryPointer } from "./lib/library-pointer";
@@ -149,7 +154,7 @@ const webHostRequested =
   (process.env.CIRCE_WEB ?? process.env.IRIS_WEB) === "1";
 app.setName(webHostRequested ? "Circé" : "Pond");
 if (webHostRequested) {
-  // Chromium's HTTP header bridge cannot carry the accented display name.
+  /** Chromium's HTTP header bridge cannot carry the accented display name. */
   app.userAgentFallback = app.userAgentFallback.replace("Circé", "Circe");
 }
 disableMenuActionImages();
@@ -200,6 +205,12 @@ log.info("[pond] main starting", {
 const wantsMcp = process.argv.includes("--mcp");
 /** Each MCP client spawns its own headless process, and none of them ever opens a window, so none needs a GPU process. */
 if (wantsMcp) {
+  const sessionData = createMcpSessionData({
+    userData: app.getPath("userData"),
+    appSessionData: app.getPath("sessionData"),
+  });
+  app.setPath("sessionData", sessionData.path);
+  process.once("exit", sessionData.remove);
   app.disableHardwareAcceleration();
   app.dock?.hide();
 }
@@ -238,6 +249,15 @@ void singleInstanceLock.then((acquired) => {
     log.warn("[pond] another Pond instance holds the lock; quitting");
     app.quit();
     return;
+  }
+  if (!wantsMcp) {
+    /** Linux updates install inside `quit` listeners and may wait for a password, so the deadline starts after the last one. */
+    app.once("quit", () =>
+      process.nextTick(armExitWatchdog, {
+        onError: (error: Error) =>
+          log.warn("[pond] exit watchdog failed to start", error),
+      }),
+    );
   }
   const protocolMode = protocolRegistration({
     platform: process.platform,
@@ -332,12 +352,6 @@ void app
           });
         });
       }
-      await ensureIngestToken().catch((cause: unknown) =>
-        log.error(
-          "[pond] ingest token init failed; MCP starts without one",
-          cause,
-        ),
-      );
       try {
         const { startPondMcp } = await import("./core/agent/mcp");
         await startPondMcp();
@@ -403,6 +417,7 @@ void app
     }
     closeMissingLibraryWindow();
     launched = true;
+    app.on("activate", () => void handleActivate());
     flushDroppedFiles();
     watchMainThreadStalls();
 
@@ -419,14 +434,14 @@ void app
       markSaveLinksReady();
     }
 
-    app.on("activate", () => void handleActivate());
-
     void postLaunchInit().catch((cause: unknown) =>
       log.error("[pond] post-launch init failed", cause),
     );
   })
   .catch((cause: unknown) => {
     log.error("[pond] launch failed", cause);
+    /** Without a window, this process would only hold the lock that stops Pond from opening again. */
+    if (!launched) app.quit();
   });
 
 async function openActiveLibrary(): Promise<PondPaths | null> {
@@ -660,6 +675,9 @@ if (process.platform === "win32") {
   app.on("browser-window-created", (_event, win) => {
     win.once("session-end", () => {
       beginQuit();
+      void releaseReconcilerForQuit().catch((cause: unknown) =>
+        log.warn("[pond] queue release failed", cause),
+      );
       killTrackedProcessTrees();
       try {
         flushGovernor();
@@ -702,6 +720,11 @@ async function shutdownForQuit(): Promise<void> {
     log.warn("[pond] auto import shutdown failed", error);
   }
   try {
+    await releaseReconcilerForQuit();
+  } catch (error) {
+    log.warn("[pond] queue release failed", error);
+  }
+  try {
     await flushTagsDump();
   } catch (error) {
     log.warn("[pond] tags.json flush failed", error);
@@ -727,6 +750,7 @@ async function shutdownForQuit(): Promise<void> {
     log.warn("[pond] render-card window dispose failed", error);
   }
   disposeQueueWorkerHost();
+  disposePostRenderHost();
   killTrackedProcessTrees();
   closePreviewWindows();
   closeCombineImagesWindow();
@@ -763,6 +787,20 @@ async function shutdownForQuit(): Promise<void> {
     await withDeadline(fishMcp.closeAll(), SERVER_CLOSE_MS);
   } catch (error) {
     log.warn("[pond] fish MCP close failed", error);
+  }
+  /** ShipIt cancels the install while any copy of Pond runs, so this goes last to leave MCP clients little time to start another. */
+  /** Circé runs sandboxed and never loads the updater. */
+  if (
+    process.platform === "darwin" &&
+    !process.env.POND_SANDBOX &&
+    (await import("./updater")).updateInstallsOnQuit()
+  ) {
+    try {
+      const ended = await endMcpProcesses(process.execPath);
+      log.info("[pond] ended MCP processes for the update", ended);
+    } catch (error) {
+      log.warn("[pond] ending MCP processes failed", error);
+    }
   }
 }
 

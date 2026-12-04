@@ -1,16 +1,27 @@
 import { rm } from "node:fs/promises";
 import { saves, tasks } from "@pond/schema/db";
 import type { Source } from "@pond/schema/db";
-import { and, eq, inArray, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, or } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { getDb } from "../../db";
 import { saveFile } from "../../paths";
+import { withMutationScope } from "../executor";
 import { persistSave } from "../persist-save";
 import { resetTasksForSave } from "../pipeline/enqueue";
-import { createPendingTasks } from "../pipeline/enqueue-scheduling";
-import { withInteractivePriority } from "../pipeline/priority";
+import {
+  createPendingTasks,
+  releaseRunningTasks,
+} from "../pipeline/enqueue-scheduling";
+import {
+  INTERACTIVE_PRIORITY,
+  keepRepairCounts,
+  withInteractivePriority,
+} from "../pipeline/priority";
 import type { TaskPayload } from "../pipeline/priority";
-import { createQueueGeneration } from "../pipeline/queue-generations";
+import {
+  createQueueGeneration,
+  releaseQueueGeneration,
+} from "../pipeline/queue-generations";
 import { kickReconciler } from "../pipeline/reconciler-client";
 
 export type RefreshOutcome =
@@ -32,17 +43,35 @@ export async function refreshSave(
   saveId: string,
   opts: RefreshSaveOptions = {},
 ): Promise<RefreshOutcome> {
+  const outcome = await withMutationScope(() => requeueSave(saveId, opts));
+  if (outcome.ok) kickReconciler();
+  return outcome;
+}
+
+async function requeueSave(
+  saveId: string,
+  opts: RefreshSaveOptions,
+): Promise<RefreshOutcome> {
   const db = await getDb();
   const rows = await db.select().from(saves).where(eq(saves.id, saveId));
   const current = rows[0];
   if (!current) return { ok: false, reason: "not_found" };
   if (!current.url) return { ok: false, reason: "no_url" };
+  let generationId: string | null = null;
   try {
-    const generationId = await createQueueGeneration({
+    generationId = await createQueueGeneration({
       kind: "refresh",
       source: current.source,
       scope: { saveIds: [saveId], overwrite: opts.overwrite === true },
     });
+    const payloads = new Map(
+      db
+        .select({ op: tasks.op, payload: tasks.payload })
+        .from(tasks)
+        .where(eq(tasks.saveId, saveId))
+        .all()
+        .map((row) => [row.op, row.payload]),
+    );
     if (opts.overwrite) {
       const existing = current.files ?? [];
       await Promise.all(
@@ -57,7 +86,9 @@ export async function refreshSave(
 
       db.update(tasks)
         .set({
-          payload: withInteractivePriority({ force: true }),
+          payload: withInteractivePriority(
+            keepRepairCounts(payloads.get("harvest_metadata"), { force: true }),
+          ),
           source: current.source,
           updatedAt: new Date(),
         })
@@ -77,13 +108,15 @@ export async function refreshSave(
         },
         { actorReason: "user:refresh-overwrite" },
       );
-      kickReconciler();
       return { ok: true, method: "pipeline-reset" };
     }
 
     const now = new Date();
-    const harvestPayload =
-      opts.harvestPayload ?? withInteractivePriority({ force: true });
+    releaseRunningTasks(db, saveId, now);
+    const harvestPayload = keepRepairCounts(
+      payloads.get("harvest_metadata"),
+      opts.harvestPayload ?? { force: true, priority: INTERACTIVE_PRIORITY },
+    );
     const harvestSource = opts.harvestSource ?? current.source;
     const harvest = db
       .update(tasks)
@@ -118,7 +151,9 @@ export async function refreshSave(
           eq(tasks.saveId, saveId),
           ne(tasks.op, "harvest_metadata"),
           or(
-            inArray(tasks.op, ["fetch_blobs", "ensure_poster"]),
+            inArray(tasks.op, ["fetch_blobs", "ensure_poster", "fetch_avatar"]),
+            /** An optional video that failed is done too, and keeps its error. */
+            and(eq(tasks.op, "fetch_video_ytdlp"), isNotNull(tasks.lastError)),
             ne(tasks.status, "done"),
           ),
         ),
@@ -128,9 +163,16 @@ export async function refreshSave(
      * A finished card can still be the previous save's picture. Render this
      * save's card again from the capture already stored with it.
      */
+    const cardOp =
+      current.sourceId.startsWith("profile:") ||
+      current.rawJson?.capture?.extras?.profile
+        ? "render_text_cover"
+        : "capture_tweet";
     db.update(tasks)
       .set({
-        payload: withInteractivePriority({ force: true }),
+        payload: withInteractivePriority(
+          keepRepairCounts(payloads.get(cardOp), { force: true }),
+        ),
         status: "pending",
         attempts: 0,
         generationId,
@@ -138,7 +180,7 @@ export async function refreshSave(
         nextRunAt: now,
         updatedAt: now,
       })
-      .where(and(eq(tasks.saveId, saveId), eq(tasks.op, "capture_tweet")))
+      .where(and(eq(tasks.saveId, saveId), eq(tasks.op, cardOp)))
       .run();
 
     /** Tasks live only in the local index, so Saves read back from the library folder have no task rows. */
@@ -157,6 +199,7 @@ export async function refreshSave(
       "user:refresh",
       undefined,
       generationId,
+      current.url,
     )
       .filter((row) => !existingOps.has(row.op))
       .map((row) =>
@@ -182,11 +225,12 @@ export async function refreshSave(
       },
       { actorReason: "user:refresh" },
     );
-    kickReconciler();
     return { ok: true, method: "metadata" };
   } catch (error) {
     log.error("[pond refresh] reset failed", saveId, error);
     return { ok: false, reason: "internal_error" };
+  } finally {
+    if (generationId) releaseQueueGeneration(generationId);
   }
 }
 

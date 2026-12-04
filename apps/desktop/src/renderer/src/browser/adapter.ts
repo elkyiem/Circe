@@ -268,7 +268,7 @@ export async function installBrowserAdapter(
         preferences.read(),
         visiting.notifications,
       );
-    // A visiting browser cannot detect native MCP clients on its device.
+    /** A visiting browser cannot detect native MCP clients on its device. */
     else if (name === "agent.mcpClients") result = { clients: [] };
     else if (name === "settings.setPrefs") {
       const patch = z
@@ -313,11 +313,11 @@ export async function installBrowserAdapter(
   const api: PondApi = {
     /** The visiting device's own language formats dates and numbers, as the desktop uses its system locale. */
     systemLocale: navigator.language || undefined,
-    // React Scan is a desktop developer menu; the browser has no such menu to toggle it.
+    /** React Scan is a desktop developer menu; the browser has no such menu to toggle it. */
     onReactScanToggle: () => () => {},
-    // Trackpad haptics come from the Mac's Force Touch hardware; a browser cannot drive them.
+    /** Trackpad haptics come from the Mac's Force Touch hardware; a browser cannot drive them. */
     performHaptic: () => {},
-    // Chromium's decoded-image cache is not reachable from a page; the browser evicts it itself.
+    /** Chromium's decoded-image cache is not reachable from a page; the browser evicts it itself. */
     releaseDecodedImages: () => {},
     onNotifications: (callback) => onEvent("notifications", callback),
     onLibrarySwitch: (callback) => onEvent("library-switch", callback),
@@ -362,7 +362,7 @@ export async function installBrowserAdapter(
     openCombineImagesWindow: async (input) => {
       openBrowserCombine(input);
     },
-    // The ring over other apps belongs to the host's screen; Settings hides it here.
+    /** The ring over other apps belongs to the host's screen; Settings hides it here. */
     openFileRing: async () => {},
     tx: async (transaction) => {
       await webRequest(
@@ -497,7 +497,7 @@ export async function installBrowserAdapter(
     onSyncStatus: (callback) => onEvent("source-sync", callback),
     onStorageStatus: (callback) => onEvent("storage", callback),
     onUpdateNotice: (callback) => onEvent("update", callback),
-    // Visibility and focus come from this device; browsers expose no thermal API.
+    /** Visibility and focus come from this device; browsers expose no thermal API. */
     machinePace: async () => ({ thermal: "unknown", onBattery: false }),
     onMachinePace: noNativeEvents,
     onArchiveNavigate: noNativeEvents,
@@ -532,7 +532,7 @@ export async function installBrowserAdapter(
   });
   let connected = false;
   events.addEventListener("ready", () => {
-    // Refresh the pool after a gap rather than silently losing host mutations.
+    /** Refresh the pool after a gap rather than silently losing host mutations. */
     if (connected) location.reload();
     connected = true;
     window.dispatchEvent(
@@ -550,7 +550,7 @@ export async function installBrowserAdapter(
   events.onerror = () => {
     window.dispatchEvent(
       new CustomEvent("iris-connection", {
-        detail: "Host disconnected · reconnecting…",
+        detail: "Host disconnected · reconnecting",
       }),
     );
     void visiting
@@ -569,7 +569,7 @@ export async function installBrowserAdapter(
   };
   window.addEventListener("pagehide", () => events.close(), { once: true });
   window.addEventListener("pageshow", (event) => {
-    // A restored page has a closed stream and can refer to a previous host or Library.
+    /** A restored page has a closed stream and can refer to a previous host or Library. */
     if (event.persisted) location.reload();
   });
 }

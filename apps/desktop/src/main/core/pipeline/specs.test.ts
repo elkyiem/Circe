@@ -7,6 +7,7 @@ import {
   countCaptureVideos,
   expectedVideoDownloads,
   planOps,
+  requiredCaptureFields,
   resolveYtDlpTarget,
 } from "./specs";
 
@@ -23,6 +24,29 @@ describe("planOps", () => {
     expect(ops).not.toContain("archive_page");
     expect(planOps("twitter")).toEqual(ops);
     expect(planOps("bluesky")).toEqual(ops);
+  });
+
+  it("fetches the avatar before rendering a card so the render reads it from disk", () => {
+    for (const plan of [
+      planOps("web", "https://example.com/page"),
+      planOps("github", "https://github.com/raphaelsalaja"),
+      planOps("twitter", "https://x.com/vercel"),
+    ]) {
+      expect(plan.indexOf("fetch_avatar")).toBeGreaterThanOrEqual(0);
+      expect(plan.indexOf("fetch_avatar")).toBeLessThan(
+        plan.indexOf("render_text_cover"),
+      );
+    }
+  });
+
+  it("renders identity cards instead of post cards for profile URLs", () => {
+    const ops = planOps("twitter", "https://x.com/vercel");
+    expect(ops).not.toContain("capture_tweet");
+    expect(ops).toContain("render_text_cover");
+    expect(ops).not.toContain("archive_page");
+    expect(planOps("bluesky", "https://bsky.app/profile/vercel.com")).toEqual(
+      ops,
+    );
   });
 });
 
@@ -97,5 +121,21 @@ describe("source download capabilities", () => {
       const { video } = descriptorFor(source).downloads;
       expect(video === undefined || video.path === "direct").toBe(true);
     }
+  });
+});
+
+function requiredForTiktok(type: "image" | "video") {
+  return requiredCaptureFields({
+    source: "tiktok",
+    rawJson: storedRawJson({
+      capture: { media: [{ type, url: "https://p16.tiktokcdn.com/1" }] },
+    }),
+  });
+}
+
+describe("requiredCaptureFields", () => {
+  it("expects a duration from TikTok videos but not photo posts", () => {
+    expect(requiredForTiktok("video")).toEqual(["author", "capture.duration"]);
+    expect(requiredForTiktok("image")).toEqual(["author"]);
   });
 });

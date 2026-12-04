@@ -60,7 +60,7 @@ export function createCanvasClient<Result>(
       }
       return result;
     } catch (error) {
-      // A failed transport can have committed on the host. Require a fresh read either way.
+      /** A failed transport can have committed on the host. Require a fresh read either way. */
       if (id) versions.delete(id);
       throw error;
     }

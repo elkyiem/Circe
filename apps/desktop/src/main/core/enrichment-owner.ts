@@ -325,7 +325,7 @@ async function command(
   const id = ++sequence;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      // Retain admission until the owner settles the timed-out work.
+      /** Retain admission until the owner settles the timed-out work. */
       reject(
         new Error(
           "Enrichment request timed out. Check processing status and retry.",

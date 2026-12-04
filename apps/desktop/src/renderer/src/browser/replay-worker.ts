@@ -92,7 +92,7 @@ class PinnedCollections extends SWCollections {
       throw new Error(
         "This archive's stored source changed. Reopen the archive.",
       );
-    // The complete IndexedDB configuration is untrusted, including executable policy.
+    /** The complete IndexedDB configuration is untrusted, including executable policy. */
     return {
       dbname: `db:${pin.collection}`,
       sourceUrl: pin.source,
@@ -115,7 +115,7 @@ class PinnedCollections extends SWCollections {
     if (input.name !== pin.collection)
       throw new Error("Unknown archive collection.");
     return new Collection(
-      // Reload omits type here; _initStore already checked the actual persisted type.
+      /** Reload omits type here; _initStore already checked the actual persisted type. */
       {
         ...input,
         config: this.validate(input.type ?? "archive", input.config),
@@ -191,8 +191,10 @@ class PinnedCollections extends SWCollections {
       incoming.data.file.newFullImport
     )
       return;
-    // The installed supported hook reads data and source; force idempotence before
-    // its existing-collection branch can delete a collection supplied by a caller.
+    /**
+     * The installed supported hook reads data and source; force idempotence before
+     * its existing-collection branch can delete a collection supplied by a caller.
+     */
     const data = {
       msg_type: "addColl",
       name: pin.collection,

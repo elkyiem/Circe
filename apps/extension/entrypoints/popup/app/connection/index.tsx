@@ -143,7 +143,7 @@ export function ConnectionPanel({ onBack }: { onBack: () => void }) {
               separate connection credential stays in the extension.
             </p>
             <Button type="submit" variant="primary" disabled={busy}>
-              {busy ? "Connecting…" : "Connect Circé"}
+              {busy ? "Connecting" : "Connect Circé"}
             </Button>
           </form>
         )}

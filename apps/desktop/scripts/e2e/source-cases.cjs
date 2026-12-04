@@ -16,6 +16,7 @@ exports.sourceCases = [
       "rules.activity",
       "rules.delete",
       "sources.overview",
+      "sources.recent",
       "sync.history",
       "saves.list",
       "saves.bulkEdit",
@@ -171,6 +172,17 @@ exports.sourceCases = [
         assert.equal(
           (await query("sources.overview", { id: watch.id })).saves,
           2,
+        );
+        // The Sources table's Recent Saves column lists this Watch's Saves, newest first.
+        const newestFirst = (await rows())
+          .toSorted(
+            (a, b) =>
+              b.savedAt - a.savedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+          )
+          .map((save) => save.id);
+        assert.deepEqual(
+          await query("sources.recent", { id: watch.id }),
+          newestFirst,
         );
         const history = await query("sync.history", {
           source: "web",

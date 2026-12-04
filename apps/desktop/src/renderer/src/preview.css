@@ -106,7 +106,7 @@ body {
   position: fixed;
   inset: auto 16px 90px;
   z-index: 30;
-  padding: 12px;
+  padding: var(--ds-space-lg);
   color: var(--ds-gray-12);
   background: var(--ds-gray-2);
   border-radius: var(--ds-radius-md);

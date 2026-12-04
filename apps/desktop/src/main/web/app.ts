@@ -233,7 +233,7 @@ export function createWebApp(host: WebHost) {
             c.req.header("sec-fetch-site") ?? "",
           )))
     ) {
-      // Only disposable public fixture bytes have a host-only loopback path.
+      /** Only disposable public fixture bytes have a host-only loopback path. */
       if (
         host.fixtureAsset &&
         c.req.path.startsWith("/_fixtures/") &&
@@ -349,9 +349,9 @@ export function createWebApp(host: WebHost) {
       fixtures: Boolean(host.fixture),
     });
   });
-  // Liveness contains no Library information or credentials and obeys exact-origin checks.
+  /** Liveness contains no Library information or credentials and obeys exact-origin checks. */
   app.get("/web/ready", (c) => c.json({ instance }));
-  // Revoking the presented cookie needs no Library paths, including during shutdown.
+  /** Revoking the presented cookie needs no Library paths, including during shutdown. */
   app.delete("/web/session", async (c) => {
     if (sessions.isClosed())
       return c.json(

@@ -17,7 +17,7 @@ export default defineContentScript({
       if (event.source !== window || event.origin !== location.origin) return;
       const message = ConnectSourceMessage.safeParse(event.data);
       if (!message.success) return;
-      // The background also checks the sender against the privately paired host.
+      /** The background also checks the sender against the privately paired host. */
       void sendMessage("irisConnectSource", {
         source: message.data.source,
       }).catch(ignoreOrphaned);

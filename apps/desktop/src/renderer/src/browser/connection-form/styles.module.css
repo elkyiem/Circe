@@ -8,15 +8,14 @@
 }
 .header {
   display: flex;
-  gap: 12px;
+  gap: var(--ds-space-lg);
   align-items: center;
 }
 .header h1 {
   font-size: var(--ds-text-xl);
   font-weight: var(--ds-weight-xl);
-  letter-spacing: -0.02em;
 }
-.visuallyHidden {
+.visually-hidden {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -36,7 +35,7 @@
   color: var(--ds-gray-10);
 }
 .field {
-  gap: 12px;
+  gap: var(--ds-space-lg);
   inline-size: 100%;
   min-inline-size: 0;
 }

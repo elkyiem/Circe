@@ -1,6 +1,6 @@
 .root {
   display: flex;
-  gap: 8px;
+  gap: var(--ds-space-md);
   align-items: center;
   min-inline-size: 0;
 }

@@ -56,7 +56,7 @@ export async function writeMymindSyncState(
   const parsed = MymindSyncStateSchema.safeParse(state);
   if (!parsed.success) throw new Error("The mymind import state is invalid.");
   const path = statePath(root, accountId);
-  // Create only the state folder; a missing Library root must stay missing.
+  /** Create only the state folder; a missing Library root must stay missing. */
   await mkdir(dirname(path)).catch((cause: unknown) => {
     if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST"))
       throw cause;

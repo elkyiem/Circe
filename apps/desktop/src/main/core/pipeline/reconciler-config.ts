@@ -32,6 +32,14 @@ export class WorkerWatchdogError extends Error {
   }
 }
 
+/** Stands in for the error a run never reported because Pond crashed under it. */
+export class TaskLeaseExpiredError extends Error {
+  constructor() {
+    super("Pond stopped before this task finished");
+    this.name = "TaskLeaseExpiredError";
+  }
+}
+
 /** Aborts running tasks when another Library opens; settlement puts them back in the queue without spending an attempt. */
 export class LibrarySwitchInterrupt extends Error {
   constructor() {
@@ -70,6 +78,7 @@ const ArchivePayloadSchema = z
 const FetchVideoPayloadSchema = z
   .object({
     requested: z.boolean().optional().catch(undefined),
+    priority: z.string().optional().catch(undefined),
     download: DownloadRequestSchema.optional().catch(undefined),
   })
   .catch({});
@@ -85,9 +94,11 @@ export const WORKERS = {
       force: TaskPayloadSchema.parse(payload).force === true,
     });
   },
-  render_text_cover: async (saveId) => {
+  render_text_cover: async (saveId, payload) => {
     const { runRenderTextCover } = await import("./workers/render-text-cover");
-    await runRenderTextCover(saveId);
+    await runRenderTextCover(saveId, {
+      force: TaskPayloadSchema.parse(payload).force === true,
+    });
   },
   fetch_blobs: async (saveId, _payload, ctx) => {
     const { runFetchBlobs } = await import("./workers/fetch-blobs");

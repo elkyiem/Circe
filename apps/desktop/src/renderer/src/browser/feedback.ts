@@ -26,7 +26,7 @@ export function browserFeedback(
         silent: true,
       });
     } catch {
-      // Some browsers expose permission without permitting this notification surface.
+      /** Some browsers expose permission without permitting this notification surface. */
     }
   }
   return { ok: true };

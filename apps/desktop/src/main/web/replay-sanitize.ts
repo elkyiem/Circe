@@ -63,7 +63,7 @@ export async function sanitizeReplayArchive(input: {
         throw new Error("This archive contains too many records.");
       const type = record.warcType;
       if (type !== "response" && type !== "resource" && type !== "revisit") {
-        // Request/metadata records may contain cookies, authorization or form secrets.
+        /** Request/metadata records may contain cookies, authorization or form secrets. */
         for await (const _bytes of bounded(record)) {
           /* Drain under the same limits. */
         }
@@ -101,7 +101,7 @@ export async function sanitizeReplayArchive(input: {
         },
         bounded(record),
       );
-      // Warcio recomputes block length/digest after headers have been removed.
+      /** Warcio recomputes block length/digest after headers have been removed. */
       yield await WARCSerializer.serialize(safe, { gzip: true });
       retained++;
     }

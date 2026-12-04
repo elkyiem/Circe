@@ -90,21 +90,25 @@ export async function runWebQuery(
     name === "libraryRepairs.preview" ||
     name === "libraryRepairs.apply" ||
     name === "libraryRepairs.cancel" ||
-    // Publishing uploads to the Share Host for as long as the network takes,
-    // and cancelling an apply must not queue behind the writes it stops.
+    /**
+     * Publishing uploads to the Share Host for as long as the network takes,
+     * and cancelling an apply must not queue behind the writes it stops.
+     */
     name === "shareLinks.publish" ||
     name === "shareLinks.update" ||
     name === "shareLinks.stop" ||
     name === "rules.cancelApply" ||
-    // A switch waiting on iCloud Drive holds the Library; its cancel must reach it.
+    /** A switch waiting on iCloud Drive holds the Library; its cancel must reach it. */
     name === "library.switchCancel"
   ) {
     if (expectedLibrary !== libraryId())
       throw new WebRequestError(
         "The active Library changed. Reload before editing.",
       );
-    // The job owns its full lifetime and its recoverable commits. Control calls
-    // must stay outside that mutation queue so cancellation cannot wait on itself.
+    /**
+     * The job owns its full lifetime and its recoverable commits. Control calls
+     * must stay outside that mutation queue so cancellation cannot wait on itself.
+     */
     return { value: await handlers[name](params), revision: undefined };
   }
   if (WEB_QUERY_ACCESS[name] === "write") {

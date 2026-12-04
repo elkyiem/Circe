@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { shell } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
+import { labelWork } from "../lib/main-thread-work";
 import { libraryRoot } from "../paths";
 import { createAutoImportConfiguration } from "./auto-import-configuration";
 import { createAutoImportOwner } from "./auto-import-owner";
@@ -135,7 +136,8 @@ async function createWorker() {
           "The watched folder was replaced. Choose it again before importing.",
         );
       }
-      await next.scan();
+      /** Stall reports name this work, the way upstream's polling tick did. */
+      await labelWork("auto-import", () => next.scan());
     },
   };
 }

@@ -14,6 +14,7 @@ import {
 import { getOrCreateThumbnail, resolveCardThumbnail } from "./core/thumbnail";
 import { VIDEO_CACHE_HOST } from "./core/video-preview-proxy";
 import { byteRange } from "./lib/byte-range";
+import { labelWork } from "./lib/main-thread-work";
 import { isPathInside } from "./lib/path-identity";
 import { canonicalPondSaveId } from "./lib/pond-url";
 import { clampThumbWidth } from "./lib/thumbnail";
@@ -63,12 +64,14 @@ export function registerScheme() {
 
 export function registerProtocol() {
   /** Render-card payloads are one-shot handoffs to the hidden render window, so the browser host's media routes never serve them. */
-  protocol.handle(POND_PROTOCOL, (request) => {
-    const token = renderCardPayloadToken(request.url);
-    return token === null
-      ? servePondMedia(request)
-      : renderCardPayloadResponse(token, request.method);
-  });
+  protocol.handle(POND_PROTOCOL, (request) =>
+    labelWork("pond-protocol", () => {
+      const token = renderCardPayloadToken(request.url);
+      return token === null
+        ? servePondMedia(request)
+        : renderCardPayloadResponse(token, request.method);
+    }),
+  );
   void net;
 }
 

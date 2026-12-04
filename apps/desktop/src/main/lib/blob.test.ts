@@ -1,7 +1,21 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fetchMediaBatch, isReadableImage, typedDirectFile } from "./blob";
 import type { MediaFetcher } from "./download-transfer";
+
+let stagingDir: string;
+
+beforeEach(async () => {
+  stagingDir = await mkdtemp(join(tmpdir(), "pond-blob-"));
+});
+
+afterEach(async () => {
+  await rm(stagingDir, { recursive: true, force: true });
+});
 
 const png = () =>
   sharp({
@@ -62,7 +76,7 @@ describe("fetchMediaBatch", () => {
   it("reports the download size ceiling instead of a missing original", async () => {
     const url = "https://example.com/video.mp4";
     expect(
-      await fetchMediaBatch([{ url }], { fetcher: oversizedVideo }),
+      await fetchMediaBatch([{ url }], { fetcher: oversizedVideo, stagingDir }),
     ).toEqual([{ url, file: null, miss: "too_large" }]);
   });
 });
@@ -85,6 +99,7 @@ it("keeps a direct file's captured filename", async () => {
       },
     ],
     {
+      stagingDir,
       fetcher: async () =>
         new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
           headers: { "content-type": "application/pdf" },
@@ -110,17 +125,19 @@ describe("bot challenges", () => {
     };
 
     const [entry] = await fetchMediaBatch([{ url }], {
+      stagingDir,
       fetcher: async () => challenge(),
       challengeFetcher,
     });
 
     expect(sessionUrls).toEqual([url]);
-    expect(entry?.file?.bytes).toEqual(image);
+    expect(await readFile(entry?.file?.path ?? "")).toEqual(image);
     expect(entry?.miss).toBeUndefined();
   });
 
   it("reports a challenge the harvest session cannot pass", async () => {
     const [entry] = await fetchMediaBatch([{ url }], {
+      stagingDir,
       fetcher: async () =>
         new Response("", {
           status: 403,
@@ -140,6 +157,7 @@ describe("bot challenges", () => {
     };
 
     const [entry] = await fetchMediaBatch([{ url }], {
+      stagingDir,
       fetcher: async () => new Response("", { status: 429 }),
       challengeFetcher,
     });
@@ -202,6 +220,7 @@ it("names an untyped direct file from its bytes during the batch", async () => {
   const [entry] = await fetchMediaBatch(
     [{ url: "https://bucket.example/objects/8f3a", directFile: true }],
     {
+      stagingDir,
       fetcher: async () =>
         new Response(new Uint8Array(Buffer.from("%PDF-1.7\n")), {
           headers: { "content-type": "binary/octet-stream" },
@@ -210,4 +229,34 @@ it("names an untyped direct file from its bytes during the batch", async () => {
   );
   expect(entry?.file?.filename).toBe("8f3a.pdf");
   expect(entry?.file?.mimeType).toBe("application/pdf");
+});
+
+it("writes each batch file to the staging folder with the hash of its bytes", async () => {
+  const bytes = [Buffer.from("first image"), Buffer.from("second image")];
+  const entries = await fetchMediaBatch(
+    [
+      { url: "https://cdn.example/a.jpg" },
+      { url: "https://cdn.example/b.jpg" },
+    ],
+    {
+      stagingDir,
+      fetcher: async (url) =>
+        new Response(
+          new Uint8Array(bytes[url.endsWith("a.jpg") ? 0 : 1] ?? []),
+          { headers: { "content-type": "image/jpeg" } },
+        ),
+    },
+  );
+
+  expect(entries).toHaveLength(2);
+  for (const [index, entry] of entries.entries()) {
+    const expected = bytes[index] ?? Buffer.alloc(0);
+    expect(entry.file?.path.startsWith(stagingDir)).toBe(true);
+    expect(await readFile(entry.file?.path ?? "")).toEqual(expected);
+    expect(entry.file).toMatchObject({
+      size: expected.byteLength,
+      sha256: createHash("sha256").update(expected).digest("hex"),
+      mimeType: "image/jpeg",
+    });
+  }
 });

@@ -71,7 +71,7 @@ export default defineConfig({
   },
   manifest: ({ browser }) => ({
     name: CIRCE_BUILD ? "Circé" : "Pond",
-    version: "2.8.4",
+    version: "2.8.6",
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {

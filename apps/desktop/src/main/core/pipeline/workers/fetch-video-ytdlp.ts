@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type { NewSave, Save, Source } from "@pond/schema/db";
 import type { CaptureMedia, RawJson, RawYtdlp } from "@pond/schema/raw";
@@ -35,11 +35,13 @@ import type {
 import type { downloadCaptions } from "../../refresh/yt-dlp-captions";
 import { isAutoVideoBlockedByStorageGuard } from "../../storage-watcher";
 import { TerminalError, TransientError } from "../extractors/errors";
+import { isInteractiveTask } from "../priority";
 import {
   downloadsCapturedVideo,
   expectedVideoDownloads,
   resolveYtDlpTarget,
 } from "../specs";
+import { OversizedVideoError } from "../video-size-limit";
 import { saveAuthorFrom, withYtdlpAuthor } from "../ytdlp-author";
 import { readSave } from "./apply";
 import type { WriteFileArgs } from "./apply";
@@ -47,6 +49,7 @@ import { fileSizeAfterMediaWrite } from "./media-file-size";
 
 export interface FetchVideoPayload {
   requested?: boolean;
+  priority?: string | undefined;
   download?: DownloadRequest | undefined;
 }
 
@@ -147,7 +150,13 @@ export async function runFetchVideoYtdlp(
   const dl = await fetchVideos(
     saveId,
     save,
-    { target, allowPlaylist, expected },
+    {
+      target,
+      allowPlaylist,
+      expected,
+      /** Only a bulk request keeps to the size limit; asking for a Save's own video overrides it. */
+      anySize: payload.requested === true && isInteractiveTask({ payload }),
+    },
     ctx,
     runtime,
   );
@@ -219,6 +228,7 @@ interface VideoTarget {
   allowPlaylist: boolean;
   expected: number;
   request?: DownloadRequest;
+  anySize?: boolean;
 }
 
 /**
@@ -264,6 +274,7 @@ async function fetchVideos(
     expectedCount: video.expected,
   };
   if (video.request) args.request = video.request;
+  if (video.anySize) args.anySize = true;
   if (ctx?.signal) args.signal = ctx.signal;
   if (ctx?.reportActivity) args.reportActivity = ctx.reportActivity;
   const dl = await runtime.downloadVideo(args);
@@ -272,6 +283,9 @@ async function fetchVideos(
     throw new TransientError(
       `fetch-video-ytdlp: no video produced for ${saveId}`,
     );
+  }
+  if (dl.reason === "oversized") {
+    throw new OversizedVideoError(saveId, dl.limitMb);
   }
   if (!capturedFirst && capturedFits) {
     const captured = await fetchCaptured();
@@ -598,26 +612,28 @@ async function filesForItem(
   },
   platformSourceUrl: string | null = null,
 ): Promise<Array<WriteFileArgs> | null> {
-  const [mediaBuf, platformPosterBuf, ...subtitleBufs] = await Promise.all([
-    readPath(item.path),
+  /** Videos and audio go to the Library by path: a long download must never be held in memory whole. */
+  const [mediaSize, platformPosterBuf, ...subtitleSizes] = await Promise.all([
+    fileSize(item.path),
     item.posterPath && plan.poster !== "none"
       ? readPath(item.posterPath)
       : Promise.resolve(null),
-    ...item.subtitles.map((sub) => readPath(sub.path)),
+    ...item.subtitles.map((sub) => fileSize(sub.path)),
   ]);
-  if (!mediaBuf) return null;
+  if (!mediaSize) return null;
 
   const dims =
     plan.kind === "video"
       ? (dimsFromYtdlpInfo(item.infoJson) ?? (await probeVideoDims(item.path)))
       : plan.kind === "image"
-        ? await probeImageDims(mediaBuf)
+        ? await probeImageDims(await readFile(item.path))
         : null;
   const out: Array<WriteFileArgs> = [
     {
       kind: plan.kind,
       filename: plan.filename,
-      bytes: mediaBuf,
+      sourcePath: item.path,
+      size: mediaSize,
       mimeType: item.mimeType,
       ...dims,
     },
@@ -652,12 +668,13 @@ async function filesForItem(
 
   for (let i = 0; i < item.subtitles.length; i++) {
     const sub = item.subtitles[i];
-    const subBuf = subtitleBufs[i];
-    if (!sub || !subBuf) continue;
+    const size = subtitleSizes[i];
+    if (!sub || !size) continue;
     out.push({
       kind: "subtitle",
       filename: sub.filename,
-      bytes: subBuf,
+      sourcePath: sub.path,
+      size,
       mimeType: sub.mimeType,
     });
   }
@@ -728,6 +745,16 @@ function dimsFromYtdlpInfo(
     return { width, height };
   }
   return null;
+}
+
+/** Null when the file is missing or empty, which persisting would skip anyway. */
+async function fileSize(p: string): Promise<number | null> {
+  try {
+    const { size } = await stat(p);
+    return size > 0 ? size : null;
+  } catch {
+    return null;
+  }
 }
 
 async function readPath(p: string): Promise<Buffer | null> {

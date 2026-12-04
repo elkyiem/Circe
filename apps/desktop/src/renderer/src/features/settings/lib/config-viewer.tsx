@@ -105,7 +105,7 @@ export const viewerSection = defineCustomSection({
           keywords: ["drag to file", "ring", "radial", "reorder", "pin"],
           render: () => <FileRingSetting />,
         },
-        // The ring over other apps is a window on the host's screen, not this browser.
+        /** The ring over other apps is a window on the host's screen, not this browser. */
         ...(isBrowserRuntime()
           ? []
           : [

@@ -21,7 +21,7 @@ export function createWebEventQueue(dependencies: {
   function valid() {
     try {
       if (closed || !dependencies.sessionValid()) return false;
-      // Resolving Library paths is forbidden while the database is sealed.
+      /** Resolving Library paths is forbidden while the database is sealed. */
       return !libraryAccess.isOpen() || dependencies.scopeCurrent();
     } catch {
       return false;

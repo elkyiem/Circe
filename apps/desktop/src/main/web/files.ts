@@ -84,6 +84,11 @@ const Token = z.string().regex(/^iris-upload:[0-9a-f-]{36}$/);
 const Selection = z.object({
   ids: z.array(z.string().min(1).max(200)).max(100_000),
 });
+/** A Share Page takes the name of the Folder or Smart Folder it came from. */
+const SharePageParams = z.object({
+  folderId: z.string().max(200).optional(),
+  savedViewId: z.string().max(200).optional(),
+});
 const Download = z.strictObject({
   libraryId: z.string(),
   filename: z.string(),
@@ -167,11 +172,11 @@ export function createWebFiles(root: string) {
       exportFiles: exportSavesToDirectory,
       exportEagle: exportSavesToEaglePackage,
       exportPackage: exportPondPackage,
-      async exportSharePage(ids, folderId, destination) {
+      async exportSharePage(ids, page, destination) {
         const { exportSharePage, loadSharePageViewer } =
           await import("../core/share-page");
         return exportSharePage({
-          target: { ids, folderId },
+          target: { ids, ...page },
           destination,
           libraryRoot: libraryRoot(),
           viewer: await loadSharePageViewer(),
@@ -544,12 +549,15 @@ export function createWebFiles(root: string) {
         result = await savesPromptText(Selection.parse(params).ids);
       } else if (name === "saves.exportSharePage") {
         const { ids } = Selection.parse(params);
-        const folderId = z.string().optional().parse(params.folderId);
+        const page = SharePageParams.parse(params);
         result = await transfers.export(
           "export_share_page",
           ids.filter(Boolean),
           expected,
-          folderId || undefined,
+          {
+            folderId: page.folderId || undefined,
+            savedViewId: page.savedViewId || undefined,
+          },
         );
       } else if (name.startsWith("saves.export")) {
         const { ids } = Selection.parse(params);

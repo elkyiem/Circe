@@ -34,7 +34,7 @@ const DOCK_TILE_CHANGED = "so.pond.desktop.dockTileChanged";
 
 function tintsRoot(): string {
   const packaged = join(process.resourcesPath, "app-icons");
-  // The Circé Dock launcher is packaged but serves the checkout's bundles and tints.
+  /** The Circé Dock launcher is packaged but serves the checkout's bundles and tints. */
   if (app.isPackaged && existsSync(packaged)) return packaged;
   const packagedDev = join(
     app.getAppPath(),

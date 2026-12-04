@@ -57,10 +57,10 @@ export function replaySourceResponse(input: {
     }
   }
   const byteStream = Readable.from(bytes(), { objectMode: false });
-  // Cancellation may arrive before the generator's first pull/finally block.
+  /** Cancellation may arrive before the generator's first pull/finally block. */
   byteStream.once("close", () => reader.destroy());
   reader.on("error", (error) => byteStream.destroy(error));
-  // The generator yields only byte buffers.
+  /** The generator yields only byte buffers. */
   const body = readableResponseBody(byteStream);
   return new Response(body, { status: range ? 206 : 200, headers });
 }

@@ -20,7 +20,7 @@ export function startLibraryDisplacementWatch(): () => void {
     stop();
     stop = watchOpenLibrary();
   };
-  // A web host opens another Library in place. Rebind after paths and the anchor change.
+  /** A web host opens another Library in place. Rebind after paths and the anchor change. */
   const detach = libraryAccess.onReopen(start);
   start();
   return () => {

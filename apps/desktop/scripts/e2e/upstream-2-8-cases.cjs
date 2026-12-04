@@ -5,37 +5,12 @@ const JSZip = require("jszip");
 const {
   borrowClipboard,
   deviceImage,
+  eventually,
+  importImage,
   pngBytes,
   purge,
 } = require("./fixtures.cjs");
 const { createNavigation } = require("./navigation.cjs");
-
-/** Polls a host query until `accept` returns a value, for work that settles after the call returns. */
-async function eventually(read, accept, label, timeout = 30_000) {
-  const start = Date.now();
-  for (;;) {
-    const value = accept(await read());
-    if (value) return value;
-    if (Date.now() - start > timeout) throw new Error(`Timed out: ${label}`);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 200);
-    });
-  }
-}
-
-async function importImage(controls, name, seed, extra = {}) {
-  const path = await deviceImage(
-    controls,
-    name,
-    await pngBytes(controls.run, seed),
-  );
-  const imported = await controls.query("saves.importFiles", {
-    paths: [path],
-    ...extra,
-  });
-  assert.equal(imported.ok, true, JSON.stringify(imported));
-  return imported.ids;
-}
 
 async function tagsOf(query, id) {
   const row = (await query("saves.list", { limit: 10_000 })).find(

@@ -21,7 +21,7 @@ export async function waitForHostRestart(dependencies: {
       )
         return;
     } catch {
-      // A proxy error or closed socket is expected while the old host exits.
+      /** A proxy error or closed socket is expected while the old host exits. */
     }
   }
   throw new Error(

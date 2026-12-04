@@ -5,18 +5,18 @@
 }
 
 .body {
-  padding: 12px;
+  padding: var(--ds-space-lg);
   overflow-y: auto;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ds-space-md);
 }
 
 .body p {
-  margin-block: 0 12px;
+  margin-block: 0 var(--ds-space-lg);
   line-height: 1.5;
 }
 

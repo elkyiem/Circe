@@ -151,7 +151,7 @@ export async function renderWebCanvas(
         );
       },
     );
-    // Observe loading and rendering together so neither rejection becomes an unhandled promise.
+    /** Observe loading and rendering together so neither rejection becomes an unhandled promise. */
     const [result] = await Promise.all([
       image,
       window.loadFile(resolveMainOut("../renderer/canvas-render.html")),

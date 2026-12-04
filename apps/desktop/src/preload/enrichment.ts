@@ -9,7 +9,7 @@ import type { MachinePaceWire } from "../shared/machine-pace";
 import type { QueryInput, QueryName } from "../shared/query-contracts";
 import type { WireSyncAction } from "../shared/wire";
 
-// Sandboxed auxiliary preloads cannot require sibling chunks. These match the shared contracts.
+/** Sandboxed auxiliary preloads cannot require sibling chunks. These match the shared contracts. */
 const ENRICHMENT_IPC = {
   query: "enrichment-owner:query",
   ready: "enrichment-owner:ready",
