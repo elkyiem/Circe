@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,7 +28,11 @@ export function mcpLaunchDescriptor(options: {
     ...(options.mockKeychain ? ["--use-mock-keychain"] : []),
   ];
   if (!options.sandbox) {
-    return { command: options.executable, args };
+    /** A packaged Mac build ships a plain Node launcher, so MCP clients don't start a second app. */
+    const launcher = options.packaged ? pondMcpLaunch(options.platform) : null;
+    return launcher && launcher.args.length === 0
+      ? launcher
+      : { command: options.executable, args };
   }
   if (options.platform === "win32") {
     throw new Error(
@@ -47,9 +52,31 @@ export function mcpLaunchDescriptor(options: {
   };
 }
 
+export interface PondMcpLaunch {
+  command: string;
+  args: Array<string>;
+}
+
+/**
+ * How MCP clients start Pond's server. Packaged macOS builds ship a launcher that runs it as
+ * plain Node, so macOS never registers a second Pond app with a Dock icon for each client.
+ */
+export function pondMcpLaunch(
+  platform: NodeJS.Platform = process.platform,
+  resourcesPath: string = process.resourcesPath,
+  hasLauncher: (path: string) => boolean = existsSync,
+): PondMcpLaunch {
+  if (platform === "darwin" && resourcesPath) {
+    const launcher = join(resourcesPath, "pond-mcp");
+    if (hasLauncher(launcher)) {
+      return { command: launcher, args: [] };
+    }
+  }
+  return { command: process.execPath, args: ["--mcp"] };
+}
+
 export function pondMcpSnippet(
-  command = process.execPath,
-  args: Array<string> = ["--mcp"],
+  { command, args } = pondMcpLaunch(),
   host: McpHostId = "other",
 ) {
   /**
@@ -97,8 +124,7 @@ export function mcpInstallUrl(
 
 export function mcpDeeplinkUrl(
   id: "cursor" | "vscode",
-  command = process.execPath,
-  args = ["--mcp"],
+  { command, args }: PondMcpLaunch = pondMcpLaunch(),
 ): string | null {
   return mcpInstallUrl(id, command, args);
 }

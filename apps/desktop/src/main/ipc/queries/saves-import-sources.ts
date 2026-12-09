@@ -17,7 +17,7 @@ import { classifyUrlToSource } from "../../core/pipeline/extractors";
 import { UnsupportedError } from "../../core/pipeline/extractors/errors";
 import { restoreSave } from "../../core/restore-save";
 import { setSaveTags } from "../../core/tags";
-import { query, StringParam } from "./params";
+import { NullableStringParam, query, StringParam } from "./params";
 import type { QueryHandlerMap } from "./params";
 import {
   normalizeQuickAddInput,
@@ -137,33 +137,34 @@ export const savesImportSourceQueries = {
     },
   ),
 
-  async "saves.importBookmarks"(): Promise<
-    QueryResult<"saves.importBookmarks">
-  > {
-    const win = BrowserWindow.getFocusedWindow();
-    const options = {
-      properties: ["openFile" as const],
-      message: "Choose a bookmark export or a Chromium Bookmarks file",
-      filters: [
-        { name: "Bookmarks", extensions: ["html", "htm", "json"] },
-        { name: "All Files", extensions: ["*"] },
-      ],
-    };
-    const picked = win
-      ? await dialog.showOpenDialog(win, options)
-      : await dialog.showOpenDialog(options);
-    const path = picked.filePaths[0];
-    if (picked.canceled || !path) return { ok: false, reason: "cancelled" };
-    const file = parseBookmarkFile(await readFile(path, "utf8"));
-    if (!file?.bookmarks.length) {
-      return {
-        ok: false,
-        error:
-          "That file has no web bookmarks. Export bookmarks as HTML from your browser and try again.",
+  "saves.importBookmarks": query(
+    z.object({ folderId: NullableStringParam }),
+    async ({ folderId }): Promise<QueryResult<"saves.importBookmarks">> => {
+      const win = BrowserWindow.getFocusedWindow();
+      const options = {
+        properties: ["openFile" as const],
+        message: "Choose a bookmark export or a Chromium Bookmarks file",
+        filters: [
+          { name: "Bookmarks", extensions: ["html", "htm", "json"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
       };
-    }
-    return importBookmarkFile(file);
-  },
+      const picked = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      const path = picked.filePaths[0];
+      if (picked.canceled || !path) return { ok: false, reason: "cancelled" };
+      const file = parseBookmarkFile(await readFile(path, "utf8"));
+      if (!file?.bookmarks.length) {
+        return {
+          ok: false,
+          error:
+            "That file has no web bookmarks. Export bookmarks as HTML from your browser and try again.",
+        };
+      }
+      return importBookmarkFile(file, undefined, undefined, folderId);
+    },
+  ),
 
   async "saves.importMymind"(): Promise<QueryResult<"saves.importMymind">> {
     const win = BrowserWindow.getFocusedWindow();

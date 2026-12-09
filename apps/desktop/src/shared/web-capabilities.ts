@@ -398,6 +398,21 @@ export const WEB_QUERY_ACCESS = {
   "storage.webCache": "read",
   "saves.pickZoteroLibrary": "browser",
   "saves.importZotero": "browser",
+  "agent.startMemorySetup": "write",
+  "explore.layout": "read",
+  "explore.neighbours": "read",
+  "explore.facets": "read",
+  "memory.view": "read",
+  "memory.correct": "write",
+  "saves.readNote": "read",
+  "saves.writeNote": "write",
+  "saves.retitleNote": "write",
+  "saves.addNoteFiles": "browser",
+  "saves.listNoteVersions": "read",
+  "saves.readNoteVersion": "read",
+  "saves.restoreNoteVersion": "write",
+  "saves.mentionedBy": "read",
+  "saves.documentExcerpt": "read",
 } as const satisfies Record<QueryName, "read" | "write" | "browser" | "host">;
 
 export type WebQueryName = {

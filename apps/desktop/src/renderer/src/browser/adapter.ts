@@ -478,6 +478,12 @@ export async function installBrowserAdapter(
     onFullScreenChange: noNativeEvents,
     onNavigationSwipe: noNativeEvents,
     onOpenFiles: noNativeEvents,
+    /** Default Markdown app and Quick Look's extension settings belong to the host Mac. */
+    setDefaultMarkdownApp: async () => ({
+      ok: false,
+      error: "Choose the default Markdown app in the Mac app.",
+    }),
+    openExtensionSettings: async () => ({ ok: false }),
     onEditUndoRequested: (callback) => onBrowserEditRequest("undo", callback),
     onEditRedoRequested: (callback) => onBrowserEditRequest("redo", callback),
     onMenuAction: noNativeEvents,

@@ -69,6 +69,7 @@ import {
 } from "react";
 import {
   buildSaveLinkItems,
+  createNoteSave,
   isLibrarySaveDrag,
   pasteImportOf,
   runPasteImport,
@@ -136,6 +137,7 @@ import {
   toItem,
   toNode,
   topicAt,
+  withPromotedNotes,
   withBox,
   withData,
   withGroup,
@@ -160,6 +162,7 @@ import {
 import type { StampKind } from "../../lib/edit";
 import { renderBoard } from "../../lib/export";
 import type { BoardImage } from "../../lib/export";
+import { noteMarkdown } from "../../lib/rich-text";
 import type { TextStyle } from "../../lib/text-style";
 import { groupScale, MIN_SIZE, scaleBox } from "../../lib/transform";
 import type { Box, Corner, Size } from "../../lib/transform";
@@ -1281,6 +1284,34 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     return true;
   };
 
+  /** Each sticky note becomes a Note Save with its text, and the Save's card takes its place. Undo brings the sticky note back; the Note stays in the Library. */
+  const promoteNotes = async () => {
+    const notes = latest.current.nodes.flatMap((node) =>
+      node.selected && node.type === "note" && !isLocked(node)
+        ? [{ id: node.id, text: node.data.text }]
+        : [],
+    );
+    const promoted = new Map<string, { text: string; saveId: string }>();
+    try {
+      for (const note of notes) {
+        const saveId = await createNoteSave(noteMarkdown(note.text));
+        promoted.set(note.id, { text: note.text, saveId });
+      }
+    } catch (error) {
+      notify({
+        id: "canvas-promote",
+        title: "Couldn't save the note",
+        description: errorCopy(error, "Try again."),
+      });
+    }
+    if (!promoted.size) return;
+    await ensureSaves([...promoted.values()].map(({ saveId }) => saveId)).catch(
+      () => undefined,
+    );
+    record();
+    setNodes((existing) => withPromotedNotes(existing, promoted));
+  };
+
   const run = (command: CanvasCommand) => {
     switch (command.type) {
       case "select-all":
@@ -1427,6 +1458,9 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         );
         return;
       }
+      case "promote-notes":
+        void promoteNotes();
+        return;
       case "crop": {
         const save = latest.current.nodes.find(
           (node) => node.selected && node.type === "save",
@@ -1446,6 +1480,41 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
             if (!ids.has(node.id) || node.type !== "save") return node;
             const { crop: _crop, ...data } = node.data;
             return { ...node, data };
+          }),
+        );
+        return;
+      }
+      case "details": {
+        const saves = latest.current.nodes.filter(
+          (node) =>
+            node.selected &&
+            node.type === "save" &&
+            Boolean(node.data.hideDetails) === command.show,
+        );
+        if (!saves.length) return;
+        record();
+        /** The caption stays laid out while hidden, so its height is there to give back or take away and the image keeps its place. */
+        const captions = new Map(
+          saves.map((node) => [
+            node.id,
+            wrapper.current?.querySelector<HTMLElement>(
+              `.react-flow__node[data-id="${CSS.escape(node.id)}"] [data-caption]`,
+            )?.offsetHeight ?? 0,
+          ]),
+        );
+        setNodes((existing) =>
+          existing.map((node) => {
+            const caption = captions.get(node.id);
+            if (caption === undefined || node.type !== "save") return node;
+            const { hideDetails: _hidden, ...data } = node.data;
+            const height = frameOf(node).height;
+            return {
+              ...node,
+              height: command.show
+                ? height + caption
+                : Math.max(MIN_SIZE.save.height, height - caption),
+              data: command.show ? data : { ...data, hideDetails: true },
+            };
           }),
         );
         return;
@@ -1565,10 +1634,20 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
           canSort:
             picked.filter((node) => node.type === "note" && !isLocked(node))
               .length > 1,
+          canPromote: picked.some(
+            (node) => node.type === "note" && !isLocked(node),
+          ),
           canCrop: picked.some((node) => node.type === "save"),
           cropped: picked.some(
             (node) => node.type === "save" && node.data.crop,
           ),
+          details: !picked.some((node) => node.type === "save")
+            ? null
+            : picked.some(
+                  (node) => node.type === "save" && !node.data.hideDetails,
+                )
+              ? "shown"
+              : "hidden",
           canQuick:
             picked.length === 1 && picked.some((node) => canQuickCreate(node)),
         },

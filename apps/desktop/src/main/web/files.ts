@@ -626,6 +626,30 @@ export function createWebFiles(root: string) {
             expected,
           );
         }
+      } else if (name === "saves.addNoteFiles") {
+        /** Pasted, dropped and picked files reach the Note from the visiting device, never the host's clipboard. */
+        const { id, paths } = z
+          .strictObject({
+            id: z.string().min(1).max(200),
+            paths: z.array(Token).min(1).max(50),
+          })
+          .parse(params);
+        const staged = await Promise.all(
+          paths.map((token) => uploads.get(token, expected)),
+        );
+        try {
+          const { addNoteFiles } = await import("../core/note-file");
+          result = await addNoteFiles(
+            id,
+            staged.map((file) => ({ sourcePath: file.path })),
+          );
+        } finally {
+          await Promise.all(
+            paths.map((token) =>
+              uploads.remove(token, expected).catch(() => undefined),
+            ),
+          );
+        }
       } else if (name === "saves.createManual") {
         const manual = await prepareWebManualSave(params, (token) =>
           uploads.get(token, expected),

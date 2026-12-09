@@ -16,3 +16,19 @@ it("preserves Dates, nullable values, numeric wire timestamps and nested capture
   };
   expect(parseWebValue(stringifyWebValue(value))).toEqual(value);
 });
+
+it("keeps Explore's typed columns exact, including a view into a larger buffer", () => {
+  const backing = new Int32Array([9, -1, 2_147_483_647, -2_147_483_648, 9]);
+  const value = {
+    cols: backing.subarray(1, 4),
+    aspects: new Float32Array([0, 1.5, Number.NaN]),
+    savedAt: new Float64Array([1_765_000_000_000.25]),
+  };
+  const output = parseWebValue(stringifyWebValue(value));
+  expect(output).toEqual({
+    cols: new Int32Array([-1, 2_147_483_647, -2_147_483_648]),
+    aspects: new Float32Array([0, 1.5, Number.NaN]),
+    savedAt: new Float64Array([1_765_000_000_000.25]),
+  });
+  expect(Object.prototype.toString.call(output)).toBe("[object Object]");
+});

@@ -22,6 +22,10 @@ import {
   queryActiveLibraryIds,
   queryActiveLibraryPage,
 } from "../../core/active-library-query";
+import {
+  DOCUMENT_EXCERPT_CHARS,
+  documentTextExcerpt,
+} from "../../core/document-text/document-text";
 import { compileKeywordWhere } from "../../core/keyword-query";
 import { librarySortColumn } from "../../core/library-query";
 import { libraryRetrievalInput } from "../../core/library-retrieval";
@@ -306,6 +310,11 @@ export const savesReadQueries = {
     },
   ),
 
+  "saves.mentionedBy": query(z.object({ id: StringParam }), async ({ id }) => {
+    const { notesMentioning } = await import("../../core/note-links");
+    return { ids: notesMentioning(await getDb(), id) };
+  }),
+
   "saves.rediscover": query(
     z.object({ recentIds: z.array(z.string()).max(1000) }),
     async ({ recentIds }) => {
@@ -454,6 +463,14 @@ export const savesReadQueries = {
       id: row.id,
       embedding: row.embedding ?? null,
       embeddingModel: row.embeddingModel ?? null,
+    };
+  }),
+
+  "saves.documentExcerpt": query(IdParams, async (params) => {
+    const db = await getDb();
+    return {
+      id: params.id,
+      text: documentTextExcerpt(db.$raw, params.id, DOCUMENT_EXCERPT_CHARS),
     };
   }),
 

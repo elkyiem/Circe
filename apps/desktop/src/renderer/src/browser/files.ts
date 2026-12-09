@@ -60,6 +60,7 @@ const DEVICE_QUERIES = new Set<string>([
   "saves.importFiles",
   "saves.reviewImportDuplicates",
   "saves.createManual",
+  "saves.addNoteFiles",
   "saves.importPackage",
   "saves.importEaglePackage",
   "saves.pickEagleLibrary",
@@ -275,6 +276,36 @@ export function createBrowserFiles(transport: FileTransport) {
       url: `/web/media/${encodeURIComponent(input.id)}/${file.path.split("/").map(encodeURIComponent).join("/")}`,
     };
   }
+  /** Reads an image from the visiting device's clipboard, never the host's. */
+  async function clipboardImage(
+    filename: string,
+    instead: string,
+  ): Promise<
+    { ok: true; file: File } | { ok: false; error: string; empty?: true }
+  > {
+    if (!transport.clipboard()?.read)
+      return {
+        ok: false,
+        error: `Clipboard images are unavailable in this browser. Instead, ${instead}.`,
+      };
+    let items: Awaited<ReturnType<DeviceClipboard["read"]>>;
+    try {
+      items = await transport.clipboard().read();
+    } catch {
+      return {
+        ok: false,
+        error: `Allow clipboard access in your browser and try again, or ${instead}.`,
+      };
+    }
+    for (const item of items) {
+      const type = item.types.find((value) => value.startsWith("image/"));
+      if (!type) continue;
+      const blob = await item.getType(type);
+      return { ok: true, file: new File([blob], filename, { type }) };
+    }
+    return { ok: false, error: "clipboard_empty", empty: true };
+  }
+
   async function importSelected(name: string, params: Record<string, Json>) {
     const prepared = { ...params };
     if (name === "saves.importFiles") {
@@ -361,34 +392,38 @@ export function createBrowserFiles(transport: FileTransport) {
         if (!file) return { ok: false, reason: "cancelled" };
         return importSelected(name, { id, paths: [pathForFile(file)] });
       }
+      if (name === "saves.addNoteFiles") {
+        const id = Id.parse(params.id);
+        if (params.screenshot === true)
+          return {
+            ok: false,
+            error:
+              "Insert Screenshot is only in the Mac app. Paste or drop an image instead.",
+          };
+        if (params.paths !== undefined)
+          return importSelected(name, { id, paths: params.paths });
+        const image = await clipboardImage(
+          "Pasted Image.png",
+          "drop the image into the Note",
+        );
+        if (!image.ok)
+          return image.empty
+            ? { ok: false, error: "There's no image on the clipboard." }
+            : image;
+        return importSelected(name, {
+          id,
+          paths: [pathForFile(image.file)],
+        });
+      }
       if (name === "saves.setThumbnailFromClipboard") {
         const id = Id.parse(params.id);
-        if (!transport.clipboard()?.read)
-          return {
-            ok: false,
-            error:
-              "Clipboard images are unavailable in this browser. Choose an image with Set Thumbnail from File.",
-          };
-        let items: Awaited<ReturnType<DeviceClipboard["read"]>>;
-        try {
-          items = await transport.clipboard().read();
-        } catch {
-          return {
-            ok: false,
-            error:
-              "Allow clipboard access in your browser and try again, or choose Set Thumbnail from File.",
-          };
-        }
-        for (const item of items) {
-          const type = item.types.find((value) => value.startsWith("image/"));
-          if (!type) continue;
-          const blob = await item.getType(type);
-          return importSelected(name, {
-            id,
-            paths: [pathForFile(new File([blob], "Clipboard image", { type }))],
-          });
-        }
-        return { ok: false, error: "clipboard_empty" };
+        const image = await clipboardImage(
+          "Clipboard image",
+          "choose an image with Set Thumbnail from File",
+        );
+        if (!image.ok)
+          return image.empty ? { ok: false, error: "clipboard_empty" } : image;
+        return importSelected(name, { id, paths: [pathForFile(image.file)] });
       }
       if (
         name === "saves.setGifThumbnail" ||

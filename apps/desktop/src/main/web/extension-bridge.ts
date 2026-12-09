@@ -1,6 +1,6 @@
 import { CaptureReceiptSchema } from "@pond/schema/capture";
 import type { Source } from "@pond/schema/db";
-import type { NativeRequest, NativeResponse } from "@pond/schema/native";
+import type { NativeResponse } from "@pond/schema/native";
 import { IPC } from "../../shared/constants";
 import { onCaptureComplete } from "../core/captures";
 import { withMutationScope } from "../core/executor";
@@ -13,7 +13,7 @@ import {
   getPendingSessionSource,
   setPendingSessionSource,
 } from "../pending-session";
-import type { ExtensionHost } from "./extension-api";
+import type { ExtensionHost, ExtensionRequest } from "./extension-api";
 import type { ExtensionAuth } from "./extension-auth";
 import { createWebFishHandoff } from "./fish-handoff";
 
@@ -34,7 +34,7 @@ export function createExtensionBridge(auth: ExtensionAuth) {
     libraryId,
     libraryName: async () => (await readLibraryIdentity(libraryRoot())).name,
     dispatch: (
-      request: NativeRequest,
+      request: ExtensionRequest,
       expected: string,
     ): Promise<NativeResponse> =>
       withMutationScope(async () => {

@@ -14,6 +14,7 @@ import { conversionQueries } from "../ipc/queries/conversion";
 import { downloaderQueries } from "../ipc/queries/downloader";
 import { downloadsQueries } from "../ipc/queries/downloads";
 import { enrichmentQueries } from "../ipc/queries/enrichment";
+import { exploreQueries } from "../ipc/queries/explore";
 import { fishQueries } from "../ipc/queries/fish";
 import { fishMcpQueries } from "../ipc/queries/fish-mcp";
 import { foldersQueries } from "../ipc/queries/folders";
@@ -22,6 +23,7 @@ import { libraryQueries } from "../ipc/queries/library";
 import { libraryHealthQueries } from "../ipc/queries/library-health";
 import { libraryRepairQueries } from "../ipc/queries/library-repairs";
 import { mediaUnderstandingQueries } from "../ipc/queries/media-understanding";
+import { memoryQueries } from "../ipc/queries/memory";
 import { notificationQueries } from "../ipc/queries/notifications";
 import { queueQueries } from "../ipc/queries/queue";
 import { rulesQueries } from "../ipc/queries/rules";
@@ -74,6 +76,8 @@ const handlers = {
   ...tagsQueries,
   ...watchesQueries,
   ...updateQueries,
+  ...exploreQueries,
+  ...memoryQueries,
 };
 
 export async function runWebQuery(

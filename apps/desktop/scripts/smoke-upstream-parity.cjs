@@ -381,6 +381,7 @@ async function verifyBrowser() {
       directory: evidence,
       mode: "web",
       native,
+      root: libraryRoot,
     });
     const previous = await verifyUpstreamParity({
       ...controls,
@@ -474,6 +475,7 @@ async function verifyParity(contents) {
       directory: evidence,
       mode: "desktop",
       native,
+      root: libraryRoot,
     });
     const previous = await verifyUpstreamParity({
       ...controls,

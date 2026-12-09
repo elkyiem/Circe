@@ -21,17 +21,21 @@ async function pngBytes(run, seed) {
 }
 
 /** Desktop imports a host path; the browser registers a device File and uploads it on import. */
-async function deviceImage({ run, mode }, name, base64) {
+async function deviceFile({ run, mode }, name, base64, type) {
   if (mode === "web")
     return run(
-      `(() => { const binary = atob(${JSON.stringify(base64)}); const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0)); return window.pond.pathForFile(new File([bytes], ${JSON.stringify(name)}, { type: 'image/png' })); })()`,
+      `(() => { const binary = atob(${JSON.stringify(base64)}); const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0)); return window.pond.pathForFile(new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} })); })()`,
     );
   const path = nodePath.join(
-    mkdtempSync(nodePath.join(tmpdir(), "circe-e2e-image-")),
+    mkdtempSync(nodePath.join(tmpdir(), "circe-e2e-file-")),
     name,
   );
   writeFileSync(path, Buffer.from(base64, "base64"));
   return path;
+}
+
+function deviceImage(controls, name, base64) {
+  return deviceFile(controls, name, base64, "image/png");
 }
 
 async function folderIdsOf(query, saveId) {
@@ -117,6 +121,7 @@ module.exports = {
   eventually,
   importImage,
   pngBytes,
+  deviceFile,
   deviceImage,
   folderIdsOf,
   purge,

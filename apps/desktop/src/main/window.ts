@@ -8,10 +8,15 @@ import type { MenuActionId } from "../shared/constants";
 import { SHELL_HINT_ARG } from "../shared/shell-hint";
 import type { ShellHint } from "../shared/shell-hint";
 import { SYSTEM_LOCALE_ARG } from "../shared/system-locale";
+import {
+  collectGarbage,
+  createClosedWindowMemory,
+} from "./closed-window-memory";
 import { attachEditableContextMenu } from "./context-menu";
 import { hardenArchiveWebviews } from "./core/archive-viewer";
 import { getPrefs, setPrefs, subscribePrefs } from "./core/prefs";
 import { openPreviewWindowCount } from "./core/preview-windows";
+import { shrinkDbMemory } from "./database/lifecycle";
 import { consumePendingDeepLink } from "./deep-link";
 import { settleDockAfterClose, showDock } from "./dock";
 import { createHiddenLibraryRelease } from "./hidden-library-release";
@@ -23,12 +28,9 @@ import { shouldStayResident } from "./lifecycle";
 import { markStartup } from "./startup-timing";
 import { resolveTheme } from "./theme";
 import { ensureTray, isTrayVisible } from "./tray";
-import type { TrayHandle } from "./tray";
 
 import { mainWindowState } from "./window-state";
 
-let tray: TrayHandle | null = null;
-let trayRefreshQueued = false;
 let closeToTrayEnabled = false;
 let isQuitting = false;
 let nativeThemeListenerAttached = false;
@@ -51,6 +53,12 @@ const hiddenLibraryRelease = createHiddenLibraryRelease<BrowserWindow>({
   },
 });
 
+const closedWindowMemory = createClosedWindowMemory({
+  release: [shrinkDbMemory, collectGarbage],
+  warn: (message) =>
+    log.warn("[pond] releasing closed-window memory failed", message),
+});
+
 const MIN_WINDOW_WIDTH = 720;
 const MIN_WINDOW_HEIGHT = 480;
 
@@ -70,12 +78,13 @@ export function getMainWindow(): BrowserWindow | null {
 
 /** The menu bar icon setting can remove the tray after it was created. */
 export function hasTray(): boolean {
-  return tray !== null && isTrayVisible();
+  return isTrayVisible();
 }
 
 export function beginQuit(): void {
   isQuitting = true;
   hiddenLibraryRelease.stop();
+  closedWindowMemory.stop();
 }
 
 export function isCloseToTrayEnabled(): boolean {
@@ -84,15 +93,6 @@ export function isCloseToTrayEnabled(): boolean {
 
 export function setCloseToTray(enabled: boolean): void {
   closeToTrayEnabled = enabled;
-}
-
-export function queueTrayRefresh(): void {
-  if (!tray || trayRefreshQueued) return;
-  trayRefreshQueued = true;
-  setTimeout(() => {
-    trayRefreshQueued = false;
-    void tray?.refresh();
-  }, 150);
 }
 
 const CLEAR_BACKGROUND = "#00000000";
@@ -196,6 +196,7 @@ async function buildLibraryWindow(): Promise<BrowserWindow> {
   if (!isMac && appIcon) options.icon = appIcon;
 
   const win = new BrowserWindow({ ...options, title: app.name });
+  closedWindowMemory.opened();
   win.on("page-title-updated", (event, title) => {
     /** The shared renderer's fallback title must not rename the Circé host window. */
     if (title !== "Pond" || app.name === "Pond") return;
@@ -211,7 +212,10 @@ async function buildLibraryWindow(): Promise<BrowserWindow> {
   );
   win.once("closed", () => {
     if (mainWindowState.current === win) mainWindowState.current = null;
-    if (!isQuitting) void settleDockAfterClose();
+    if (!isQuitting) {
+      void settleDockAfterClose();
+      if (!mainWindowState.current) closedWindowMemory.closed();
+    }
   });
   win.on("show", () => {
     hiddenLibraryRelease.shown(win);
@@ -426,7 +430,7 @@ export async function runLibraryMenuAction(id: MenuActionId): Promise<void> {
 
 export async function initTray(): Promise<void> {
   try {
-    tray = await ensureTray({
+    await ensureTray({
       onOpenLibrary: openLibraryWindow,
       onOpenSettings: async () => {
         await openLibraryWindow();

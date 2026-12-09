@@ -3,10 +3,12 @@ import type Database from "better-sqlite3";
 import log from "electron-log/main.js";
 import { recoverBatchJournal } from "../core/batch-journal";
 import { syncDeletedSources } from "../core/deleted-sources-bundle";
+import { dismissalsFile, readDismissals } from "../core/duplicates/dismissals";
 import { backfillFontActivationIndex } from "../core/font-activation";
 import { libraryAccess } from "../core/library-access";
 import { hydrateOrganizationBundle } from "../core/organization-bundle";
-import { backfillVecBatch } from "../core/vec-index";
+import { syncSeparateRelations } from "../core/relations/save-relations";
+import { backfillVecBatch, pruneStaleVecRows } from "../core/vec-index";
 import { readOrCreateLibraryId } from "../lib/library-id";
 import { pinOpenLibrary } from "../lib/library-placement";
 import { labelWork } from "../lib/main-thread-work";
@@ -81,6 +83,15 @@ async function openPondDb(): Promise<Db> {
     sqlite.close();
     throw error;
   }
+  try {
+    syncSeparateRelations(
+      sqlite,
+      readDismissals(dismissalsFile(paths.libraryRoot)),
+    );
+  } catch (error) {
+    /** Only Duplicates reads these rows, and it refreshes them before each scan. */
+    log.warn("[pond db] indexing Keep Separate pairs failed", error);
+  }
   cachedPond = opened;
   markStartup("index-open");
 
@@ -126,7 +137,26 @@ function scheduleDataMigrations(
       log.warn("[pond db] vec backfill failed", error);
     }
   };
-  if (vectorEnabled) setImmediate(runVecBatch);
+  const pruneThenBackfill = (): void => {
+    if (!sqlite.open || cachedPond?.$raw !== sqlite) return;
+    try {
+      const removed = labelWork("vector-prune", () =>
+        pruneStaleVecRows(sqlite),
+      );
+      if (removed > 0) log.info("[pond db] vec prune", { removed });
+    } catch (error) {
+      log.warn("[pond db] vec prune failed", error);
+    }
+    runVecBatch();
+  };
+  if (vectorEnabled) setImmediate(pruneThenBackfill);
+}
+
+/** Hands back each open connection's page cache; reads refill it from the mapped file. */
+export function shrinkDbMemory(): void {
+  for (const db of [cachedPond, cachedGlobal]) {
+    if (db?.$raw.open) db.$raw.pragma("shrink_memory");
+  }
 }
 
 export function closeDb(): void {

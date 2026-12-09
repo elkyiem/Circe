@@ -148,6 +148,52 @@ starting another host. No dev or watch command belongs in E2E verification.
   process, the exit watchdog, MCP processes on update, and the slider restyle.
   These need provider accounts, crashes or native quit paths; each has upstream
   unit tests.
+- Pond 2.9.3 additions (upstream v2.8.7 to v2.9.3) run as shared scenarios
+  (`e2e/upstream-2-9-cases.cjs`). Notes: New Note writes Markdown into the
+  Note's file, a `pond://item/` link lists the Note under the linked Save's
+  Mentioned In, an edit keeps the replaced text as a version that reads back and
+  restores (the restore keeps the newer text too), and a picture reaches the Note
+  from the visiting device (a host path on desktop, an upload in the browser);
+  the Notes view lists the Note. Explore: a Folder's map comes back with typed
+  columns on both transports, its facets name each Save's kind, neighbours never
+  include the Save itself, and the WebGL2 map draws and focuses the Save it was
+  opened on. Memory: a Markdown unit written into the Library's `memory/` folder
+  is indexed with the Save it cites, Confirm in the Memory view writes
+  `confirmedAt` back into the file, and Forget retires it. PDFs: the text of an
+  imported PDF is extracted, read back as its excerpt, and found by full-text
+  search in the Library search box. Pond reads document text only on AC power,
+  so on battery the scenario checks the import and both queries, prints
+  `E2E_CASE_SKIPPED`, and leaves extraction unproven; rerun it plugged in.
+- The headless server suite (`smoke-headless-server.cjs`, `pnpm e2e
+  --suite=headless-server`) runs `Pond --server` as its own process: refused flag
+  combinations and a short `POND_SERVER_TOKEN`, a created `server-token` file
+  readable only by its user and reused after a restart, `app/info` without a token
+  and without an MCP command, 401 without or with a wrong token, the Host guard
+  (a rebinding name is refused, an `--allow-host` name passes), the Origin guard
+  (a foreign origin is refused, an `--allow-origin` origin gets CORS and its
+  preflight), no Library switching, a loopback page enqueued and captured by the
+  server (a second enqueue reuses the Save), `library_mismatch` on an edit pinned
+  to another Library, a note edit read back as text, the single-instance refusal
+  for a second server on the same data folder, and a SIGTERM that exits 0 and keeps
+  the edit after a restart. The same run opens Library > Connect to Server in the
+  desktop app: a wrong token is reported, the right one lists the server's Saves,
+  a link saved in the window lands on the server, and the token never reaches the
+  page.
+- Circé fixes made in this sync: the browser transport now carries Explore's
+  numeric typed arrays (it only kept `Uint8Array`, so the map broke in the
+  browser); a picture added to a Note in the browser is uploaded from the visiting
+  device instead of read from the host's clipboard or paths; Insert Screenshot and
+  the Markdown default-app settings are hidden in the browser; a Note's linked
+  file opens in a new browser tab; the enrichment owner may read
+  `saves.documentExcerpt`, so PDF Saves still get text embeddings; the MCP
+  launch keeps Circé's sandbox and uses upstream's plain Node launcher only in a
+  packaged build; the extension can never reach the MCP-only `app.navigate` and
+  `memory.remember` messages; and the Library-unavailable check now runs inside
+  upstream's shared API app, so the headless server has it too.
+  Not covered end to end: `agent.startMemorySetup` and Fish learning and reflect
+  (they need a model provider), `saves.retitleNote`, the docked Note pane, Quick
+  Look and the default Markdown app, Save to Pond from Finder, the extension's
+  relay seeds and YouTube session rotation, and touch pinch on the Explore map.
 - Backlog scenarios (`e2e/backlog-cases.cjs`) cover host queries that had no
   shared assertion: folder batch create, create with Saves, summaries, filing one
   Save into two Folders, batch rename, move to the top level and color; converting

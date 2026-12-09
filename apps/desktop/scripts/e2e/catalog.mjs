@@ -31,6 +31,12 @@ export const suites = [
     timeoutMs: 90_000,
   },
   {
+    id: "headless-server",
+    runtime: "electron",
+    script: "smoke-headless-server.cjs",
+    timeoutMs: 300_000,
+  },
+  {
     id: "parity",
     runtime: "electron",
     script: "smoke-upstream-parity.cjs",

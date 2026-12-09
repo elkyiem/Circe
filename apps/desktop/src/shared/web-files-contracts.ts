@@ -19,6 +19,7 @@ export const WebFileQuerySchema = z.strictObject({
     "saves.importFiles",
     "saves.reviewImportDuplicates",
     "saves.createManual",
+    "saves.addNoteFiles",
     "saves.importPackage",
     "saves.importEaglePackage",
     "saves.importEagleLibrary",

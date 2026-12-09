@@ -32,6 +32,7 @@ export interface SavesReadQueryInputs {
   };
   "saves.retrieve": SavesRetrievalInput;
   "saves.related": { id: string; limit?: number };
+  "saves.mentionedBy": SavesIdInput;
   /** `recentIds` lists Saves already shown, oldest first. */
   "saves.rediscover": { recentIds: Array<string> };
   "saves.semanticClusters": {
@@ -52,6 +53,7 @@ export interface SavesReadQueryInputs {
   "saves.rawJson": SavesIdInput;
   "saves.filePath": SavesFileInput;
   "saves.getEmbedding": SavesIdInput;
+  "saves.documentExcerpt": SavesIdInput;
   "saves.publicImageUrl": SavesIdInput;
   "saves.fontStatus": SavesIdInput;
   "saves.embeddings": EmptyInput;
@@ -79,6 +81,8 @@ export interface SavesReadQueryResults {
       reason: "semantically-related" | "already-organized";
     }>;
   };
+  /** The Notes that link to the Save, newest first. */
+  "saves.mentionedBy": { ids: Array<string> };
   "saves.rediscover": { id: string | null };
   "saves.semanticClusters": {
     clusters: Array<{
@@ -104,6 +108,7 @@ export interface SavesReadQueryResults {
     embedding: Array<number> | null;
     embeddingModel: string | null;
   };
+  "saves.documentExcerpt": { id: string; text: string | null };
   "saves.publicImageUrl": OkResult<{ url: string | null }>;
   "saves.fontStatus": { activated: boolean; path?: string };
   "saves.embeddings": Array<{

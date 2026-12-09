@@ -18,6 +18,7 @@ export function resolvePreload(
     | "file-ring.cjs"
     | "quick-capture.cjs"
     | "missing-library.cjs"
+    | "remote-library.cjs"
     | "preview.cjs"
     | "settings.cjs"
     | "scrape.cjs",

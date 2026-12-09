@@ -23,10 +23,10 @@ async function currentMcpSetup() {
   });
   return {
     launch,
-    snippet: (host: Parameters<typeof mcp.pondMcpSnippet>[2]) =>
-      mcp.pondMcpSnippet(launch.command, launch.args, host),
+    snippet: (host: Parameters<typeof mcp.pondMcpSnippet>[1]) =>
+      mcp.pondMcpSnippet(launch, host),
     installUrl: (id: Parameters<typeof mcp.mcpDeeplinkUrl>[0]) =>
-      mcp.mcpDeeplinkUrl(id, launch.command, launch.args),
+      mcp.mcpDeeplinkUrl(id, launch),
   };
 }
 
@@ -112,6 +112,15 @@ export const agentQueries = {
       const { fishThread } = await import("../../core/agent/persist");
       const { created: _created, ...chat } = await fishThread(fishId);
       return chat;
+    },
+  ),
+
+  "agent.startMemorySetup": query(
+    z.object({ fishId: FishIdSchema.optional() }),
+    async ({ fishId }) => {
+      const { startMemorySetup } =
+        await import("../../core/agent/memory-setup");
+      return await startMemorySetup(fishId);
     },
   ),
 
@@ -235,7 +244,7 @@ export const agentQueries = {
         const { writePondMcpBundle } =
           await import("../../core/agent/mcp-bundle");
         const failure = await shell.openPath(
-          await writePondMcpBundle(setup.launch.command, setup.launch.args),
+          await writePondMcpBundle(setup.launch),
         );
         return failure
           ? {

@@ -25,6 +25,7 @@ import { conversionQueries } from "./conversion";
 import { downloaderQueries } from "./downloader";
 import { downloadsQueries } from "./downloads";
 import { enrichmentQueries } from "./enrichment";
+import { exploreQueries } from "./explore";
 import { fishQueries } from "./fish";
 import { fishMcpQueries } from "./fish-mcp";
 import { foldersQueries } from "./folders";
@@ -34,6 +35,7 @@ import { libraryHealthQueries } from "./library-health";
 import { libraryRepairQueries } from "./library-repairs";
 import { mediaProcessingQueries } from "./media-processing";
 import { mediaUnderstandingQueries } from "./media-understanding";
+import { memoryQueries } from "./memory";
 import { notificationQueries } from "./notifications";
 import { openWithQueries } from "./open-with";
 import type { QueryHandlerMap, QueryParams } from "./params";
@@ -64,6 +66,8 @@ const queryRegistry = {
   ...bulkQueries,
   ...openWithQueries,
   ...canvasesQueries,
+  ...exploreQueries,
+  ...memoryQueries,
   ...fishQueries,
   ...rulesQueries,
   ...fishMcpQueries,

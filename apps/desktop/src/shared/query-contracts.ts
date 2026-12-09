@@ -39,6 +39,7 @@ import type {
   EnrichmentQueryInputs,
   EnrichmentQueryResults,
 } from "./enrichment-contracts";
+import type { ExploreQueryInputs, ExploreQueryResults } from "./explore-layout";
 import type { FeedbackEvent } from "./feedback";
 import type { FishQueryInputs, FishQueryResults } from "./fish-contracts";
 import type {
@@ -66,6 +67,10 @@ import type {
   MediaProcessingQueryInputs,
   MediaProcessingQueryResults,
 } from "./media-processing-contracts";
+import type {
+  MemoryViewQueryInputs,
+  MemoryViewQueryResults,
+} from "./memory-view";
 import type {
   NotificationQueryInputs,
   NotificationQueryResults,
@@ -180,6 +185,8 @@ export interface QueryInputs
     FolderQueryInputs,
     InspectQueryInputs,
     CanvasQueryInputs,
+    ExploreQueryInputs,
+    MemoryViewQueryInputs,
     FishQueryInputs,
     RuleQueryInputs,
     FishMcpQueryInputs,
@@ -380,6 +387,7 @@ export interface QueryInputs
   "agent.listAvailableModels": EmptyInput;
   "agent.chats": { fishId?: string };
   "agent.newChat": { fishId?: string };
+  "agent.startMemorySetup": { fishId?: string };
   "agent.mcpSnippet": { host?: McpHostId };
   "agent.mcpClients": EmptyInput;
   "agent.openMcpInstall": { id: McpInstallHost };
@@ -450,6 +458,8 @@ export interface QueryResults
     FolderQueryResults,
     InspectQueryResults,
     CanvasQueryResults,
+    ExploreQueryResults,
+    MemoryViewQueryResults,
     FishQueryResults,
     RuleQueryResults,
     FishMcpQueryResults,

@@ -31,7 +31,7 @@ import {
 import { replaceSaveFile } from "../../core/replace-file";
 import { readLibraryMedia } from "../../core/storage/library-media-storage";
 import { recordForUndo } from "../../core/undo";
-import { parseJsonVector, upsertVec } from "../../core/vec-index";
+import { parseJsonVector, syncVec } from "../../core/vec-index";
 import { getDb } from "../../db";
 import { saveFile } from "../../paths";
 import {
@@ -185,8 +185,13 @@ export const savesMutationQueries = {
           embeddingModel: params.embeddingModel,
         })
         .where(eq(saves.id, params.id));
-      const vector = parseJsonVector(params.embedding);
-      if (vector) upsertVec(db.$raw, "text", params.id, vector);
+      syncVec(
+        db.$raw,
+        "text",
+        params.id,
+        parseJsonVector(params.embedding),
+        params.embeddingModel,
+      );
       return { ok: true };
     },
   ),
@@ -226,8 +231,13 @@ export const savesMutationQueries = {
       if (!updated) return SAVE_NOT_FOUND;
       if (params.patch.clipEmbedding) {
         const db = await getDb();
-        const vector = parseJsonVector(params.patch.clipEmbedding);
-        if (vector) upsertVec(db.$raw, "clip", params.id, vector);
+        syncVec(
+          db.$raw,
+          "clip",
+          params.id,
+          parseJsonVector(params.patch.clipEmbedding),
+          updated.clipModel,
+        );
       }
       return { ok: true };
     },
@@ -327,6 +337,66 @@ export const savesMutationQueries = {
     },
   ),
 
+  "saves.readNote": query(z.object({ id: StringParam }), async ({ id }) =>
+    (await import("../../core/note-file")).readNoteResult(id),
+  ),
+
+  "saves.writeNote": query(
+    z.union([
+      z.object({ id: StringParam, markdown: z.string() }),
+      z.object({ id: StringParam, source: z.string() }),
+    ]),
+    async (params) =>
+      (await import("../../core/note-file")).writeNoteFrom(params),
+  ),
+
+  "saves.retitleNote": query(
+    z.object({ id: StringParam, previous: NullableStringParam }),
+    async ({ id, previous }) =>
+      (await import("../../core/note-file")).retitleNoteResult(id, previous),
+  ),
+
+  "saves.addNoteFiles": query(
+    z.union([
+      z.object({ id: StringParam, paths: z.array(z.string()).min(1).max(50) }),
+      z.object({ id: StringParam, clipboard: z.literal(true) }),
+      z.object({ id: StringParam, screenshot: z.literal(true) }),
+    ]),
+    async (params) => {
+      const { addNoteFilesFrom } = await import("../../core/note-file");
+      return addNoteFilesFrom(params, async () => {
+        const { readClipboardImage } = await import("./saves-import-clipboard");
+        const image = await readClipboardImage();
+        return image.isEmpty() ? null : image.toPNG();
+      });
+    },
+  ),
+
+  "saves.listNoteVersions": query(
+    z.object({ id: StringParam }),
+    async ({ id }) => {
+      const { listNoteVersions } = await import("../../core/note-versions");
+      return { ok: true, versions: await listNoteVersions(id) } as const;
+    },
+  ),
+
+  "saves.readNoteVersion": query(
+    z.object({ id: StringParam, name: StringParam }),
+    async ({ id, name }) => {
+      const { readNoteVersion } = await import("../../core/note-versions");
+      const source = await readNoteVersion(id, name);
+      return source === null
+        ? ({ ok: false, error: "That version is no longer there." } as const)
+        : ({ ok: true, source } as const);
+    },
+  ),
+
+  "saves.restoreNoteVersion": query(
+    z.object({ id: StringParam, name: StringParam }),
+    async ({ id, name }) =>
+      (await import("../../core/note-file")).restoreNoteVersion(id, name),
+  ),
+
   "saves.regeneratePoster": query(
     z.object({ id: StringParam }),
     async ({ id }) => {
@@ -363,7 +433,7 @@ export const savesMutationQueries = {
   ),
 
   "saves.ensureTextCover": query(
-    z.object({ id: StringParam, force: FlagParam.default(false) }),
+    z.object({ id: StringParam, force: FlagParam }),
     async (params) => {
       if (!params.id) return SAVE_NOT_FOUND;
       const captured = await runRenderTextCover(params.id, {
@@ -415,9 +485,14 @@ export const savesMutationQueries = {
         .max(10_000),
     }),
     async ({ pairs }) => {
-      const { addDismissals } =
-        await import("../../core/duplicates/dismissals");
-      return { ok: true as const, dismissed: addDismissals(pairs) };
+      const [{ addDismissals, readDismissals }, { syncSeparateRelations }] =
+        await Promise.all([
+          import("../../core/duplicates/dismissals"),
+          import("../../core/relations/save-relations"),
+        ]);
+      const dismissed = addDismissals(pairs);
+      syncSeparateRelations((await getDb()).$raw, readDismissals());
+      return { ok: true as const, dismissed };
     },
   ),
 

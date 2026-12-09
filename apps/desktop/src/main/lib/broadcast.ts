@@ -1,5 +1,5 @@
-import { BrowserWindow } from "electron";
 import log from "electron-log/main.js";
+import { electronApi } from "../electron-api";
 
 type BroadcastListener = <Value>(channel: string, payload: Value) => void;
 const listeners = new Set<BroadcastListener>();
@@ -20,7 +20,7 @@ export function broadcast<T>(channel: string, payload: T): void {
       log.error("[pond] broadcast subscriber failed", { channel, error });
     }
   }
-  for (const win of BrowserWindow.getAllWindows()) {
+  for (const win of electronApi.BrowserWindow?.getAllWindows() ?? []) {
     if (
       !win.isDestroyed() &&
       !win.webContents.isDestroyed() &&

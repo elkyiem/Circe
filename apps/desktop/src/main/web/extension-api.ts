@@ -11,11 +11,26 @@ import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 import type { ExtensionAuth } from "./extension-auth";
 
+/** The MCP server's own socket messages never come from a paired browser. */
+export type ExtensionRequest = Exclude<
+  NativeRequest,
+  { type: "app.navigate" | "memory.remember" }
+>;
+
+function isExtensionRequest(
+  request: NativeRequest,
+): request is ExtensionRequest {
+  return EXTENSION_REQUEST_ACCESS[request.type];
+}
+
 export interface ExtensionHost {
   auth: ExtensionAuth;
   libraryId(): string;
   libraryName(): string | Promise<string>;
-  dispatch(request: NativeRequest, libraryId: string): Promise<NativeResponse>;
+  dispatch(
+    request: ExtensionRequest,
+    libraryId: string,
+  ): Promise<NativeResponse>;
 }
 
 function isZodError(error: Error): error is z.ZodError {
@@ -125,7 +140,7 @@ export function createExtensionApi(
   });
   app.post("/request", async (c) => {
     const input = nativeRequestSchema.parse(await c.req.json());
-    if (!EXTENSION_REQUEST_ACCESS[input.type])
+    if (!isExtensionRequest(input))
       return c.json({ ok: false, error: "unsupported_operation" }, 403);
     return c.json(
       await host.dispatch(input, c.req.header("x-iris-library") ?? ""),

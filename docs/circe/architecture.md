@@ -467,3 +467,15 @@ Carousel-image and GIF-frame thumbnails share the authenticated video endpoint,
 which maps `/web/media` addresses back to the indexed original. Library logos
 use the same crop source on both transports, and preview mute persists in the
 visiting device's viewer preferences.
+
+## Upstream headless server
+
+Pond 2.9 adds `Pond --server` (`apps/desktop/SERVER.md`): the same Electron
+process with no window, serving one Library's `/api/v2` over plain HTTP with its
+own bearer token, Host and Origin guards. It is separate from Circé's web host:
+server mode returns before the web host, the enrichment owner, Watch syncs,
+auto-import and Fish routines start. Circé's Library-unavailable check lives in
+the shared `buildApiApp`, so both the desktop Local API and the server have it.
+Don't point a server and the Circé host at one Library with different app data:
+each keeps its own index, the memory lock sits beside that index, so memory
+writes from the two aren't serialized, and Fish learning would run in both.

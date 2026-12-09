@@ -11,6 +11,15 @@ import { resolveTweet } from "../refresh/harvest/twitter/graphql";
 import type { RichTweet } from "../refresh/harvest/twitter/graphql";
 import { buildThreadsSavedSeed } from "../sync/threads-seed";
 import { buildTwitterBookmarkSeed } from "../sync/twitter-seed";
+import { arenaSeedFromBlock } from "./arena-seed";
+import { cosmosSeedFromTile } from "./cosmos-seed";
+import { githubSeedFromPage } from "./github-seed";
+import { instagramSeedFromNode } from "./instagram-seed";
+import { pinterestSeedFromPin } from "./pinterest-seed";
+import { redditSeedFromPost } from "./reddit-seed";
+import { substackSeedFromPost } from "./substack-seed";
+import { tiktokSeedFromItem } from "./tiktok-seed";
+import { youtubeSeedFromPlayer } from "./youtube-seed";
 
 function isJsonObject(value: JsonValue): value is JsonObject {
   return Object(value) === value && !Array.isArray(value);
@@ -31,6 +40,31 @@ function seedForPost(seed: CaptureSeed, sourceId: string): EnqueueSeed | null {
       url: rich.url,
       rich,
     });
+  }
+  if (seed.source === "arena") return arenaSeedFromBlock(seed.post, sourceId);
+  if (seed.source === "instagram") {
+    return instagramSeedFromNode(seed.post, sourceId);
+  }
+  if (seed.source === "tiktok") {
+    return tiktokSeedFromItem(seed.post, sourceId);
+  }
+  if (seed.source === "cosmos") {
+    return cosmosSeedFromTile(seed.post, sourceId);
+  }
+  if (seed.source === "pinterest") {
+    return pinterestSeedFromPin(seed.post, sourceId);
+  }
+  if (seed.source === "reddit") {
+    return redditSeedFromPost(seed.post, sourceId);
+  }
+  if (seed.source === "youtube") {
+    return youtubeSeedFromPlayer(seed.post, sourceId);
+  }
+  if (seed.source === "github") {
+    return githubSeedFromPage(seed.post, sourceId);
+  }
+  if (seed.source === "substack") {
+    return substackSeedFromPost(seed.post, sourceId);
   }
   if (!isJsonObject(seed.post)) return null;
   const rich = richThreadFromNode(seed.post);
