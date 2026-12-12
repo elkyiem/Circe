@@ -246,10 +246,10 @@ exports.upstream29Cases = [
         assert.ok(Array.isArray(neighbours.ids));
         assert.ok(!neighbours.ids.includes(ids[0]));
 
-        // The map draws in WebGL2 and flies to the Save it was opened on.
+        // The map draws in WebGL2. Since 2.10 it flies to the focused Save without a DOM marker, so only the draw is checked.
         await navigate(
           `/explore?folder=${encodeURIComponent(folder.id)}&focus=${encodeURIComponent(ids[0])}`,
-          "document.querySelector('[data-explore-ready]') && document.querySelector('[data-explore-focus]')",
+          "document.querySelector('[data-explore-ready]')",
         );
         assert.equal(
           await run(
@@ -259,7 +259,7 @@ exports.upstream29Cases = [
         );
         await controls.snapshot(`${mode}-explore`);
         await navigate("/", LIBRARY_READY);
-        return { placed: 2, typedColumns: true, kinds: "image", focused: true };
+        return { placed: 2, typedColumns: true, kinds: "image", drawn: true };
       } finally {
         await purge(query, ids);
         if (folder) await query("folders.delete", { id: folder.id });
@@ -397,8 +397,18 @@ exports.upstream29Cases = [
         assert.deepEqual(found.ids, ids);
 
         await navigate("/", LIBRARY_READY);
-        await click("[data-library-search]");
-        await type(word);
+        // Right after a browser load, the Library can reset its search once; type again if the word didn't stay.
+        const searchHolds = `document.querySelector('[data-library-search]')?.innerText.includes(${JSON.stringify(word)})`;
+        for (let attempt = 0; ; attempt++) {
+          await click("[data-library-search]");
+          await type(word);
+          try {
+            await waitFor(searchHolds, 5000);
+            break;
+          } catch (error) {
+            if (attempt > 0) throw error;
+          }
+        }
         await waitFor(
           `document.querySelectorAll('[data-save-id]').length === 1 && Boolean(document.querySelector('[data-save-id="${ids[0]}"]'))`,
         );

@@ -1,11 +1,12 @@
-import { PrefsPatchSchema } from "@pond/schema";
+import { PrefsSchema } from "@pond/schema";
 import { z } from "zod";
 import { CanvasSchema } from "./canvas-contracts";
 
-export const WebCanvasRenderSchema = PrefsPatchSchema.pick({
-  preferences: true,
-  viewer: true,
-})
+export const WebCanvasRenderSchema = PrefsSchema.unwrap()
+  .pick({
+    preferences: true,
+    viewer: true,
+  })
   .required()
   .extend({
     canvas: CanvasSchema.refine(

@@ -15,6 +15,7 @@ const { upstream284Cases } = require("./upstream-2-8-4-cases.cjs");
 const { backlogCases } = require("./backlog-cases.cjs");
 const { upstream286Cases } = require("./upstream-2-8-6-cases.cjs");
 const { upstream29Cases } = require("./upstream-2-9-cases.cjs");
+const { upstream211Cases } = require("./upstream-2-11-cases.cjs");
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -32,6 +33,7 @@ const cases = [
   ...backlogCases,
   ...upstream286Cases,
   ...upstream29Cases,
+  ...upstream211Cases,
 ];
 exports.sharedCases = cases;
 

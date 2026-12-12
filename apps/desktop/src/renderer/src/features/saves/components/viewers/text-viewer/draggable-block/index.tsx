@@ -11,6 +11,7 @@ import {
 import { IconGripDotsVertical } from "@pond/icons";
 import { Button, Menu } from "@pond/ui";
 import {
+  $createNodeSelection,
   $getNearestNodeFromDOMNode,
   $getNodeByKey,
   $getRoot,
@@ -20,6 +21,7 @@ import {
   $isParagraphNode,
   $isRangeSelection,
   $isRootNode,
+  $setSelection,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
   DRAGOVER_COMMAND,
@@ -31,12 +33,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
 import { createPortal } from "react-dom";
 import { platformGlyphs } from "@/shared/lib/shortcuts";
+import { notify } from "@/shared/lib/toast";
+import {
+  $canonicalBlockOf,
+  $isNestedListWrapper,
+  $selectedCanonicalBlockKeys,
+} from "../block-selection/blocks";
+import { markdownFragmentFromBlocks } from "../block-selection/copy-markdown";
 import {
   $isCollapsibleContainerNode,
   $isCollapsibleContentNode,
 } from "../collapsible";
 import { $isImageNode } from "../image-node";
 import { $isYouTubeNode } from "../youtube-node";
+import {
+  $canMoveBlock,
+  $moveBlock,
+  $moveBy,
+  $moveNeighbor,
+  $visibleSiblingPosition,
+} from "./movement";
 import styles from "./styles.module.css";
 
 const GUTTER = 32;
@@ -50,7 +66,7 @@ function $isDraggable(node: LexicalNode): boolean {
     $isHeadingNode(node) ||
     $isQuoteNode(node) ||
     $isCodeNode(node) ||
-    $isListItemNode(node) ||
+    ($isListItemNode(node) && !$isNestedListWrapper(node)) ||
     $isHorizontalRuleNode(node) ||
     $isImageNode(node) ||
     $isYouTubeNode(node) ||
@@ -79,19 +95,6 @@ function $draggableKeys(): Array<string> {
   return keys;
 }
 
-function $moveBlock(
-  dragged: LexicalNode,
-  target: LexicalNode,
-  after: boolean,
-): void {
-  if (dragged === target) return;
-  if (dragged.getParent() !== target.getParent()) {
-    if (!($isListItemNode(dragged) && $isListItemNode(target))) return;
-  }
-  if (after) target.insertAfter(dragged);
-  else target.insertBefore(dragged);
-}
-
 function $blockOf(node: LexicalNode | null | undefined): LexicalNode | null {
   let current = node ?? null;
   while (current && !$isRootNode(current)) {
@@ -111,26 +114,18 @@ function $blockOf(node: LexicalNode | null | undefined): LexicalNode | null {
 function $selectedBlock(): LexicalNode | null {
   const selection = $getSelection();
   if ($isRangeSelection(selection)) return $blockOf(selection.anchor.getNode());
-  if ($isNodeSelection(selection)) return $blockOf(selection.getNodes()[0]);
+  if ($isNodeSelection(selection)) {
+    const nodes = selection.getNodes();
+    return nodes.length === 1 ? $blockOf(nodes[0]) : null;
+  }
   return null;
 }
 
 type Direction = -1 | 1;
 
-function $neighbor(block: LexicalNode, direction: Direction) {
-  return direction < 0 ? block.getPreviousSibling() : block.getNextSibling();
-}
-
-function $moveBy(block: LexicalNode, direction: Direction): boolean {
-  const neighbor = $neighbor(block, direction);
-  if (!neighbor) return false;
-  $moveBlock(block, neighbor, direction > 0);
-  return true;
-}
-
 function $movedLabel(block: LexicalNode): string {
-  const total = block.getParent()?.getChildrenSize() ?? 0;
-  return `Moved block to position ${block.getIndexWithinParent() + 1} of ${total}.`;
+  const position = $visibleSiblingPosition(block);
+  return `Moved block to position ${position.index + 1} of ${position.total}.`;
 }
 
 const MOVE_UP_SHORTCUT = ["⌘", "⇧", "↑"];
@@ -138,6 +133,7 @@ const MOVE_DOWN_SHORTCUT = ["⌘", "⇧", "↓"];
 
 interface BlockMenu {
   key: string;
+  count: number;
   canMoveUp: boolean;
   canMoveDown: boolean;
 }
@@ -273,6 +269,7 @@ export function DraggableBlockPlugin({ anchor }: { anchor: HTMLElement }) {
   const handleRef = useRef<HTMLButtonElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
+  const draggedKey = useRef<string | null>(null);
   const [block, setBlock] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<BlockMenu | null>(null);
   const [open, setOpen] = useState(false);
@@ -332,9 +329,20 @@ export function DraggableBlockPlugin({ anchor }: { anchor: HTMLElement }) {
           const [files] = eventFiles(event);
           if (files) return false;
           if (!isHTMLElement(event.target)) return false;
+          const key = draggedKey.current;
+          const dragged = key ? $getNodeByKey(key) : null;
           const target = blockAtPoint(editor, anchor, event, true);
           const line = lineRef.current;
-          if (!target || !line) return false;
+          if (!line) return false;
+          if (!dragged || !target) {
+            line.style.opacity = "0";
+            return false;
+          }
+          const targetNode = $getNearestNodeFromDOMNode(target);
+          if (!targetNode || !$canMoveBlock(dragged, targetNode)) {
+            line.style.opacity = "0";
+            return false;
+          }
           setLine(line, target, event.clientY, anchor);
           event.preventDefault();
           return true;
@@ -391,16 +399,36 @@ export function DraggableBlockPlugin({ anchor }: { anchor: HTMLElement }) {
 
   function openMenu() {
     if (!block) return;
-    editor.getEditorState().read(() => {
+    let nextMenu: BlockMenu | null = null;
+    editor.update(() => {
       const node = $getNearestNodeFromDOMNode(block);
       if (!node) return;
-      setMenu({
-        key: node.getKey(),
-        canMoveUp: $neighbor(node, -1) !== null,
-        canMoveDown: $neighbor(node, 1) !== null,
-      });
-      setOpen(true);
+      const key = node.getKey();
+      const group = $selectedCanonicalBlockKeys();
+      const unit = $canonicalBlockOf(node)?.getKey();
+      if (group.length > 1 && unit && group.includes(unit)) {
+        nextMenu = {
+          key,
+          count: group.length,
+          canMoveUp: false,
+          canMoveDown: false,
+        };
+        return;
+      }
+      /** A single-block menu acts on the grip's own block, which can sit inside a collapsible. */
+      const selection = $createNodeSelection();
+      selection.add(key);
+      $setSelection(selection);
+      nextMenu = {
+        key,
+        count: 1,
+        canMoveUp: $moveNeighbor(node, -1) !== null,
+        canMoveDown: $moveNeighbor(node, 1) !== null,
+      };
     });
+    if (!nextMenu) return;
+    setMenu(nextMenu);
+    setOpen(true);
   }
 
   function moveFromMenu(direction: Direction) {
@@ -410,6 +438,34 @@ export function DraggableBlockPlugin({ anchor }: { anchor: HTMLElement }) {
       const node = $getNodeByKey(key);
       if (node && $moveBy(node, direction)) setAnnouncement($movedLabel(node));
     });
+  }
+
+  function deleteFromMenu() {
+    let count = 0;
+    editor.update(() => {
+      const selection = $getSelection();
+      if (!$isNodeSelection(selection)) return;
+      count =
+        $selectedCanonicalBlockKeys().length || selection.getNodes().length;
+      selection.deleteNodes();
+    });
+    if (count > 0) {
+      setAnnouncement(`Deleted ${count} ${count === 1 ? "block" : "blocks"}.`);
+    }
+  }
+
+  function copyMarkdownFromMenu() {
+    if (!menu) return;
+    const keys = editor.read(() =>
+      menu.count > 1 ? $selectedCanonicalBlockKeys() : [menu.key],
+    );
+    const markdown = markdownFragmentFromBlocks(editor, keys);
+    if (!markdown) return;
+    void navigator.clipboard.writeText(markdown).then(
+      () => notify({ id: "note-block-copy", title: "Copied Markdown" }),
+      () =>
+        notify({ id: "note-block-copy", title: "Couldn't copy. Try again." }),
+    );
   }
 
   function onDragStart(event: ReactDragEvent<HTMLButtonElement>) {
@@ -422,16 +478,18 @@ export function DraggableBlockPlugin({ anchor }: { anchor: HTMLElement }) {
       styleBlock(block, { transform });
     });
     let key = "";
-    editor.update(() => {
+    editor.read(() => {
       key = $getNearestNodeFromDOMNode(block)?.getKey() ?? "";
     });
     dragging.current = true;
+    draggedKey.current = key;
     transfer.effectAllowed = "move";
     transfer.setData(FORMAT, key);
   }
 
   function onDragEnd() {
     dragging.current = false;
+    draggedKey.current = null;
     if (block) {
       styleBlock(block, { opacity: "" });
     }
@@ -469,24 +527,46 @@ export function DraggableBlockPlugin({ anchor }: { anchor: HTMLElement }) {
         <Menu.Portal>
           <Menu.Positioner anchor={handleRef} side="bottom" align="start">
             <Menu.Popup finalFocus={handleRef}>
-              <Menu.Item
-                disabled={!menu?.canMoveUp}
-                onClick={() => moveFromMenu(-1)}
-              >
-                <Menu.ItemLabel>Move Up</Menu.ItemLabel>
-                <Menu.ItemKeyboard>
-                  {platformGlyphs(MOVE_UP_SHORTCUT)}
-                </Menu.ItemKeyboard>
-              </Menu.Item>
-              <Menu.Item
-                disabled={!menu?.canMoveDown}
-                onClick={() => moveFromMenu(1)}
-              >
-                <Menu.ItemLabel>Move Down</Menu.ItemLabel>
-                <Menu.ItemKeyboard>
-                  {platformGlyphs(MOVE_DOWN_SHORTCUT)}
-                </Menu.ItemKeyboard>
-              </Menu.Item>
+              {menu && menu.count > 1 ? (
+                <Menu.Group>
+                  <Menu.GroupLabel>{menu.count} blocks</Menu.GroupLabel>
+                  <Menu.Item onClick={copyMarkdownFromMenu}>
+                    <Menu.ItemLabel>Copy Markdown</Menu.ItemLabel>
+                  </Menu.Item>
+                  <Menu.Item variant="destructive" onClick={deleteFromMenu}>
+                    <Menu.ItemLabel>Delete</Menu.ItemLabel>
+                  </Menu.Item>
+                </Menu.Group>
+              ) : (
+                <>
+                  <Menu.Item
+                    disabled={!menu?.canMoveUp}
+                    onClick={() => moveFromMenu(-1)}
+                  >
+                    <Menu.ItemLabel>Move Up</Menu.ItemLabel>
+                    <Menu.ItemKeyboard>
+                      {platformGlyphs(MOVE_UP_SHORTCUT)}
+                    </Menu.ItemKeyboard>
+                  </Menu.Item>
+                  <Menu.Item
+                    disabled={!menu?.canMoveDown}
+                    onClick={() => moveFromMenu(1)}
+                  >
+                    <Menu.ItemLabel>Move Down</Menu.ItemLabel>
+                    <Menu.ItemKeyboard>
+                      {platformGlyphs(MOVE_DOWN_SHORTCUT)}
+                    </Menu.ItemKeyboard>
+                  </Menu.Item>
+                  <Menu.Separator />
+                  <Menu.Item onClick={copyMarkdownFromMenu}>
+                    <Menu.ItemLabel>Copy Markdown</Menu.ItemLabel>
+                  </Menu.Item>
+                  <Menu.Separator />
+                  <Menu.Item variant="destructive" onClick={deleteFromMenu}>
+                    <Menu.ItemLabel>Delete</Menu.ItemLabel>
+                  </Menu.Item>
+                </>
+              )}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

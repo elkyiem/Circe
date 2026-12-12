@@ -1,27 +1,53 @@
 import { $createHeadingNode } from "@lexical/rich-text";
+import { isElement } from "@pond/ui/dom";
 import {
+  $createNodeSelection,
   $createParagraphNode,
   $createTextNode,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
+  $isElementNode,
+  $isNodeSelection,
   $isRangeSelection,
   $isTextNode,
   COMMAND_PRIORITY_LOW,
   FORMAT_TEXT_COMMAND,
   getNearestEditorFromDOMNode,
+  KEY_BACKSPACE_COMMAND,
   KEY_DOWN_COMMAND,
   KEY_ENTER_COMMAND,
+  KEY_ESCAPE_COMMAND,
+  $setSelection,
 } from "lexical";
 import type { LexicalEditor } from "lexical";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { CardThumb } from "@/features/saves/components/card/media";
 import { normalise, SavePatchSchema } from "@/features/saves/lib/reconcile";
 import { pool } from "@/features/saves/state/pool";
 import type { Save } from "@/features/saves/types";
 import { bridge } from "@/shared/test/pond-bridge";
+import {
+  $canonicalBlockKeys,
+  $selectCanonicalBlockKeys,
+} from "./block-selection/blocks";
+import {
+  $createCollapsibleContainerNode,
+  $createCollapsibleContentNode,
+  $createCollapsibleTitleNode,
+} from "./collapsible";
+import { $createImageNode } from "./image-node";
 import {
   NOTE_BODY_PLACEHOLDER,
   NOTE_TITLE_PLACEHOLDER,
@@ -127,6 +153,71 @@ async function clickChecklistItem(
       }),
     );
   });
+}
+
+function pointerEvent(type: string, x: number, y: number): MouseEvent {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    clientX: x,
+    clientY: y,
+  });
+  Object.defineProperty(event, "pointerId", { value: 1 });
+  return event;
+}
+
+async function openBlockMenu(
+  host: HTMLElement,
+  block: HTMLElement,
+): Promise<void> {
+  const rect = block.getBoundingClientRect();
+  await act(async () => {
+    block.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        clientX: rect.left + Math.min(20, rect.width / 2),
+        clientY: rect.top + Math.min(8, rect.height / 2),
+      }),
+    );
+  });
+  const grip = await vi.waitFor(() => {
+    const element = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Move Block"]',
+    );
+    if (!element) throw new Error("Missing block grip");
+    return element;
+  });
+  await act(async () => grip.click());
+}
+
+async function chooseMenuItem(label: string): Promise<void> {
+  const item = await vi.waitFor(() => {
+    const element = [
+      ...document.querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+    ].find((candidate) => candidate.textContent?.includes(label));
+    if (!element) throw new Error(`Missing ${label} item`);
+    return element;
+  });
+  await act(async () => item.click());
+}
+
+function clipboardWriteSpy() {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText");
+  onTestFinished(() => writeText.mockRestore());
+  return writeText;
+}
+
+async function expectClipboardWrite(
+  writeText: ReturnType<typeof clipboardWriteSpy>,
+  markdown: string,
+): Promise<void> {
+  expect(writeText).toHaveBeenCalledWith(markdown);
+  const result = writeText.mock.results.at(-1);
+  if (result?.type !== "return") {
+    throw new Error("Clipboard write did not return");
+  }
+  await expect(result.value).resolves.toBeUndefined();
 }
 
 /** Opens the ••• menu above a Note and picks an item by its label. */
@@ -496,6 +587,79 @@ describe("text viewer", () => {
     );
   });
 
+  it("moves a nested-list parent with its children using the keyboard", async () => {
+    const save = noteSave({ description: "- one\n  - nested\n- two" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    const editor = editorFromHost(host);
+    await act(async () => {
+      editor.update(() => {
+        const text = $getRoot()
+          .getAllTextNodes()
+          .find((node) => node.getTextContent() === "one");
+        if (!text) throw new Error("Missing nested-list parent");
+        text.selectEnd();
+      });
+    });
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          metaKey: true,
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(markdownFromEditor(editor)).toBe("- two\n- one\n  - nested");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      "Moved block to position 2 of 2.",
+    );
+  });
+
+  it("moves a visible nested list item from its own grip", async () => {
+    const save = noteSave({
+      description: "- parent\n  - a\n  - b\n- after",
+    });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("b"));
+    const editor = editorFromHost(host);
+    const nested = [...host.querySelectorAll<HTMLElement>("li")].find(
+      (element) => element.textContent === "b",
+    );
+    if (!nested) throw new Error("Missing nested list item");
+    const rect = nested.getBoundingClientRect();
+    await act(async () => {
+      nested.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: rect.left + Math.min(20, rect.width / 2),
+          clientY: rect.top + Math.min(8, rect.height / 2),
+        }),
+      );
+    });
+    const grip = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Move Block"]',
+    );
+    if (!grip) throw new Error("Missing block grip");
+    await act(async () => grip.click());
+    const moveUp = await vi.waitFor(() => {
+      const item = [
+        ...document.querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+      ].find((element) => element.textContent?.includes("Move Up"));
+      if (!item) throw new Error("Missing Move Up item");
+      return item;
+    });
+    await act(async () => moveUp.click());
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).toBe(
+        "- parent\n  - b\n  - a\n- after",
+      );
+    });
+  });
+
   it("renders imported text without editor chrome", async () => {
     const save = noteSave({
       source: "web",
@@ -702,6 +866,310 @@ describe("text viewer", () => {
     });
     await act(async () => root.render(<CardThumb save={save} />));
     expect(host.querySelector("[data-note-embed]")).not.toBeNull();
+  });
+
+  it("copies one block's Markdown from its grip menu", async () => {
+    const save = noteSave({ description: "First\n\nSecond" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Second"));
+    const editor = editorFromHost(host);
+    const first = host.querySelector<HTMLElement>('[aria-label="Note"] p');
+    if (!first) throw new Error("Missing first block");
+    const writeText = clipboardWriteSpy();
+    await openBlockMenu(host, first);
+    await chooseMenuItem("Copy Markdown");
+    await expectClipboardWrite(writeText, "First");
+    expect(markdownFromEditor(editor)).toBe("First\n\nSecond");
+  });
+
+  it("copies canonical selected blocks from the group menu", async () => {
+    const save = noteSave({
+      description: "- one\n  - nested\n- two\n\nAfter",
+    });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("After"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() =>
+      $canonicalBlockKeys().filter((key) => {
+        const text = $getNodeByKey(key)?.getTextContent();
+        return text === "one" || text === "After";
+      }),
+    );
+    expect(keys).toHaveLength(2);
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys(keys);
+      });
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        2,
+      ),
+    );
+    const item = host.querySelector<HTMLElement>('[aria-label="Note"] ul > li');
+    if (!item) throw new Error("Missing selected list item");
+    const writeText = clipboardWriteSpy();
+    await openBlockMenu(host, item);
+    expect(document.body.textContent).toContain("2 blocks");
+    await chooseMenuItem("Copy Markdown");
+    await expectClipboardWrite(writeText, "- one\n  - nested\n\nAfter");
+    expect(markdownFromEditor(editor)).toBe(
+      "- one\n  - nested\n- two\n\nAfter",
+    );
+  });
+
+  it("selects a block from its grip and deletes it from the menu", async () => {
+    const save = noteSave({ description: "First\n\nSecond" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Second"));
+    const editor = editorFromHost(host);
+    const note = host.querySelector<HTMLElement>('[aria-label="Note"]');
+    if (!note) throw new Error("Missing note editor");
+    const first = note.children[0];
+    if (!isElement(first)) throw new Error("Missing first block");
+    const rect = first.getBoundingClientRect();
+    await act(async () => {
+      first.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: rect.left + Math.min(20, rect.width / 2),
+          clientY: rect.top + Math.min(8, rect.height / 2),
+        }),
+      );
+    });
+    const grip = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Move Block"]',
+    );
+    if (!grip) throw new Error("Missing block grip");
+    await act(async () => grip.click());
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        1,
+      );
+      expect(document.body.textContent).toContain("Delete");
+    });
+    editor.read(() => {
+      expect($isNodeSelection($getSelection())).toBe(true);
+    });
+    const halo = document.querySelector<HTMLElement>("[data-note-block-halo]");
+    if (!halo) throw new Error("Missing block halo");
+    const haloRect = halo.getBoundingClientRect();
+    const noteRect = note.getBoundingClientRect();
+    expect(Math.abs(haloRect.left - rect.left)).toBeLessThan(2);
+    expect(Math.abs(haloRect.top - rect.top)).toBeLessThan(2);
+    expect(Math.abs(haloRect.width - noteRect.width)).toBeLessThan(2);
+    expect(
+      [...document.querySelectorAll("button")].map((button) =>
+        button.getAttribute("aria-label"),
+      ),
+    ).not.toContain("Bold");
+    const deleteItem = [
+      ...document.querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+    ].find((element) => element.textContent?.includes("Delete"));
+    if (!deleteItem) throw new Error("Missing Delete item");
+    await act(async () => deleteItem.click());
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).not.toContain("First");
+      expect(markdownFromEditor(editor)).toContain("Second");
+    });
+  });
+
+  it("marquee-selects blocks, deletes them natively, and clears with Escape", async () => {
+    const save = noteSave({ description: "First\n\nSecond\n\nThird" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+    const editor = editorFromHost(host);
+    const note = host.querySelector<HTMLElement>('[aria-label="Note"]');
+    const body = note?.parentElement;
+    const documentElement = body?.parentElement;
+    const first = note?.children[0];
+    const second = note?.children[1];
+    if (
+      !note ||
+      !body ||
+      !documentElement ||
+      !isElement(first) ||
+      !isElement(second)
+    ) {
+      throw new Error("Missing note blocks");
+    }
+    const noteRect = note.getBoundingClientRect();
+    const firstRect = first.getBoundingClientRect();
+    const secondRect = second.getBoundingClientRect();
+    const startX = noteRect.left - 8;
+    const startY = firstRect.top + 1;
+    const endX = noteRect.right - 1;
+    const endY = secondRect.bottom - 1;
+    await act(async () => {
+      documentElement.dispatchEvent(
+        pointerEvent("pointerdown", startX, startY),
+      );
+      window.dispatchEvent(pointerEvent("pointermove", endX, endY));
+    });
+    await vi.waitFor(() =>
+      expect(
+        document.querySelectorAll("[data-selection-marquee]"),
+      ).toHaveLength(1),
+    );
+    expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(2);
+    await act(async () => {
+      window.dispatchEvent(pointerEvent("pointerup", endX, endY));
+    });
+    await vi.waitFor(() => {
+      expect(
+        document.querySelectorAll("[data-selection-marquee]"),
+      ).toHaveLength(0);
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        2,
+      );
+    });
+    const selectedCount = editor.read(() => {
+      const selection = $getSelection();
+      return $isNodeSelection(selection) ? selection.getNodes().length : 0;
+    });
+    expect(selectedCount).toBe(2);
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_BACKSPACE_COMMAND,
+        new KeyboardEvent("keydown", { key: "Backspace" }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).not.toContain("First");
+      expect(markdownFromEditor(editor)).not.toContain("Second");
+      expect(markdownFromEditor(editor)).toContain("Third");
+    });
+
+    await act(async () => {
+      documentElement.dispatchEvent(
+        pointerEvent("pointerdown", startX, startY),
+      );
+      window.dispatchEvent(
+        pointerEvent("pointermove", endX, firstRect.bottom - 1),
+      );
+      window.dispatchEvent(
+        pointerEvent("pointerup", endX, firstRect.bottom - 1),
+      );
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        1,
+      ),
+    );
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_ESCAPE_COMMAND,
+        new KeyboardEvent("keydown", { key: "Escape" }),
+      );
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        0,
+      ),
+    );
+    editor.read(() => {
+      expect($getSelection()).toBeNull();
+    });
+  });
+
+  it("moves a block inside a collapsible from its own grip", async () => {
+    const save = noteSave({
+      description:
+        "Before\n\n:::collapse\nTitle\n\nInner one\n\nInner two\n:::\n\nAfter",
+    });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Inner two"));
+    const editor = editorFromHost(host);
+    const inner = [
+      ...host.querySelectorAll<HTMLElement>('[aria-label="Note"] p'),
+    ].find((element) => element.textContent === "Inner two");
+    if (!inner) throw new Error("Missing inner block");
+    const rect = inner.getBoundingClientRect();
+    await act(async () => {
+      inner.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: rect.left + Math.min(20, rect.width / 2),
+          clientY: rect.top + Math.min(8, rect.height / 2),
+        }),
+      );
+    });
+    const grip = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Move Block"]',
+    );
+    if (!grip) throw new Error("Missing block grip");
+    await act(async () => grip.click());
+    const moveUp = await vi.waitFor(() => {
+      const item = [
+        ...document.querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+      ].find((element) => element.textContent?.includes("Move Up"));
+      if (!item) throw new Error("Missing Move Up item");
+      return item;
+    });
+    await act(async () => moveUp.click());
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).toContain(
+        ":::collapse\nTitle\n\nInner two\n\nInner one\n:::",
+      );
+    });
+    expect(markdownFromEditor(editor).startsWith("Before")).toBe(true);
+  });
+
+  it("moves a selected image inside a collapsible with the keyboard", async () => {
+    const save = noteSave();
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    const editor = editorFromHost(host);
+    let contentKey = "";
+    await act(async () => {
+      editor.update(() => {
+        const image = $createImageNode({
+          src: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+          alt: "Pixel",
+        });
+        const content = $createCollapsibleContentNode().append(
+          $createParagraphNode().append($createTextNode("Text")),
+          image,
+        );
+        contentKey = content.getKey();
+        $getRoot().clear();
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode("Before")),
+          $createCollapsibleContainerNode(true).append(
+            $createCollapsibleTitleNode().append(
+              $createParagraphNode().append($createTextNode("Title")),
+            ),
+            content,
+          ),
+        );
+        const selection = $createNodeSelection();
+        selection.add(image.getKey());
+        $setSelection(selection);
+      });
+    });
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          metaKey: true,
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    const order = editor.read(() => {
+      const content = $getNodeByKey(contentKey);
+      return $isElementNode(content)
+        ? content.getChildren().map((node) => node.getType())
+        : [];
+    });
+    expect(order).toEqual(["image", "paragraph"]);
   });
 });
 

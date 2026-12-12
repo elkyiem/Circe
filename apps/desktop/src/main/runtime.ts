@@ -3,15 +3,13 @@ import log from "electron-log/main.js";
 import { getPrefs, invalidatePrefs } from "./core/prefs";
 import { startHttpServer } from "./http/server";
 import { setLinuxAutostart } from "./lib/linux-autostart";
+import { LOGIN_LAUNCH_ARG } from "./lifecycle";
 import {
   createRuntimeControls,
   localApiLaunchPolicy,
 } from "./runtime-controls";
 import { setTrayVisible } from "./tray";
 import { setCloseToTray } from "./window";
-
-/** Windows and Linux have no wasOpenedAtLogin, so the login item passes this flag instead. */
-export const LOGIN_LAUNCH_ARG = "--hidden";
 
 export const runtimeControls = createRuntimeControls({
   httpPolicy: localApiLaunchPolicy(process.env),

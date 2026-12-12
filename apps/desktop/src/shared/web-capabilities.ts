@@ -327,6 +327,7 @@ export const WEB_QUERY_ACCESS = {
   "transferJobs.retry": "browser",
   "updates.applyPrefs": "write",
   "updates.currentNotice": "read",
+  "updates.lastInstall": "read",
   "updates.checkNow": "read",
   "updates.download": "write",
   "updates.install": "write",

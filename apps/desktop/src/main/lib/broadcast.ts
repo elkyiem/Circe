@@ -1,5 +1,6 @@
 import log from "electron-log/main.js";
 import { electronApi } from "../electron-api";
+import { isPondPageUrl } from "./trusted-url";
 
 type BroadcastListener = <Value>(channel: string, payload: Value) => void;
 const listeners = new Set<BroadcastListener>();
@@ -12,6 +13,7 @@ export function subscribeBroadcast(listener: BroadcastListener): () => void {
   };
 }
 
+/** Each send clones the payload, so hidden harvest, render and extract windows, which never listen, are skipped. */
 export function broadcast<T>(channel: string, payload: T): void {
   for (const listener of listeners) {
     try {
@@ -22,12 +24,14 @@ export function broadcast<T>(channel: string, payload: T): void {
   }
   for (const win of electronApi.BrowserWindow?.getAllWindows() ?? []) {
     if (
-      !win.isDestroyed() &&
-      !win.webContents.isDestroyed() &&
-      !win.webContents.isCrashed() &&
-      !win.webContents.mainFrame.detached
+      win.isDestroyed() ||
+      win.webContents.isDestroyed() ||
+      win.webContents.isCrashed() ||
+      win.webContents.mainFrame.detached ||
+      !isPondPageUrl(win.webContents.getURL())
     ) {
-      win.webContents.send(channel, payload);
+      continue;
     }
+    win.webContents.send(channel, payload);
   }
 }

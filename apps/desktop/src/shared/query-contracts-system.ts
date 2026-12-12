@@ -36,7 +36,7 @@ import type {
   LargestSavesResult,
   StorageAttributionResult,
 } from "./storage-insights";
-import type { UpdateNotice } from "./update-notice";
+import type { UpdateNotice, UpdateOutcome } from "./update-notice";
 
 export const MediaUnderstandInputSchema = z.strictObject({
   saveId: z.string().min(1),
@@ -356,6 +356,7 @@ export interface SystemQueryResults {
   "api.status": LocalApiStatus;
   "updates.applyPrefs": OkResult;
   "updates.currentNotice": UpdateNotice | null;
+  "updates.lastInstall": UpdateOutcome | null;
   "updates.checkNow":
     | OkResult<{ version?: string }>
     | ReasonFailure<"dev_build">;

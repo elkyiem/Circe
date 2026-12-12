@@ -6,7 +6,7 @@ import { trashSection } from "@/features/settings/lib/config-trash";
 
 export const librarySection: SectionConfig = {
   title: "Library",
-  description: "Manage the open library.",
+  description: "Name, logo, browsers, Inbox, and Trash for the open library.",
   keywords: [
     "library",
     "identity",

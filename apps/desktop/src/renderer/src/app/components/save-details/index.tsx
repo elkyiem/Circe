@@ -58,8 +58,13 @@ function useInspectorSaveIds(): Array<string> {
   );
 }
 
-export function SaveDetails() {
-  const currentIds = useInspectorSaveIds();
+/** The Details pane for the open Save or the selection, or for `saveId` alone when given, as Explore's card view does. */
+export function SaveDetails({ saveId: only }: { saveId?: string } = {}) {
+  const followed = useInspectorSaveIds();
+  const currentIds = useMemo(
+    () => (only ? [only] : followed),
+    [only, followed],
+  );
   /** The inspector renders after the selection paints, and a held arrow key skips the saves it passes. */
   const deferredIds = useDeferredValue(currentIds);
   /** Deferring only helps between two selections, so neither a first selection nor "Nothing Selected" waits behind the other. */
@@ -83,6 +88,13 @@ export function SaveDetails() {
         </Suspense>
       );
     }
+    /** One pass over the selection; counting per folder was folders × Saves on every selection change. */
+    const counts = new Map<string, number>();
+    for (const id of saveIds) {
+      for (const folderId of memberships[id] ?? []) {
+        counts.set(folderId, (counts.get(folderId) ?? 0) + 1);
+      }
+    }
     return (
       <Suspense fallback={null}>
         <SaveInspector
@@ -94,11 +106,7 @@ export function SaveDetails() {
             parentId: folder.parentId,
             icon: folderViews[folder.id]?.icon,
             color: folder.color,
-            count: saveIds.reduce(
-              (total, id) =>
-                total + ((memberships[id] ?? []).includes(folder.id) ? 1 : 0),
-              0,
-            ),
+            count: counts.get(folder.id) ?? 0,
           }))}
         />
       </Suspense>

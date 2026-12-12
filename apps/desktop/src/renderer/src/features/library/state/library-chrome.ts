@@ -1,6 +1,6 @@
 import { useSelector } from "@tanstack/react-store";
 import { Store } from "@tanstack/store";
-import { beginLibraryLayoutTransition } from "@/features/library/lib/library-layout-transition";
+import { markLibraryLayoutTransition } from "@/features/library/lib/library-layout-transition";
 import type { LibraryNav } from "@/shared/lib/library-nav";
 import { isBrowserRuntime } from "@/shared/lib/platform";
 import { currentRouteMeta, useRouteMeta } from "@/shared/lib/route-meta";
@@ -106,7 +106,7 @@ export const libraryChrome = {
     );
   },
   toggleSidebar(): void {
-    beginLibraryLayoutTransition();
+    markLibraryLayoutTransition();
     if (!store.state.sidebarOpen && overlayPanels())
       libraryChrome.setDetailsOpen(false);
     store.setState((s) => {
@@ -131,7 +131,7 @@ export const libraryChrome = {
   },
   setDetailsOpen(detailsOpen: boolean): void {
     if (store.state.detailsOpen === detailsOpen) return;
-    beginLibraryLayoutTransition();
+    markLibraryLayoutTransition();
     if (detailsOpen && store.state.sidebarOpen && overlayPanels())
       libraryChrome.toggleSidebar();
     try {

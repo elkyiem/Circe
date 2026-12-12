@@ -164,6 +164,14 @@ starting another host. No dev or watch command belongs in E2E verification.
   search in the Library search box. Pond reads document text only on AC power,
   so on battery the scenario checks the import and both queries, prints
   `E2E_CASE_SKIPPED`, and leaves extraction unproven; rerun it plugged in.
+- Pond 2.11.0.1 additions (upstream v2.10.0 to v2.11.0 and one commit after) run
+  as shared scenarios (`e2e/upstream-2-11-cases.cjs`). A Library logo with a
+  custom hex tile and glyph color persists through both transports' validation,
+  a swatch name still does, and a malformed color is refused. The `annotation:`
+  keyword and the Annotation search scope find a Save by its notes. The rail's
+  Explore button opens the whole-Library map full page, and the Organize panel
+  shows its Style (Flat/3D) and Shape choices. `updates.lastInstall` stays pending:
+  it confirms an installed update, and the sandboxed host never runs the updater.
 - The headless server suite (`smoke-headless-server.cjs`, `pnpm e2e
   --suite=headless-server`) runs `Pond --server` as its own process: refused flag
   combinations and a short `POND_SERVER_TOKEN`, a created `server-token` file

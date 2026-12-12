@@ -24,6 +24,14 @@ const IS_MAC = BROWSER ? isMacHost() : SHORTCUT_PLATFORM === "mac";
 const IS_WINDOWS = BROWSER ? !IS_MAC : SHORTCUT_PLATFORM === "windows";
 const HOST = IS_MAC ? "Mac host" : "host computer";
 
+function applyFailed(): void {
+  notify({
+    id: "settings-apply-error",
+    title: "Couldn't apply this setting",
+    description: "Try again or restart Pond.",
+  });
+}
+
 function runApply(
   channel:
     | "quickCapture.applyPrefs"
@@ -31,13 +39,10 @@ function runApply(
     | "window.applyPrefs"
     | "updates.applyPrefs",
 ): void {
-  void window.pond.query(channel, {}).catch(() =>
-    notify({
-      id: "settings-apply-error",
-      title: "Couldn't apply this setting",
-      description: "Try again or restart Pond.",
-    }),
-  );
+  /** Main reports a failed apply as a result, not a rejection. */
+  void window.pond.query(channel, {}).then((result) => {
+    if (!result.ok) applyFailed();
+  }, applyFailed);
 }
 
 export const generalSection = defineCustomSection({

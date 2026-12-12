@@ -6,7 +6,7 @@ import log from "electron-log/main.js";
 import { IPC } from "../../shared/constants";
 import type { HistoryState } from "../../shared/history-contracts";
 import { broadcast } from "../lib/broadcast";
-import { executeBatch, withMutationScope } from "./executor";
+import { executeBatch, mutationsSettled, withMutationScope } from "./executor";
 
 const MAX_HISTORY = 200;
 
@@ -37,6 +37,8 @@ export function createUndoHistory(
   commit: (transactions: Array<Transaction>) => Promise<void>,
   changed?: (state: HistoryState) => void,
   createId: () => string = randomUUID,
+  /** Resolves once changes already in flight have recorded their steps, so Undo never reverses the step before the latest. */
+  settled: () => Promise<void> = async () => {},
 ) {
   const undoStack: Array<UndoStep> = [];
   const redoStack: Array<UndoStep> = [];
@@ -69,7 +71,7 @@ export function createUndoHistory(
     }
   }
   function serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = commandTail.then(operation);
+    const result = commandTail.then(settled).then(operation);
     commandTail = result.then(
       () => {},
       () => {},
@@ -200,6 +202,8 @@ const history = createUndoHistory(
     await executeBatch(transactions);
   },
   (state) => broadcast(IPC.historyChanged, state),
+  randomUUID,
+  mutationsSettled,
 );
 export function recordForUndo(transaction: Transaction): string | null {
   return history.record([transaction]);

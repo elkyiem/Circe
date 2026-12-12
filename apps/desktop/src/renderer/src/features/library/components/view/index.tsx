@@ -34,6 +34,7 @@ import { resultNavigation } from "@/features/saves/navigation";
 import { useSavePaging } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
 import { MatchesEmpty } from "@/shared/components/matches-empty";
+import { SelectionMarquee } from "@/shared/components/selection-marquee";
 import type { LibraryNav } from "@/shared/lib/library-nav";
 import { usePrefs } from "@/shared/state/prefs";
 import { buildEmptyGalleryMenu } from "./empty-gallery-menu";
@@ -96,9 +97,14 @@ function LibraryEmptyState({
   );
 }
 
+/** Owns the marquee rectangle so each pointer move re-renders only the marquee, not the grid. */
+function LibraryMarquee() {
+  const { rectangle } = useRectangleSelection();
+  return rectangle ? <SelectionMarquee rectangle={rectangle} /> : null;
+}
+
 export function LibraryView() {
   const data = useLibraryState();
-  const marquee = useRectangleSelection();
   const nav = useLibraryNav() ?? ALL;
   const folders = useFolders();
   const paging = useSavePaging();
@@ -289,20 +295,7 @@ export function LibraryView() {
             onEndReached={canLoadAnotherPage ? onEndReached : undefined}
           />
         )}
-        {marquee.rectangle ? (
-          <div
-            aria-hidden="true"
-            style={{
-              position: "fixed",
-              pointerEvents: "none",
-              zIndex: 10,
-              border: "1px solid var(--ds-accent)",
-              background:
-                "color-mix(in srgb, var(--ds-accent) 15%, transparent)",
-              ...marquee.rectangle,
-            }}
-          />
-        ) : null}
+        <LibraryMarquee />
         <HoverPreview />
       </LibraryGrid.Root>
     </SaveCollectionContextMenu>
