@@ -17,12 +17,10 @@ describe("grantsPermission", () => {
       requestingUrl: "http://localhost:5173/index.html",
       rendererUrl: "http://localhost:5173",
     },
-  ])(
-    "lets Pond's renderer enter full screen from $requestingUrl",
-    (request) => {
-      expect(grantsPermission(request)).toBe(true);
-    },
-  );
+    { ...appRequest, permission: "clipboard-sanitized-write" },
+  ])("lets Pond's renderer use $permission from $requestingUrl", (request) => {
+    expect(grantsPermission(request)).toBe(true);
+  });
 
   it.each([
     { ...appRequest, permission: "media" },
@@ -30,6 +28,12 @@ describe("grantsPermission", () => {
     { ...appRequest, isMainFrame: false },
     { ...appRequest, requestingUrl: "https://x.com/home" },
     { ...appRequest, requestingUrl: "pond://_replay/index.html" },
+    {
+      ...appRequest,
+      permission: "clipboard-sanitized-write",
+      requestingUrl: "https://x.com/home",
+    },
+    { ...appRequest, permission: "clipboard-read" },
     { ...appRequest, requestingUrl: "http://localhost:5173/index.html" },
   ])("denies %o", (request) => {
     expect(grantsPermission(request)).toBe(false);

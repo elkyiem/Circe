@@ -163,7 +163,10 @@ The launcher requires `POND_SANDBOX`, defaults to the checkout's ignored
 never imports normal Pond sessions. The sandbox owns app-data, Chromium storage,
 home/Library, logs and native socket. Explicit host font activation uses the real
 OS user Fonts directory; all other Library isolation remains in that profile. Upstream sandbox guards suppress protocol
-registration, native-host installation, shortcuts and auto-updates. Keep the
+registration, native-host installation, shortcuts and auto-updates. Circé also
+hides every update control (`isCirce()` in the renderer: a visiting browser, or
+the host window the launcher opened with `--circe-host`), and browsers cannot
+call `updates.*`. Keep the
 normal Pond app installed and its Library closed to this development host.
 
 The listener binds `127.0.0.1:4789` by default. `CIRCE_WEB_ORIGIN` and the optional

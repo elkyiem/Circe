@@ -4,6 +4,7 @@ import { resolve as resolvePath } from "node:path";
 import { app, ipcMain, session } from "electron";
 import log from "electron-log/main.js";
 import { DEFAULT_APP_ICON } from "../shared/app-icons";
+import { isCirceHostEnv } from "../shared/circe-host";
 import { IPC } from "../shared/constants";
 import type { RecentMenuEntry } from "../shared/constants";
 import { sandboxAppPaths } from "./app-paths";
@@ -89,8 +90,7 @@ handOffMcpToLauncher(app.isPackaged);
 markStartup("modules-loaded");
 
 /** Force app.name before any menu/dock work; dev falls back to "Electron" otherwise. */
-const webHostRequested =
-  (process.env.CIRCE_WEB ?? process.env.IRIS_WEB) === "1";
+const webHostRequested = isCirceHostEnv(process.env);
 app.setName(webHostRequested ? "Circé" : "Pond");
 if (webHostRequested) {
   /** Chromium's HTTP header bridge cannot carry the accented display name. */

@@ -3,7 +3,6 @@ import { UpdateNoticeSchema } from "@shared/update-notice";
 import { Store } from "@tanstack/store";
 import { z } from "zod";
 import { loadAppInfo } from "@/shared/lib/app-info";
-import { isBrowserRuntime } from "@/shared/lib/platform";
 
 export type UpdateDialogView =
   | { kind: "checking" }
@@ -19,8 +18,6 @@ export interface UpdateDialogModel {
 
 const CHECK_FAILED = "Couldn't check for updates. Try again.";
 const DEV_BUILD = "Updates are only available in packaged builds.";
-const HOST_SOURCE_BUILD =
-  "This host runs from source. Updates are applied when the Circé host is rebuilt.";
 
 const CheckResultSchema = z.union([
   z.object({
@@ -84,11 +81,7 @@ function failureView(
   result: Exclude<UpdateCheckResult, { ok: true }>,
 ): UpdateDialogView {
   if ("reason" in result) {
-    return {
-      kind: "failed",
-      message: isBrowserRuntime() ? HOST_SOURCE_BUILD : DEV_BUILD,
-      retry: false,
-    };
+    return { kind: "failed", message: DEV_BUILD, retry: false };
   }
   const message = result.error?.trim() ? result.error : CHECK_FAILED;
   return { kind: "failed", message, retry: true };

@@ -1,7 +1,17 @@
 import { SHORTCUT_PLATFORM } from "@shared/shortcuts";
 
+declare global {
+  /** Set by the preload in the host window the Circé launcher opened. */
+  var __circeHost: boolean | undefined;
+}
+
 export function isBrowserRuntime(): boolean {
   return globalThis.document?.documentElement.dataset.runtime === "browser";
+}
+
+/** Circé, in a visiting browser or the host's own window. It runs from source, so it never offers Pond updates. */
+export function isCirce(): boolean {
+  return isBrowserRuntime() || globalThis.__circeHost === true;
 }
 
 /** navigator.platform is stable for the process lifetime; resolve the reveal label once. */

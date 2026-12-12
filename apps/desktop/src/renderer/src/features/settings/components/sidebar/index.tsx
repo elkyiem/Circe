@@ -18,7 +18,7 @@ import { SpecMoreMenu } from "@/shared/components/spec-context-menu";
 import { useRouteLocation } from "@/shared/hooks/use-route-location";
 import { preloadWhenIdle } from "@/shared/lib/lazy-with-preload";
 import { openSettings } from "@/shared/lib/open-settings";
-import { FILE_MANAGER } from "@/shared/lib/platform";
+import { FILE_MANAGER, isCirce } from "@/shared/lib/platform";
 import { whatsNewDialog } from "@/shared/state/whats-new";
 
 interface SectionResult {
@@ -28,11 +28,16 @@ interface SectionResult {
 
 function moreItems(): Array<MenuItemSpec> {
   return [
-    {
-      label: "Check for Updates",
-      icon: <IconRefresh />,
-      onClick: () => requestUpdateCheck(),
-    },
+    /** Circé runs from source and never installs Pond updates. */
+    ...(isCirce()
+      ? []
+      : [
+          {
+            label: "Check for Updates",
+            icon: <IconRefresh />,
+            onClick: () => requestUpdateCheck(),
+          },
+        ]),
     {
       label: "What's New",
       icon: <IconGift />,

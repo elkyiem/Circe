@@ -1,3 +1,4 @@
+import { isCirceHostEnv } from "../../shared/circe-host";
 import type { AppMenuContext, AppMenuItem } from "./types";
 
 export function buildSettingsItem(context: AppMenuContext): AppMenuItem {
@@ -26,11 +27,16 @@ export function buildApplicationSections(
           label: `About ${context.appName}`,
         },
         { type: "separator" },
-        {
-          label: "Check for Updates",
-          click: context.sendMenuAction("updates.check"),
-        },
-        { type: "separator" },
+        /** Circé runs from source and never installs Pond updates. */
+        ...(isCirceHostEnv(process.env)
+          ? []
+          : [
+              {
+                label: "Check for Updates",
+                click: context.sendMenuAction("updates.check"),
+              },
+              { type: "separator" as const },
+            ]),
         settingsItem,
         { type: "separator" },
         { role: "services" },

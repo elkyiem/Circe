@@ -22,7 +22,7 @@ import { FolderPickerHost } from "@/features/library/components/folder-picker";
 import { LibrarySwitchCover } from "@/features/library/components/library-switch-cover";
 import { RenameDialogHost } from "@/features/library/components/rename-dialog/host";
 import { UpdateDialog } from "@/features/settings/components/update-dialog";
-import { isBrowserRuntime } from "@/shared/lib/platform";
+import { isBrowserRuntime, isCirce } from "@/shared/lib/platform";
 import { usePrefs } from "@/shared/state/prefs";
 import type { PondApi } from "../../../preload";
 import { legacyLibraryHref } from "../browser/library-history";
@@ -255,7 +255,7 @@ function LibraryApp() {
                 {isBrowserRuntime() && <BrowserHostLocations />}
               </Suspense>
               <ConversionDialogHost />
-              <UpdateDialog />
+              {isCirce() ? null : <UpdateDialog />}
               <WhatsNewDialog />
               <SupportDialog />
               <FishIntroDialog />

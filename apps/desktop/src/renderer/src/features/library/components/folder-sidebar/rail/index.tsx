@@ -20,6 +20,7 @@ import { useInboxSignal } from "@/features/notifications";
 import { UpdateButton } from "@/features/settings";
 import { preloadWhenIdle } from "@/shared/lib/lazy-with-preload";
 import { openExplore } from "@/shared/lib/open-explore";
+import { isCirce } from "@/shared/lib/platform";
 import type { ShortcutId } from "@/shared/lib/shortcuts";
 import { usePrefs } from "@/shared/state/prefs";
 import { preloadLibraryNav, selectLibraryNav } from "../navigation";
@@ -180,7 +181,7 @@ export function Rail({ value, sections, onSectionChange }: RailProps) {
             sidebar.destinations[kind] ? [page(kind)] : [],
           )}
           <span className={styles.spacer} aria-hidden />
-          <UpdateButton />
+          {isCirce() ? null : <UpdateButton />}
           <WhatsNewButton />
         </ToggleGroup>
         <HelpMenu />

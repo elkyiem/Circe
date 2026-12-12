@@ -68,43 +68,59 @@ exports.libraryCases = [
     },
   },
   {
-    id: "updates.check-dialog",
+    id: "updates.absent-in-circe",
     queries: ["updates.checkNow"],
     async verify(controls) {
-      const { query, run } = controls;
-      const { navigate, clickText } = createNavigation(controls);
-      const browser = await run(
-        "document.documentElement.dataset.runtime === 'browser'",
+      const { query, run, waitFor, mode } = controls;
+      const { navigate } = createNavigation(controls);
+      // Circé runs from source: neither the browser nor the host's own window offers Pond's updater.
+      assert.equal(
+        await run(
+          "document.documentElement.dataset.runtime === 'browser' || window.__circeHost === true",
+        ),
+        true,
       );
-      // Built E2E bundles are unpackaged, so the host reports a development build.
-      const result = await query("updates.checkNow");
-      assert.deepEqual(result, { ok: false, reason: "dev_build" });
       await navigate(
         "/settings/general",
-        "Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Check Now')",
+        "document.body.innerText.includes('Read the release notes')",
       );
-      const description = browser
-        ? "Look for a newer build for your host computer."
-        : "Look for a newer build.";
+      const general = await run("document.body.innerText");
+      assert.ok(general.includes("What's New"));
       assert.ok(
-        await run(
-          `document.body.innerText.includes(${JSON.stringify(description)})`,
-        ),
+        !general.includes("Check for Updates"),
+        "Settings offers updates",
       );
-      await clickText("button", "Check Now");
-      const message = browser
-        ? "This host runs from source. Updates are applied when the Circé host is rebuilt."
-        : "Updates are only available in packaged builds.";
-      await controls.waitFor(
-        `Boolean(document.querySelector('[role=dialog], [role=alertdialog]')) && document.body.innerText.includes(${JSON.stringify(message)})`,
-      );
-      await controls.snapshot(`${controls.mode}-update-check`);
-      await controls.press("Escape");
-      await controls.waitFor(
-        "!document.querySelector('[role=dialog], [role=alertdialog]')",
+      assert.ok(
+        !general.includes("Automatic Updates"),
+        "Settings offers updates",
       );
       await navigate("/", "document.querySelector('[data-library-search]')");
-      return { devBuildExplained: true, dialogDismissed: true };
+      await run(
+        "document.querySelector('button[aria-label=\"Help\"]').setAttribute('data-e2e-target','help')",
+      );
+      await controls.click('[data-e2e-target="help"]');
+      await waitFor(
+        "Array.from(document.querySelectorAll('[role=menuitem]')).some((item) => item.textContent.includes('Keyboard Shortcuts'))",
+      );
+      assert.equal(
+        await run(
+          "Array.from(document.querySelectorAll('[role=menuitem]')).some((item) => item.textContent.includes('Check for Updates'))",
+        ),
+        false,
+        "the Help menu offers updates",
+      );
+      await controls.press("Escape");
+      if (mode === "web") {
+        // The host refuses the updater's queries to visiting browsers.
+        await assert.rejects(query("updates.checkNow"));
+      } else {
+        // The host's own process still answers; it runs from source, so there is nothing to install.
+        assert.deepEqual(await query("updates.checkNow"), {
+          ok: false,
+          reason: "dev_build",
+        });
+      }
+      return { settingsHidden: true, helpMenuHidden: true };
     },
   },
 ];

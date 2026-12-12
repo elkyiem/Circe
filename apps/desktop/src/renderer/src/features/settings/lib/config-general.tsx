@@ -15,11 +15,13 @@ import {
   defineCustomSection,
   group,
 } from "@/features/settings/lib/engine-types";
-import { isBrowserRuntime, isMacHost } from "@/shared/lib/platform";
+import { isBrowserRuntime, isCirce, isMacHost } from "@/shared/lib/platform";
 import { SHORTCUT_PLATFORM } from "@/shared/lib/shortcuts";
 import { notify } from "@/shared/lib/toast";
 
 const BROWSER = isBrowserRuntime();
+/** Circé runs from source, so it shows What's New but never Pond's updater. */
+const CIRCE = isCirce();
 const IS_MAC = BROWSER ? isMacHost() : SHORTCUT_PLATFORM === "mac";
 const IS_WINDOWS = BROWSER ? !IS_MAC : SHORTCUT_PLATFORM === "windows";
 const HOST = IS_MAC ? "Mac host" : "host computer";
@@ -48,7 +50,7 @@ function runApply(
 export const generalSection = defineCustomSection({
   title: "Preferences",
   description: BROWSER
-    ? `Startup, networking, desktop windows and updates on your ${HOST}.`
+    ? `Startup, networking and desktop windows on your ${HOST}.`
     : IS_WINDOWS
       ? "Window behavior, notification area, and updates."
       : "Window behavior, menu bar, and updates.",
@@ -334,21 +336,22 @@ export const generalSection = defineCustomSection({
       ],
     }),
     group.prefs("updates", {
-      title: BROWSER ? "Host Updates" : "Updates",
+      title: CIRCE ? "What's New" : "Updates",
       items: [
         {
           control: "switch",
           key: "autoInstall",
           title: "Automatic Updates",
-          description: BROWSER
-            ? "Download host updates in the background and install them when the host quits."
-            : "Download updates in the background and install them when Pond quits.",
+          description:
+            "Download updates in the background and install them when Pond quits.",
+          visible: () => !CIRCE,
           apply: () => runApply("updates.applyPrefs"),
         },
         {
           control: "custom",
           key: "check-now",
           title: "Check for Updates",
+          visible: () => !CIRCE,
           render: () => <CheckNowRow />,
         },
         {

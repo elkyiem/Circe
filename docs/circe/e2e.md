@@ -48,8 +48,11 @@ starting another host. No dev or watch command belongs in E2E verification.
 - Pond 2.4–2.7 additions run as shared scenarios too: keyword search staying
   inside folder and Trash scope, Fetch All and Fetch on Launch, new Source saves
   filed into the Source's folder, purged items not fetched again, source-gate
-  hourly/daily limits, Library logo cropping and Pond tints, the Check for
-  Updates dialog, the Canvas minimap, and offline Download dialog validation.
+  hourly/daily limits, Library logo cropping and Pond tints, the Canvas
+  minimap, and offline Download dialog validation. Circé offers no updates:
+  `updates.absent-in-circe` checks that Settings and the Help menu have no
+  Check for Updates or Automatic Updates, and that the host refuses
+  `updates.checkNow` to browsers.
   UI scenarios navigate with `e2e/navigation.cjs` and save a screenshot per
   surface.
 - Pond 2.7.0.1 additions (upstream `main` after the v2.7.0 tag) run as shared scenarios: Quick Add capturing into the Inbox
@@ -170,8 +173,9 @@ starting another host. No dev or watch command belongs in E2E verification.
   a swatch name still does, and a malformed color is refused. The `annotation:`
   keyword and the Annotation search scope find a Save by its notes. The rail's
   Explore button opens the whole-Library map full page, and the Organize panel
-  shows its Style (Flat/3D) and Shape choices. `updates.lastInstall` stays pending:
-  it confirms an installed update, and the sandboxed host never runs the updater.
+  shows its Style (Flat/3D) and Shape choices. A marquee over three Note blocks
+  selects them, and the grip menu's Copy Markdown puts exactly those blocks on
+  the system clipboard. The `updates.*` queries are host-only and stay pending.
 - The headless server suite (`smoke-headless-server.cjs`, `pnpm e2e
   --suite=headless-server`) runs `Pond --server` as its own process: refused flag
   combinations and a short `POND_SERVER_TOKEN`, a created `server-token` file

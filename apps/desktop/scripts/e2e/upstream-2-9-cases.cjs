@@ -397,18 +397,8 @@ exports.upstream29Cases = [
         assert.deepEqual(found.ids, ids);
 
         await navigate("/", LIBRARY_READY);
-        // Right after a browser load, the Library can reset its search once; type again if the word didn't stay.
-        const searchHolds = `document.querySelector('[data-library-search]')?.innerText.includes(${JSON.stringify(word)})`;
-        for (let attempt = 0; ; attempt++) {
-          await click("[data-library-search]");
-          await type(word);
-          try {
-            await waitFor(searchHolds, 5000);
-            break;
-          } catch (error) {
-            if (attempt > 0) throw error;
-          }
-        }
+        await click("[data-library-search]");
+        await type(word);
         await waitFor(
           `document.querySelectorAll('[data-save-id]').length === 1 && Boolean(document.querySelector('[data-save-id="${ids[0]}"]'))`,
         );

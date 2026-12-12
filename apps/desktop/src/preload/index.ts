@@ -10,6 +10,7 @@ import {
   CanvasClientParamsSchema,
   createCanvasClient,
 } from "../shared/canvas-client";
+import { CIRCE_HOST_ARG } from "../shared/circe-host";
 import { COMBINE_IMAGES_WINDOW_IPC } from "../shared/combine-images-contracts";
 import type { CombineImagesWindowOpen } from "../shared/combine-images-contracts";
 import { IPC } from "../shared/constants";
@@ -655,6 +656,10 @@ function readShellHint(): ShellHint {
 try {
   contextBridge.exposeInMainWorld("pond", api);
   contextBridge.exposeInMainWorld("__pondShell", readShellHint());
+  contextBridge.exposeInMainWorld(
+    "__circeHost",
+    process.argv.includes(CIRCE_HOST_ARG),
+  );
 } catch (error) {
   // oxlint-disable-next-line no-console -- The preload has no logger; this reaches the renderer DevTools console when the bridge can't be exposed.
   console.error("[pond preload] contextBridge failed", error);

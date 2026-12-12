@@ -21,6 +21,7 @@ import {
 import { requestUpdateCheck } from "@/features/settings/update-check";
 import { BrowserExtensionDialog } from "@/shared/components/browser-extension-dialog";
 import { openSettings } from "@/shared/lib/open-settings";
+import { isCirce } from "@/shared/lib/platform";
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
 import { whatsNewDialog } from "@/shared/state/whats-new";
 
@@ -38,7 +39,8 @@ export function buildHelpMenuItems({
   onCheckForUpdates,
 }: {
   onBrowserExtension: () => void;
-  onCheckForUpdates: () => void;
+  /** Absent in Circé, which never installs Pond updates. */
+  onCheckForUpdates?: () => void;
 }): Array<MenuItemSpec> {
   return [
     {
@@ -53,11 +55,15 @@ export function buildHelpMenuItems({
       onClick: () => openSettings("shortcuts"),
     },
     { type: "separator" },
-    {
-      label: "Check for Updates",
-      icon: <IconRefresh />,
-      onClick: onCheckForUpdates,
-    },
+    ...(onCheckForUpdates
+      ? [
+          {
+            label: "Check for Updates",
+            icon: <IconRefresh />,
+            onClick: onCheckForUpdates,
+          },
+        ]
+      : []),
     {
       label: "Browser Extension",
       icon: <IconWindowDownload />,
@@ -113,7 +119,7 @@ export function HelpMenu() {
   const [extensionOpen, setExtensionOpen] = useState(false);
   const items = buildHelpMenuItems({
     onBrowserExtension: () => setExtensionOpen(true),
-    onCheckForUpdates: () => requestUpdateCheck(),
+    onCheckForUpdates: isCirce() ? undefined : () => requestUpdateCheck(),
   });
 
   return (

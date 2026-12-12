@@ -38,7 +38,13 @@ export function productionResponseHeaders(
   return headers;
 }
 
-/** Only Pond's own renderer may enter full screen; pond:// is excluded because it also replays archived pages. */
+/** What Pond's own renderer may do: enter full screen, and write text to the clipboard (Copy Markdown). */
+const RENDERER_PERMISSIONS: ReadonlySet<string> = new Set([
+  "fullscreen",
+  "clipboard-sanitized-write",
+]);
+
+/** Only Pond's own renderer gets these; pond:// is excluded because it also replays archived pages. */
 export function grantsPermission(input: {
   permission: string;
   isMainFrame: boolean;
@@ -49,7 +55,11 @@ export function grantsPermission(input: {
   const fromRenderer =
     requestingUrl.startsWith("file://") ||
     (!!rendererUrl && requestingUrl.startsWith(rendererUrl));
-  return input.permission === "fullscreen" && input.isMainFrame && fromRenderer;
+  return (
+    RENDERER_PERMISSIONS.has(input.permission) &&
+    input.isMainFrame &&
+    fromRenderer
+  );
 }
 
 type PermissionHandler = Parameters<
@@ -79,7 +89,18 @@ const grantAppFullscreen: PermissionHandler = (
 
 export function configureSessionDefaults(): void {
   session.defaultSession.setPermissionRequestHandler(grantAppFullscreen);
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setPermissionCheckHandler(
+    (wc, permission, _origin, details) =>
+      permission === "clipboard-sanitized-write" &&
+      !!wc &&
+      BrowserWindow.fromWebContents(wc)?.webContents === wc &&
+      grantsPermission({
+        permission,
+        isMainFrame: details.isMainFrame,
+        requestingUrl: details.requestingUrl ?? "",
+        rendererUrl: process.env.ELECTRON_RENDERER_URL,
+      }),
+  );
   try {
     session
       .fromPartition("persist:pond-scrapers")

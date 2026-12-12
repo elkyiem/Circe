@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { setTimeout: delay } = require("node:timers/promises");
 const { app, BrowserWindow, dialog, session, shell } = require("electron");
 const {
   chmodSync,
@@ -178,6 +179,8 @@ function driver(win) {
       button,
       clickCount,
     });
+    // insertText skips the input queue, so typing straight after a click could land before the click moved focus.
+    await settle();
   };
   const snapshot = async (name) => {
     await run(
@@ -240,10 +243,49 @@ function driver(win) {
     contents.sendInputEvent({ type: "keyDown", keyCode });
     contents.sendInputEvent({ type: "keyUp", keyCode });
   };
+  /** Lets the page handle queued input; capped, since a navigation can leave the page's script unanswered. */
+  const settle = () =>
+    Promise.race([
+      run("new Promise(resolve=>setTimeout(resolve,50))").catch(() => {}),
+      delay(500),
+    ]);
+  /** Moves the native pointer to a viewport point, for hover-only controls. */
+  const hover = async ({ x, y }) => {
+    contents.sendInputEvent({ type: "mouseMove", x, y });
+    await settle();
+  };
+  /** Presses at `from`, moves to `to` in steps with the button held, and releases, like a marquee drag. */
+  const drag = async (from, to, steps = 16) => {
+    await hover(from);
+    contents.sendInputEvent({
+      type: "mouseDown",
+      ...from,
+      button: "left",
+      clickCount: 1,
+    });
+    for (let step = 1; step <= steps; step += 1) {
+      contents.sendInputEvent({
+        type: "mouseMove",
+        x: Math.round(from.x + ((to.x - from.x) * step) / steps),
+        y: Math.round(from.y + ((to.y - from.y) * step) / steps),
+        modifiers: ["leftButtonDown"],
+      });
+      await settle();
+    }
+    contents.sendInputEvent({
+      type: "mouseUp",
+      ...to,
+      button: "left",
+      clickCount: 1,
+    });
+    await settle();
+  };
   return {
     run,
     waitFor,
     click,
+    hover,
+    drag,
     snapshot,
     press,
     chooseFolder,

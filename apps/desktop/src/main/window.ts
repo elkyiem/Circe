@@ -3,6 +3,7 @@ import type { BrowserWindowConstructorOptions } from "electron";
 import { app, BrowserWindow, nativeTheme, shell } from "electron";
 import log from "electron-log/main.js";
 import { DEFAULT_APP_ICON } from "../shared/app-icons";
+import { CIRCE_HOST_ARG, isCirceHostEnv } from "../shared/circe-host";
 import { IPC } from "../shared/constants";
 import type { MenuActionId } from "../shared/constants";
 import { SHELL_HINT_ARG } from "../shared/shell-hint";
@@ -190,6 +191,7 @@ async function buildLibraryWindow(): Promise<BrowserWindow> {
       additionalArguments: [
         `${SHELL_HINT_ARG}${JSON.stringify(shellHint)}`,
         `${SYSTEM_LOCALE_ARG}${systemLocale() ?? ""}`,
+        ...(isCirceHostEnv(process.env) ? [CIRCE_HOST_ARG] : []),
       ],
     },
   };

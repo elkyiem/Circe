@@ -8,6 +8,7 @@ import type { Server as NetServer } from "node:net";
 import { SAFARI_APP_GROUP } from "@pond/schema/native";
 import { app, globalShortcut, powerMonitor } from "electron";
 import log from "electron-log/main.js";
+import { isCirceHostEnv } from "../shared/circe-host";
 import { IPC } from "../shared/constants";
 import type { ShortcutId } from "../shared/shortcuts";
 import { fishMcp } from "./core/agent/fish-mcp/live";
@@ -85,8 +86,7 @@ let safariServer: NetServer | null = null;
 let webServer: RunningWebHost | null = null;
 
 /** Circé serves the Library to browsers when launched with CIRCE_WEB=1. */
-const webHostRequested =
-  (process.env.CIRCE_WEB ?? process.env.IRIS_WEB) === "1";
+const webHostRequested = isCirceHostEnv(process.env);
 
 export async function startBackgroundServices(
   rendererReady: Promise<void>,

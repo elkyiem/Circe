@@ -1,7 +1,6 @@
 import { Button, Settings } from "@pond/ui";
 import { requestUpdateCheck } from "@/features/settings/components/update-dialog/session";
 import { useUpdateDialog } from "@/features/settings/components/update-dialog/use-update-dialog";
-import { isBrowserRuntime } from "@/shared/lib/platform";
 import { whatsNewDialog } from "@/shared/state/whats-new";
 
 export function CheckNowRow() {
@@ -13,9 +12,7 @@ export function CheckNowRow() {
       <Settings.ItemDetails>
         <Settings.ItemTitle>Check for Updates</Settings.ItemTitle>
         <Settings.ItemDescription>
-          {isBrowserRuntime()
-            ? "Look for a newer build for your host computer."
-            : "Look for a newer build."}
+          Look for a newer build.
         </Settings.ItemDescription>
       </Settings.ItemDetails>
       <Settings.ItemControl>
