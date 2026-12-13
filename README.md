@@ -25,7 +25,7 @@ Everything else is Pond, kept current with upstream.
 
 ## What changed from Pond
 
-- The name and the logo. The keycap face replaces Pond's mark in the app, the menu bar, the extension and the icon tints.
+- The name and the logo. A split disc that reads as a C replaces Pond's mark in the app, the menu bar, the extension and the icon tints.
 - In-app updates are removed. Circé runs from this checkout, so I update it by pulling and rebuilding.
 
 The source still says Pond almost everywhere, on purpose. Circé's builds swap the name in for interface text only, so keeping up with Pond stays a clean merge. Stored and system names are never swapped: the `.pond` Library format, the `~/Pond` folder, the `pond` command, the `@pond/*` packages and the `POND_*` settings.
