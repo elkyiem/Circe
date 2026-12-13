@@ -71,10 +71,10 @@ describe("renderLibraryFolderIcon", () => {
     const face = await pixelAt(icon, 150, 850);
     expect(hueOf(face.r, face.g, face.b)).toBeCloseTo(209, 0);
 
-    const lobe = await pixelAt(icon, 397, 459);
-    expect(Math.min(lobe.r, lobe.g, lobe.b)).toBeGreaterThan(220);
+    const body = await pixelAt(icon, 422, 501);
+    expect(Math.min(body.r, body.g, body.b)).toBeGreaterThan(220);
 
-    const hole = await pixelAt(icon, 512, 574);
+    const hole = await pixelAt(icon, 607, 669);
     expect(hueOf(hole.r, hole.g, hole.b)).toBeCloseTo(209, 0);
   });
 });
