@@ -30,6 +30,7 @@ const IMAGE_FORMATS = ["original", "jpeg", "png", "webp", "avif"] as const;
 
 const StoredVideoSettingsSchema = z.object({
   autoDownload: z.boolean().optional().catch(undefined),
+  saveTranscripts: z.boolean().optional().catch(undefined),
   maxHeight: z.number().nullish().catch(undefined),
   maxFps: z.number().nullish().catch(undefined),
   videoCodec: z.enum(VIDEO_CODECS).optional().catch(undefined),
@@ -83,6 +84,7 @@ export function normalizeVideo(
   const stored = StoredVideoSettingsSchema.catch({}).parse(input);
   return {
     autoDownload: stored.autoDownload ?? false,
+    saveTranscripts: stored.saveTranscripts ?? true,
     maxHeight: snapToSet(stored.maxHeight, ALLOWED_HEIGHTS, 1080),
     maxFps: snapToSet(stored.maxFps, ALLOWED_FPS, 60),
     videoCodec: stored.videoCodec ?? "h264",

@@ -8,6 +8,7 @@ const {
 } = require("node:fs");
 const { createServer } = require("node:http");
 const nodePath = require("node:path");
+const { circeTranscriptLiveCases } = require("./circe-transcript-cases.cjs");
 
 /**
  * Live scenarios use the real yt-dlp and ffmpeg binaries and real provider
@@ -297,6 +298,7 @@ exports.liveCases = [
       return { invalidKeyRejected: true, noAccountCreated: true };
     },
   },
+  ...circeTranscriptLiveCases,
 ];
 
 /**

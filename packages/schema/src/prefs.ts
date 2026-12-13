@@ -430,6 +430,8 @@ const storage = z.object({
   watchIntervalMinutes: z.number().catch(5),
   /** Missing means on, so libraries saved before this setting still archive web pages. */
   autoArchive: z.boolean().catch(true),
+  /** Circé: missing means on, like the archive; existing saves are not backfilled. */
+  pageScreenshots: z.boolean().catch(true),
 });
 
 export const AgentReasoningSchema = z.enum([

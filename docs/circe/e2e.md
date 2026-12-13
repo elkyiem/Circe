@@ -189,6 +189,20 @@ starting another host. No dev or watch command belongs in E2E verification.
   and drawn, because the sandbox has no embeddings, so no map reaches the 24
   placed Saves a theme needs; region detection and naming are covered by unit
   tests on a seeded index only.
+- More Circé-only scenarios. `web.page-screenshot-cover` saves a long page with
+  no preview image and checks the full-page screenshot is stored, is taller than
+  the viewport and is the cover. `web.page-screenshot-beside-preview-image`
+  checks the preview image stays the cover with the screenshot as a second
+  file. `web.page-screenshot-setting-off` checks nothing is stored with Page
+  Screenshots off. `tags.set-intent-from-context-menu` sets an intent on two
+  Saves from the context menu, checks the Intent group and its tags exist once,
+  that switching replaces the tag, that None removes it, and that the tag
+  filter finds the Saves. `settings.save-transcripts-default-and-persist`
+  checks Save Transcripts is on by default, sits in the Downloads group and
+  persists through both transports. Untested: the Intent row in Import from
+  Links (browser test only), reaching the screenshot in the viewer, and a real
+  caption fetch, which only the live case
+  `live.video-link-transcript-without-video` proves (`pnpm e2e:live`).
 - `CIRCE_E2E_ONLY=id,id pnpm e2e --suite=parity` narrows a local run to the
   scenarios under work. The suites run the built bundles, so rebuild both first.
   The full run stays the proof.

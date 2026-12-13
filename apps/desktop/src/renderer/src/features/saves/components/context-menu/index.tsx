@@ -15,7 +15,7 @@ import { selectOnlySave } from "@/features/saves/lib/select";
 import { pool } from "@/features/saves/state/pool";
 import { selection } from "@/features/saves/state/selection";
 import type { Save } from "@/features/saves/types";
-import { tagClipboard } from "@/features/tags";
+import { prefetchTagGroups, tagClipboard } from "@/features/tags";
 import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 
 const SAVE_MENU_WIDTH = "280px";
@@ -28,6 +28,8 @@ function useSaveMenu() {
   return {
     open(save: Save) {
       if (!selection.has(save.id)) selectOnlySave(save.id);
+      /** Set Intent checks the current intent from the tag groups. */
+      prefetchTagGroups();
       const targets = contextMenuSaves(save);
       const kind = openWithKind(targets[0] ?? save);
       void loadOpenWithApps({

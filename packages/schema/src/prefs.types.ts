@@ -13,6 +13,8 @@ export type SubtitleMode = "off" | "download" | "embed";
 
 export interface VideoDownloadSettings {
   autoDownload: boolean;
+  /** Keeps a video's site captions as its transcript when the video itself isn't downloaded. */
+  saveTranscripts: boolean;
   maxHeight: number | null;
   maxFps: number | null;
   videoCodec: VideoCodec;
@@ -29,6 +31,7 @@ export interface VideoDownloadSettings {
 
 export const DEFAULT_VIDEO_DOWNLOAD: VideoDownloadSettings = {
   autoDownload: false,
+  saveTranscripts: true,
   maxHeight: 1080,
   maxFps: null,
   videoCodec: "h264",

@@ -592,6 +592,8 @@ export function createNewActions({
   async function importLinks(
     text: string,
     folderId?: string,
+    /** Runs on the new Saves before downloads are reported, such as to tag them. */
+    onImported?: (ids: Array<string>) => Promise<void>,
   ): Promise<Array<string>> {
     const urls = parseImportLinks(text);
     const failed: Array<string> = [];
@@ -610,7 +612,10 @@ export function createNewActions({
         failed.push(url);
       }
     }
-    if (added.length > 0) reportDownloading(added);
+    if (added.length > 0) {
+      await onImported?.(added);
+      reportDownloading(added);
+    }
     return failed;
   }
 

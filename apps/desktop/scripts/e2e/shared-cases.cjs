@@ -19,6 +19,11 @@ const { upstream211Cases } = require("./upstream-2-11-cases.cjs");
 const { circePageTextCases } = require("./circe-page-text-cases.cjs");
 const { circeTypedFilterCases } = require("./circe-typed-filter-cases.cjs");
 const { circeExploreLabelCases } = require("./circe-explore-label-cases.cjs");
+const {
+  circePageScreenshotCases,
+} = require("./circe-page-screenshot-cases.cjs");
+const { circeIntentCases } = require("./circe-intent-cases.cjs");
+const { circeTranscriptCases } = require("./circe-transcript-cases.cjs");
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -40,6 +45,9 @@ const cases = [
   ...circePageTextCases,
   ...circeTypedFilterCases,
   ...circeExploreLabelCases,
+  ...circePageScreenshotCases,
+  ...circeIntentCases,
+  ...circeTranscriptCases,
 ];
 exports.sharedCases = cases;
 

@@ -54,6 +54,22 @@ export function rendersPostCard<S extends string>(
   return POST_CARD_SOURCES.some((card) => card === source);
 }
 
+/** Circé: the full-page screenshot of a web save. Its own kind keeps it apart from the page's media. */
+export const PAGE_SCREENSHOT_KIND = "page_screenshot";
+const PAGE_SCREENSHOT_BASENAME = "page-screenshot";
+
+export function pageScreenshotFilename(ext: string): string {
+  return `${PAGE_SCREENSHOT_BASENAME}${ext}`;
+}
+
+/** The cover a page screenshot stands in with, so a later pass can tell it from a preview image's. */
+export function isPageScreenshotThumbnailPath(path: string): boolean {
+  return (
+    basenameOf(path).startsWith(PAGE_SCREENSHOT_BASENAME) &&
+    isThumbnailFilename(path)
+  );
+}
+
 export function isOriginalImageKind(kind: string): boolean {
   return kind === IMAGE_KIND;
 }
@@ -149,6 +165,7 @@ export function inferKindFromFilename(filename: string): string {
   const name = basenameOf(filename);
   if (name === THUMBNAIL_DARK_FILE) return THUMBNAIL_DARK_KIND;
   if (isThumbnailFilename(name)) return THUMBNAIL_KIND;
+  if (name.startsWith(PAGE_SCREENSHOT_BASENAME)) return PAGE_SCREENSHOT_KIND;
   if (name.startsWith("poster")) return POSTER_KIND;
   if (name.startsWith("cover")) return IMAGE_KIND;
   if (name.startsWith("video")) return VIDEO_KIND;

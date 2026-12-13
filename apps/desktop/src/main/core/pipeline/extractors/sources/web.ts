@@ -183,13 +183,21 @@ interface WebPageExtractorDependencies {
   renderHtml: (url: string, signal?: AbortSignal) => Promise<string>;
   /** Probes favicon candidates; only the first bytes of each response are read. */
   fetchFavicon: FaviconRequest;
+  /** Circé: whether a page screenshot will cover a page that has no share image. */
+  pageScreenshots?: () => Promise<boolean>;
 }
 
 const defaultDependencies: WebPageExtractorDependencies = {
   fetchHtml,
   renderHtml,
   fetchFavicon: fetch,
+  pageScreenshots,
 };
+
+async function pageScreenshots(): Promise<boolean> {
+  const { getPrefs } = await import("../../../prefs");
+  return (await getPrefs()).storage.pageScreenshots;
+}
 
 function searchCapture(
   url: URL,
@@ -244,7 +252,10 @@ export class WebPageExtractor implements Extractor {
     /** Profile pages render a generated card as their visual; original media would replace it as the thumbnail. */
     const coverUrl = profile
       ? undefined
-      : (pickString(meta.image) ?? faviconUrl);
+      : (pickString(meta.image) ??
+        ((await this.faviconCovers(Boolean(fetched?.document)))
+          ? faviconUrl
+          : undefined));
     const media: Array<CaptureMedia> = coverUrl
       ? [{ url: coverUrl, type: "image" }]
       : [];
@@ -302,6 +313,13 @@ export class WebPageExtractor implements Extractor {
       };
     }
     return capture;
+  }
+
+  /** Circé: a page screenshot is a better cover than a favicon; a text document takes no screenshot. */
+  private async faviconCovers(textDocument: boolean): Promise<boolean> {
+    const screenshots = this.dependencies.pageScreenshots;
+    if (textDocument || !screenshots) return true;
+    return !(await screenshots().catch(() => false));
   }
 }
 

@@ -57,6 +57,8 @@ export const OPS = [
   "render_text_cover",
   "fetch_blobs",
   "archive_page",
+  /** Circé: a full-page screenshot of a generic web save. */
+  "capture_page",
   "fetch_video_ytdlp",
   "ensure_poster",
   "finalize",

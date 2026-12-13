@@ -32,6 +32,7 @@ const ExternalSourceParam = z.enum(EXTERNAL_SOURCE_IDS);
 
 const VideoDownloadPatchSchema = z.object({
   autoDownload: z.boolean().optional().catch(undefined),
+  saveTranscripts: z.boolean().optional().catch(undefined),
   maxHeight: z.number().nullable().optional().catch(undefined),
   maxFps: z.number().nullable().optional().catch(undefined),
   videoCodec: z

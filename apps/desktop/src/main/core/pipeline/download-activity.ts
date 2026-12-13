@@ -11,6 +11,7 @@ const INITIAL_PHASE = {
   render_text_cover: "processing",
   fetch_blobs: "starting",
   archive_page: "capturing",
+  capture_page: "capturing",
   fetch_video_ytdlp: "starting",
   ensure_poster: "processing",
   fetch_avatar: "starting",

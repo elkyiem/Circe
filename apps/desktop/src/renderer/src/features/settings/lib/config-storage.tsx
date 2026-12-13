@@ -63,6 +63,14 @@ export const storageSection = defineSection("storage", {
           description: "Off keeps the title, description, and preview image.",
         },
         {
+          control: "switch",
+          key: "pageScreenshots",
+          title: "Page Screenshots",
+          description:
+            "Keep an image of the whole page, used as the cover when it has no preview image.",
+          keywords: ["screenshot", "full page", "capture", "cover"],
+        },
+        {
           control: "custom",
           key: "convertArenaLinks",
           title: "Convert Are.na Links",

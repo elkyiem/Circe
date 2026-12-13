@@ -12,6 +12,7 @@ export const MAX_INFLIGHT_PER_WEB_HOST = 2;
 const HOST_LIMITED_OPS: ReadonlySet<Op> = new Set<Op>([
   "harvest_metadata",
   "archive_page",
+  "capture_page",
   "fetch_blobs",
   "fetch_video_ytdlp",
 ]);

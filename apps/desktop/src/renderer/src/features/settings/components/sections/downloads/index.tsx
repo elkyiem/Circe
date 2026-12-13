@@ -25,6 +25,7 @@ import { notify } from "@/shared/lib/toast";
 
 const VideoDownloadSchema = z.object({
   autoDownload: z.boolean(),
+  saveTranscripts: z.boolean(),
   maxHeight: z.number().nullable(),
   maxFps: z.number().nullable(),
   videoCodec: z.enum(["h264", "hevc", "av1", "vp9", "any"]),

@@ -502,3 +502,19 @@ little to merge.
   out by (`pathOrder`, now in `shared/explore-layout.ts`), with the naming shared
   with Review Organization (`core/cluster-labels.ts`). The cache follows the
   stored layout; title and tag changes show within 60 seconds.
+- **Page screenshots.** The `capture_page` op runs for generic web Saves only.
+  It leases a web window, captures the page 1440 px wide and up to 12,000 px
+  tall, and stores it as a `page_screenshot` file. It becomes a custom cover
+  thumbnail when the page has no preview image, and the favicon cover is
+  dropped while the setting is on. Setting `storage.pageScreenshots`, on by
+  default. Older Saves get one when they are refreshed. A new op needs its rank
+  in both ordering `CASE`s of `task-queue.ts`, or `finalize` will not wait for it.
+- **Intent.** The reason for saving is an ordinary tag in a tag group named
+  "Intent", created on the first pick with Recreate, Analyze, Watch and
+  Reference (`features/tags/intent`). It is picked in Import from Links and in
+  the Save context menu (Set Intent). The group is found by name.
+- **Site transcripts.** With `videoDownload.saveTranscripts` (on by default), a
+  video Save that is not downloaded gets the site's captions as its
+  `transcript`, with `transcriptModel: "captions"`. It runs inside
+  `fetch_video_ytdlp` through `runSiteTranscript`, writes no file, never
+  installs yt-dlp and never fails a Save.

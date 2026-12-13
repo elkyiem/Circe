@@ -151,7 +151,13 @@ async function requeueSave(
           eq(tasks.saveId, saveId),
           ne(tasks.op, "harvest_metadata"),
           or(
-            inArray(tasks.op, ["fetch_blobs", "ensure_poster", "fetch_avatar"]),
+            inArray(tasks.op, [
+              "fetch_blobs",
+              "ensure_poster",
+              "fetch_avatar",
+              /** Circé: a refresh retakes the page screenshot. */
+              "capture_page",
+            ]),
             /** An optional video that failed is done too, and keeps its error. */
             and(eq(tasks.op, "fetch_video_ytdlp"), isNotNull(tasks.lastError)),
             ne(tasks.status, "done"),

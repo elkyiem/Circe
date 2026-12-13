@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { newMenuDialog } from "@/features/library/state/new-menu-dialog";
 import { bridge } from "@/shared/test/pond-bridge";
@@ -17,6 +17,7 @@ describe("new menu", () => {
     bridge.use({
       query: {
         "saves.listBlankDocuments": () => ({ kinds: [], icons: {} }),
+        "tagGroups.list": () => [],
       },
     });
     host = document.createElement("div");
@@ -113,6 +114,56 @@ describe("new menu", () => {
     await act(async () => newMenuDialog.open({ kind: "links" }));
     expect(document.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
       "https://example.test",
+    );
+  });
+
+  it("tags every link imported with the chosen intent", async () => {
+    const edits: Array<unknown> = [];
+    bridge.use({
+      query: {
+        "saves.quickAdd": (input) => ({
+          ok: true,
+          id: input?.url?.includes("one") ? "one" : "two",
+        }),
+        "saves.bulkEdit": (input) => {
+          edits.push(input);
+          return { changed: 2, undoId: null };
+        },
+        "tagGroups.create": () => ({ ok: true, id: "intent" }),
+        "tags.list": () => [],
+        "tags.create": () => ({ ok: true }),
+        "tagGroups.addTags": () => ({ ok: true, affected: 1 }),
+      },
+    });
+    await act(async () => root.render(<NewMenuDialogHost />));
+    await act(async () => newMenuDialog.open({ kind: "links" }));
+    const links = document.querySelector("textarea");
+    const recreate = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Recreate",
+    );
+    const submit = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Import",
+    );
+    if (!links || !recreate || !submit) {
+      throw new Error("Missing links field, intent or Import");
+    }
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(links, "https://one.test\nhttps://two.test");
+      links.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    await act(async () => recreate.click());
+    expect(recreate.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => submit.click());
+    await vi.waitFor(() =>
+      expect(edits).toEqual([
+        {
+          ids: ["one", "two"],
+          operation: { kind: "tags", tags: ["Recreate"], mode: "add" },
+        },
+      ]),
     );
   });
 });

@@ -23,6 +23,7 @@ const STAGE_LABELS = {
   render_text_cover: "Rendering text cover",
   fetch_blobs: "Downloading media",
   archive_page: "Archiving site",
+  capture_page: "Capturing page",
   fetch_video_ytdlp: "Downloading video",
   ensure_poster: "Making poster",
   fetch_avatar: "Fetching avatar",

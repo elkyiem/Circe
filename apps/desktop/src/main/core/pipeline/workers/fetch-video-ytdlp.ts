@@ -21,7 +21,6 @@ import { persistSave } from "../../persist-save";
 import { getVideoDownloadPrefs } from "../../prefs";
 import {
   cuesToSubtitles,
-  cuesToTranscript,
   parseCaptions,
 } from "../../refresh/captions-transcript";
 import { downloadCapturedVideos } from "../../refresh/captured-video";
@@ -37,6 +36,10 @@ import { isAutoVideoBlockedByStorageGuard } from "../../storage-watcher";
 import { TerminalError, TransientError } from "../extractors/errors";
 import { isInteractiveTask } from "../priority";
 import {
+  CAPTIONS_TRANSCRIPT_MODEL,
+  captionsTranscript,
+} from "../site-transcript";
+import {
   downloadsCapturedVideo,
   expectedVideoDownloads,
   resolveYtDlpTarget,
@@ -46,6 +49,7 @@ import { saveAuthorFrom, withYtdlpAuthor } from "../ytdlp-author";
 import { readSave } from "./apply";
 import type { WriteFileArgs } from "./apply";
 import { fileSizeAfterMediaWrite } from "./media-file-size";
+import type { SiteTranscriptOutcome } from "./site-transcript";
 
 export interface FetchVideoPayload {
   requested?: boolean;
@@ -67,6 +71,11 @@ interface FetchVideoRuntime {
   isAutoVideoBlockedByStorageGuard: typeof isAutoVideoBlockedByStorageGuard;
   persistSave: typeof persistSave;
   transcodeItems: typeof transcodeItems;
+  /** Circé: keeps the site's captions as the transcript when the video isn't downloaded. */
+  saveSiteTranscript: (
+    saveId: string,
+    ctx?: TransferOptions,
+  ) => Promise<SiteTranscriptOutcome>;
 }
 
 const defaultRuntime: FetchVideoRuntime = {
@@ -81,6 +90,8 @@ const defaultRuntime: FetchVideoRuntime = {
   persistSave,
   transcodeItems: async (input) =>
     (await import("../../refresh/download-transcode")).transcodeItems(input),
+  saveSiteTranscript: async (saveId, ctx) =>
+    (await import("./site-transcript")).runSiteTranscript(saveId, ctx),
 };
 
 export async function runFetchVideoYtdlp(
@@ -105,6 +116,7 @@ export async function runFetchVideoYtdlp(
       saveId,
       source: save.source,
     });
+    await runtime.saveSiteTranscript(saveId, ctx);
     return;
   }
 
@@ -323,8 +335,6 @@ function capturedMissError(
   );
 }
 
-const CAPTIONS_TRANSCRIPT_MODEL = "captions";
-
 async function runRequestedDownload(
   saveId: string,
   save: VideoDownloadSave,
@@ -478,10 +488,7 @@ async function runCaptionsDownload(
   }
   try {
     ctx?.reportActivity?.({ phase: "processing" });
-    const transcript = cuesToTranscript(
-      parseCaptions(captions.text),
-      request.range,
-    );
+    const transcript = captionsTranscript(captions.text, request.range);
     if (!transcript) {
       throw new TerminalError(
         `fetch-video-ytdlp: empty captions for ${saveId}`,

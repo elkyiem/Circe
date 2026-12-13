@@ -76,6 +76,7 @@ function setup(
     [];
   const persisted: Array<Parameters<typeof persistSaveImpl>> = [];
   const prefsSources: Array<Source | null | undefined> = [];
+  const siteTranscripts: Array<string> = [];
   const runtime = {
     readSave: async () => save,
     getVideoDownloadPrefs: async (source?: Source | null) => {
@@ -113,9 +114,14 @@ function setup(
       items: [...items],
       cleanup: async () => {},
     }),
+    saveSiteTranscript: async (saveId: string) => {
+      siteTranscripts.push(saveId);
+      return "no-ytdlp" as const;
+    },
   };
   return {
     runtime,
+    siteTranscripts,
     videoDownloads,
     capturedDownloads,
     captionDownloads,
@@ -152,13 +158,15 @@ function cleanupRecorder() {
 
 describe("fetch_video_ytdlp download gate", () => {
   it("skips yt-dlp when auto-download is off for the source", async () => {
-    const { runtime, videoDownloads, prefsSources } = setup(false);
+    const { runtime, videoDownloads, prefsSources, siteTranscripts } =
+      setup(false);
 
     await expect(
       runFetchVideoYtdlp("yt1", {}, undefined, runtime),
     ).resolves.toBeUndefined();
     expect(videoDownloads).toEqual([]);
     expect(prefsSources).toContain("youtube");
+    expect(siteTranscripts).toEqual(["yt1"]);
   });
 
   it("settles a video over the size limit as a skip instead of retrying it", async () => {
@@ -224,12 +232,13 @@ describe("fetch_video_ytdlp download gate", () => {
   });
 
   it("downloads automatically when auto-download is on", async () => {
-    const { runtime, videoDownloads } = setup(true);
+    const { runtime, videoDownloads, siteTranscripts } = setup(true);
 
     await expect(
       runFetchVideoYtdlp("yt1", {}, undefined, runtime),
     ).rejects.toThrow(TransientError);
     expect(videoDownloads).toHaveLength(1);
+    expect(siteTranscripts).toEqual([]);
   });
 });
 

@@ -1,5 +1,7 @@
 import { Button, Dialog, Field, Input } from "@pond/ui";
 import { useRef, useState } from "react";
+import { setIntent } from "@/features/saves";
+import { IntentPicker } from "@/features/tags";
 import { errorCopy } from "@/shared/lib/error-copy";
 import { formatPlural } from "@/shared/lib/format";
 import { importLinks } from "../actions";
@@ -18,6 +20,7 @@ export function SaveDialog({
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [intent, setIntentChoice] = useState<string | null>(null);
   const submitting = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
 
@@ -32,7 +35,11 @@ export function SaveDialog({
     setBusy(true);
     setError(null);
     try {
-      const failed = await importLinks(text, folderId);
+      const failed = await importLinks(
+        text,
+        folderId,
+        intent ? (ids) => setIntent(ids, intent) : undefined,
+      );
       if (failed.length > 0) {
         setText(failed.join("\n"));
         setError(
@@ -97,6 +104,11 @@ export function SaveDialog({
                   />
                 </Input.Root>
               </Field.Root>
+              <IntentPicker
+                value={intent}
+                onValueChange={setIntentChoice}
+                disabled={busy}
+              />
               {error ? (
                 <p className={styles.error} role="alert">
                   {error}

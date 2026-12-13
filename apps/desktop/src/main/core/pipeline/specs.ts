@@ -5,7 +5,10 @@ import type { RawJson } from "@pond/schema/raw";
 import { profileHandleFromUrl } from "@pond/schema/sources";
 import { rendersPostCard } from "@shared/save-file-names";
 
-const UNIVERSAL_SPEC: ReadonlyArray<Op> = OPS;
+/** Circé: only generic web saves take a page screenshot. */
+const UNIVERSAL_SPEC: ReadonlyArray<Op> = OPS.filter(
+  (op) => op !== "capture_page",
+);
 
 const MAX_ATTEMPTS = {
   harvest_metadata: 5,
@@ -14,6 +17,7 @@ const MAX_ATTEMPTS = {
   /* Generated cards and CDN media can stay inside a rate-limit window past the 5-attempt hour; 7 attempts stretches coverage to roughly 13 hours. */
   fetch_blobs: 7,
   archive_page: 3,
+  capture_page: 2,
   fetch_video_ytdlp: 3,
   ensure_poster: 4,
   fetch_avatar: 3,
@@ -34,6 +38,7 @@ export function planOps(source: Source, url?: string): ReadonlyArray<Op> {
       "fetch_avatar",
       "render_text_cover",
       "fetch_blobs",
+      "capture_page",
       "archive_page",
       "finalize",
     ];

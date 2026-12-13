@@ -142,3 +142,33 @@ export function useTagGroups(): ReadonlyArray<TagGroupRow> {
   }, []);
   return useSelector(tagGroupsStore, (s) => s.rows);
 }
+
+/** Reads the groups outside React, such as while a menu is built. Empty until something loads them. */
+export function tagGroupsSnapshot(): ReadonlyArray<TagGroupRow> {
+  return tagGroupsStore.state.rows;
+}
+
+/** Whether the snapshot reflects the database yet. */
+export function tagGroupsLoaded(): boolean {
+  return tagGroupsStore.state.loaded;
+}
+
+/** Resolves once the groups are loaded. A failed read is not kept, so the next call tries again. */
+export async function loadTagGroups(): Promise<ReadonlyArray<TagGroupRow>> {
+  ensureSubscribed();
+  try {
+    return await load();
+  } catch (error) {
+    inflight = null;
+    throw error;
+  }
+}
+
+/** Starts loading the groups ahead of a menu that reads them; a failed read leaves them to the next caller. */
+export function prefetchTagGroups(): void {
+  if (tagGroupsStore.state.loaded || inflight) return;
+  ensureSubscribed();
+  load().catch(() => {
+    inflight = null;
+  });
+}

@@ -20,6 +20,13 @@ describe("normalizeVideo", () => {
     expect(normalizeVideo({}).autoDownload).toBe(false);
   });
 
+  it("defaults saveTranscripts to on for settings stored before it existed", () => {
+    expect(normalizeVideo({}).saveTranscripts).toBe(true);
+    expect(normalizeVideo({ saveTranscripts: false }).saveTranscripts).toBe(
+      false,
+    );
+  });
+
   it("ignores the retired enabled flag", () => {
     expect(normalizeVideo(JSON.parse('{"enabled":true}')).autoDownload).toBe(
       false,

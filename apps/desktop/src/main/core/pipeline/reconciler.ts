@@ -89,6 +89,7 @@ const inflightByOp = {
   render_text_cover: 0,
   fetch_blobs: 0,
   archive_page: 0,
+  capture_page: 0,
   fetch_video_ytdlp: 0,
   ensure_poster: 0,
   fetch_avatar: 0,

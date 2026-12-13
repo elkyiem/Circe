@@ -88,7 +88,7 @@ exports.circeExploreLabelCases = [
         controls.exercised("explore.themes");
         // The boundary rejects a malformed scope.
         await assert.rejects(query("explore.themes", { folderId: "" }));
-        return { scope: themes.scope, themes: themes.themes.length };
+        return { sameScopeAsLayout: true, themes: themes.themes.length };
       } finally {
         await purge(query, ids);
         if (folder) await query("folders.delete", { id: folder.id });

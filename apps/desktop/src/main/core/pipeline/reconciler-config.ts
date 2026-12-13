@@ -15,6 +15,7 @@ export const PER_OP_CONCURRENCY = {
   render_text_cover: 2,
   fetch_blobs: 4,
   archive_page: 1,
+  capture_page: 1,
   fetch_video_ytdlp: 2,
   ensure_poster: 3,
   fetch_avatar: 4,
@@ -108,6 +109,10 @@ export const WORKERS = {
     const { runArchivePage } = await import("./workers/archive-page");
     await runArchivePage(saveId, ArchivePayloadSchema.parse(payload), ctx);
   },
+  capture_page: async (saveId, _payload, ctx) => {
+    const { runCapturePage } = await import("./workers/capture-page");
+    await runCapturePage(saveId, ctx);
+  },
   fetch_video_ytdlp: async (saveId, payload, ctx) => {
     const { runFetchVideoYtdlp } = await import("./workers/fetch-video-ytdlp");
     await runFetchVideoYtdlp(
@@ -134,6 +139,7 @@ export const NON_FATAL_OPS: ReadonlySet<Op> = new Set<Op>([
   "capture_tweet",
   "render_text_cover",
   "archive_page",
+  "capture_page",
   "fetch_video_ytdlp",
   "ensure_poster",
   "fetch_avatar",

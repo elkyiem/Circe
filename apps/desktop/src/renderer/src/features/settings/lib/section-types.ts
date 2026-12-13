@@ -7,6 +7,7 @@ type SubtitleMode = "off" | "download" | "embed";
 
 export type VideoDownloadPrefs = {
   autoDownload: boolean;
+  saveTranscripts: boolean;
   maxHeight: number | null;
   maxFps: number | null;
   videoCodec: VideoCodec;
@@ -23,6 +24,7 @@ export type VideoDownloadPrefs = {
 
 export const DEFAULT_VIDEO_DOWNLOAD: VideoDownloadPrefs = {
   autoDownload: false,
+  saveTranscripts: true,
   maxHeight: 1080,
   maxFps: null,
   videoCodec: "h264",

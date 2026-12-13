@@ -58,6 +58,7 @@ describe("createPendingTasks", () => {
       "fetch_avatar",
       "render_text_cover",
       "fetch_blobs",
+      "capture_page",
       "archive_page",
       "finalize",
     ]);
@@ -68,6 +69,7 @@ describe("createPendingTasks", () => {
       "task-3",
       "task-4",
       "task-5",
+      "task-6",
     ]);
     expect(
       rows.every((row) => isInteractiveTask({ payload: row.payload ?? null })),
@@ -186,6 +188,7 @@ describe.skipIf(!nativeSqliteAvailable())("rependArchiveTasks", () => {
       "blocked",
       "dead",
       "dead",
+      "dead",
       "done",
       "done",
     ]);
@@ -199,7 +202,7 @@ describe.skipIf(!nativeSqliteAvailable())("rependArchiveTasks", () => {
       before.find((task) => task.op === "harvest_metadata"),
     );
     const restarted = after.filter((task) => task.op !== "harvest_metadata");
-    expect(restarted).toHaveLength(5);
+    expect(restarted).toHaveLength(6);
     for (const task of restarted) {
       expect(task).toMatchObject({
         status: "pending",

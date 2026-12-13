@@ -127,6 +127,7 @@ export async function claimDueTasks(
                     WHEN 'render_text_cover' THEN 3
                     WHEN 'fetch_blobs' THEN 4
                     WHEN 'archive_page' THEN 5
+                    WHEN 'capture_page' THEN 5
                     WHEN 'fetch_video_ytdlp' THEN 6
                     WHEN 'ensure_poster' THEN 7
                     WHEN 'finalize' THEN 8
@@ -137,6 +138,7 @@ export async function claimDueTasks(
                     WHEN 'render_text_cover' THEN 3
                     WHEN 'fetch_blobs' THEN 4
                     WHEN 'archive_page' THEN 5
+                    WHEN 'capture_page' THEN 5
                     WHEN 'fetch_video_ytdlp' THEN 6
                     WHEN 'ensure_poster' THEN 7
                     WHEN 'finalize' THEN 8

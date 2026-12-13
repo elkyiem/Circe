@@ -71,6 +71,7 @@ export {
   openWithKind,
   peekOpenWithApps,
 } from "./lib/menu";
+export { setIntent } from "./lib/intent";
 export { setSaveTags } from "./lib/mutate";
 export { applyNavFilter, descendantFolderIds } from "./lib/nav-filter";
 export {

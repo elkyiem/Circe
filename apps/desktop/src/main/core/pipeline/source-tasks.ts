@@ -4,6 +4,7 @@ export const SOURCE_TASK_OPS: ReadonlyArray<Op> = [
   "harvest_metadata",
   "capture_tweet",
   "archive_page",
+  "capture_page",
 ];
 
 export function isSourceTask(op: Op): boolean {

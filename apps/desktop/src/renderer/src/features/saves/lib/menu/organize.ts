@@ -30,6 +30,7 @@ import { buildFolderTreeMenu } from "@/shared/lib/folder-tree-menu";
 import { formatPlural } from "@/shared/lib/format";
 import { shortcutGlyphs } from "@/shared/lib/shortcuts";
 import { notify } from "@/shared/lib/toast";
+import { buildIntentItem } from "./intent";
 import { glyph } from "./shared";
 import type { SaveMenuContext } from "./types";
 
@@ -114,6 +115,7 @@ function buildAddItems(
       shortcut: shortcutGlyphs("save.add-tag"),
       onClick: () => openTagPicker(),
     },
+    buildIntentItem(ids, allTrashed),
     {
       label: lastFolder
         ? `Add to "${lastFolder.name}"`

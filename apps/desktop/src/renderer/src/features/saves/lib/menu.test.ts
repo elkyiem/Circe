@@ -717,6 +717,7 @@ describe("buildSaveMenu", () => {
       "Replace File",
       "Add to Inbox",
       "Add Tags",
+      "Set Intent",
       "Add to Folders",
       "Add to Multiple Folders",
       "Add to Canvas",
