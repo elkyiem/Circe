@@ -85,6 +85,7 @@ export const queryOperationAccess = {
   "explore.layout": "hidden",
   "explore.facets": "hidden",
   "explore.neighbours": "hidden",
+  "explore.themes": "hidden",
   "memory.correct": "hidden",
   "memory.view": "hidden",
   "feedback.emit": "hidden",

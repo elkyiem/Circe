@@ -403,6 +403,7 @@ export const WEB_QUERY_ACCESS = {
   "explore.layout": "read",
   "explore.neighbours": "read",
   "explore.facets": "read",
+  "explore.themes": "read",
   "memory.view": "read",
   "memory.correct": "write",
   "saves.readNote": "read",

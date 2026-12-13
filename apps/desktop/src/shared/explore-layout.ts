@@ -52,6 +52,23 @@ export interface ExploreFacets {
   kind: ExploreFacet;
 }
 
+/** One named region of a map by meaning: a run of neighbouring Saves along the map's Hilbert walk. */
+export interface ExploreTheme {
+  /** A short name from the titles and tags its Saves share, such as "Typography". */
+  label: string;
+  /** The Save in the middle of the run, where the label sits on the map. */
+  anchor: string;
+  /** Saves in the region. */
+  count: number;
+}
+
+/** The named regions of a scope's current map, largest first; empty while the map is a stand-in or too small. */
+export interface ExploreThemes {
+  scope: string;
+  version: string;
+  themes: Array<ExploreTheme>;
+}
+
 export interface ExploreQueryInputs {
   /** `quick` answers at once with a stand-in while a first map is laid out; see `ExploreLayout.arranging`. */
   "explore.layout": { folderId?: string; quick?: boolean };
@@ -59,12 +76,15 @@ export interface ExploreQueryInputs {
   "explore.neighbours": { saveId: string; folderId?: string; count?: number };
   /** Every Save on the scope's map with what Explore can gather and filter it by. */
   "explore.facets": { folderId?: string };
+  /** The scope's map, split into regions of neighbouring Saves, each named from their titles and tags. */
+  "explore.themes": { folderId?: string };
 }
 
 export interface ExploreQueryResults {
   "explore.layout": ExploreLayout;
   "explore.neighbours": { ids: Array<string> };
   "explore.facets": ExploreFacets;
+  "explore.themes": ExploreThemes;
 }
 
 export function exploreScope(folderId?: string): string {
@@ -95,6 +115,54 @@ export function spiralIndex({ col, row }: ExploreCell): number {
   if (row === ring) return start + side + ring - 1 - col;
   if (col === -ring) return start + 2 * side + ring - 1 - row;
   return start + 3 * side + col + ring - 1;
+}
+
+/** Where along a Hilbert curve the point `x`, `y` of an `n` by `n` grid falls; `n` is a power of two. */
+function hilbertIndex(n: number, x: number, y: number): number {
+  let d = 0;
+  let px = x;
+  let py = y;
+  for (let s = n / 2; s >= 1; s /= 2) {
+    const rx = (px & s) > 0 ? 1 : 0;
+    const ry = (py & s) > 0 ? 1 : 0;
+    d += s * s * ((3 * rx) ^ ry);
+    if (ry === 0) {
+      if (rx === 1) {
+        px = s - 1 - px;
+        py = s - 1 - py;
+      }
+      [px, py] = [py, px];
+    }
+  }
+  return d;
+}
+
+/**
+ * The cards in the order a Hilbert curve walks their cells on the map. The map already sets similar Saves side by side,
+ * and the curve keeps neighbours in the walk close on the map, so a line of cards in this order drifts from one look to
+ * the next rather than jumping.
+ */
+export function pathOrder(cols: Int32Array, rows: Int32Array): Int32Array {
+  const count = cols.length;
+  if (count === 0) return new Int32Array(0);
+  let minC = Number.POSITIVE_INFINITY;
+  let minR = Number.POSITIVE_INFINITY;
+  let maxC = Number.NEGATIVE_INFINITY;
+  let maxR = Number.NEGATIVE_INFINITY;
+  for (let card = 0; card < count; card++) {
+    minC = Math.min(minC, cols[card] ?? 0);
+    minR = Math.min(minR, rows[card] ?? 0);
+    maxC = Math.max(maxC, cols[card] ?? 0);
+    maxR = Math.max(maxR, rows[card] ?? 0);
+  }
+  let n = 1;
+  while (n <= Math.max(maxC - minC, maxR - minR)) n *= 2;
+  const key = Float64Array.from({ length: count }, (_, card) =>
+    hilbertIndex(n, (cols[card] ?? 0) - minC, (rows[card] ?? 0) - minR),
+  );
+  return Int32Array.from({ length: count }, (_, i) => i).sort(
+    (a, b) => (key[a] ?? 0) - (key[b] ?? 0) || a - b,
+  );
 }
 
 const BASE83 =

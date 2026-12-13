@@ -1,0 +1,48 @@
+.labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Each label is written straight to its style every frame, centred on the card it's pinned to. */
+.label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  will-change: transform, opacity;
+}
+
+.label[data-shown] {
+  visibility: visible;
+}
+
+/* The same pill as a group's name in Many Groups, so a theme reads as a name on the map. */
+.pill {
+  display: block;
+  max-width: 240px;
+  padding: var(--ds-space-xs) var(--ds-space-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--ds-text-small);
+  font-weight: var(--ds-weight-medium);
+  line-height: var(--ds-leading-small);
+  color: var(--ds-foreground-primary);
+  white-space: nowrap;
+  background: var(--ds-background-elevated);
+  border-radius: var(--ds-radius-full);
+  box-shadow: var(--ds-shadow-overlay);
+  opacity: 0;
+  transition: opacity var(--ds-duration-fast) var(--ds-easing-standard);
+}
+
+.label[data-uncovered] .pill {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill {
+    transition: none;
+  }
+}

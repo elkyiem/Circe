@@ -10,6 +10,7 @@ import { QueueWorkerPdfTextResultSchema } from "../pipeline/worker-contract";
 import { runQueueWorkerJob } from "../pipeline/worker-host";
 import { deleteOrphanDocumentText } from "./document-text";
 import { runDocumentTextBatch } from "./document-text-batch";
+import { extractArchivePageText } from "./page-text";
 import type { PdfTextResult } from "./pdf-text";
 
 const PAUSE_POLL_MS = 5000;
@@ -101,6 +102,8 @@ async function tick(): Promise<void> {
     const result = await runDocumentTextBatch(sqlite, {
       resolvePath: saveFile,
       extract,
+      /** Streamed and capped at one page document, so it runs here between idle batches. */
+      extractPage: extractArchivePageText,
       onText: reembed,
       shouldStop: () => !started || paused(),
       closing: () => !started,

@@ -2,6 +2,8 @@ import type Database from "better-sqlite3";
 import { fileSize } from "../../lib/file-size";
 import { nextDocumentTextJobs, recordDocumentText } from "./document-text";
 import type { DocumentTextJob, DocumentTextStatus } from "./document-text";
+import { extractArchivePageText } from "./page-text";
+import type { PageTextResult } from "./page-text";
 import type { PdfTextResult } from "./pdf-text";
 
 const DOCUMENT_TEXT_BATCH_SIZE = 10;
@@ -9,6 +11,8 @@ const DOCUMENT_TEXT_BATCH_SIZE = 10;
 export interface DocumentTextBatchDeps {
   resolvePath: (saveId: string, path: string) => string;
   extract: (path: string) => Promise<PdfTextResult>;
+  /** Circé: reads an archived web page; the page document is found by the Save's URL. */
+  extractPage?: (path: string, url: string | null) => Promise<PageTextResult>;
   /** Called after a Save gains new text, so its text embedding can be made again. */
   onText?: (saveId: string) => Promise<void>;
   /** Checked between files so a long batch yields as soon as the machine gets busy. */
@@ -36,6 +40,7 @@ async function runJob(
       saveId: job.saveId,
       source: job.source,
       status,
+      version: job.version,
       body: extra.body,
       error: extra.error?.slice(0, 500),
       now: deps.now?.() ?? Date.now(),
@@ -50,9 +55,12 @@ async function runJob(
     record("missing", { error: "File changed on disk" });
     return;
   }
-  let result: PdfTextResult;
+  let result: PdfTextResult | PageTextResult;
   try {
-    result = await deps.extract(path);
+    result =
+      job.kind === "page"
+        ? await (deps.extractPage ?? extractArchivePageText)(path, job.url)
+        : await deps.extract(path);
   } catch (error) {
     if (deps.closing?.()) return;
     record("failed", {
@@ -64,7 +72,7 @@ async function runJob(
   if (result.status === "ok") await deps.onText?.(job.saveId);
 }
 
-/** One unit of background work: read the text of a bounded batch of PDFs, one file at a time. */
+/** One unit of background work: read the text of a bounded batch of PDFs and page archives, one file at a time. */
 export async function runDocumentTextBatch(
   sqlite: Database.Database,
   deps: DocumentTextBatchDeps,

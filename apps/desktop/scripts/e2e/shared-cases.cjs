@@ -16,6 +16,9 @@ const { backlogCases } = require("./backlog-cases.cjs");
 const { upstream286Cases } = require("./upstream-2-8-6-cases.cjs");
 const { upstream29Cases } = require("./upstream-2-9-cases.cjs");
 const { upstream211Cases } = require("./upstream-2-11-cases.cjs");
+const { circePageTextCases } = require("./circe-page-text-cases.cjs");
+const { circeTypedFilterCases } = require("./circe-typed-filter-cases.cjs");
+const { circeExploreLabelCases } = require("./circe-explore-label-cases.cjs");
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -34,13 +37,20 @@ const cases = [
   ...upstream286Cases,
   ...upstream29Cases,
   ...upstream211Cases,
+  ...circePageTextCases,
+  ...circeTypedFilterCases,
+  ...circeExploreLabelCases,
 ];
 exports.sharedCases = cases;
 
 /** Each scenario runs unchanged across the real preload and authenticated browser adapter. */
 exports.verifySharedFeatures = async (controls) => {
   const { run, snapshot, directory, mode } = controls;
-  const scenarios = controls.cases ?? cases;
+  /** CIRCE_E2E_ONLY=id,id narrows a local run to the scenarios under work; the full run stays the proof. */
+  const only = process.env.CIRCE_E2E_ONLY?.split(",").filter(Boolean);
+  const scenarios = (controls.cases ?? cases).filter(
+    (scenario) => !only?.length || only.includes(scenario.id),
+  );
   const outcomes = {};
   const results = [];
   const saveReport = () =>

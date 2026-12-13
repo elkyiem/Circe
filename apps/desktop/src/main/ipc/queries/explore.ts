@@ -5,6 +5,7 @@ import {
   loadExploreNeighbours,
 } from "../../core/explore-layout";
 import { placeInWorker } from "../../core/explore/host";
+import { loadExploreThemes } from "../../core/explore/themes";
 import { getDb } from "../../db";
 import { query } from "./params";
 import type { QueryHandlerMap } from "./params";
@@ -34,5 +35,9 @@ export const exploreQueries = {
   "explore.facets": query(
     z.object({ folderId: z.string().min(1).max(200).optional() }),
     async ({ folderId }) => loadExploreFacets(await getDb(), { folderId }),
+  ),
+  "explore.themes": query(
+    z.object({ folderId: z.string().min(1).max(200).optional() }),
+    async ({ folderId }) => loadExploreThemes(await getDb(), { folderId }),
   ),
 } satisfies QueryHandlerMap;

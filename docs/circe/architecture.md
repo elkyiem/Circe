@@ -482,3 +482,23 @@ the shared `buildApiApp`, so both the desktop Local API and the server have it.
 Don't point a server and the Circé host at one Library with different app data:
 each keeps its own index, the memory lock sits beside that index, so memory
 writes from the two aren't serialized, and Fish learning would run in both.
+
+## Circé-only features
+
+These live in new files with small hooks into upstream ones, so a sync has
+little to merge.
+
+- **Web page text.** The readable text of a website Save's page archive is
+  indexed in `save_document_text` beside PDF text
+  (`core/document-text/page-text.ts`). A PDF wins when a Save has both. Bump
+  `PAGE_TEXT_VERSION` to read every page again.
+- **Typed filters.** Upstream removed typed filters from the search box in
+  `480c0d078`. Circé brings them back for filter fields only
+  (`search/lib/typed-filters.ts`, `bar/lib/typed-filter-plugin.tsx`): a complete
+  `key:value` token becomes a filter chip on whitespace, Enter or paste. Keyword
+  prefixes such as `title:` and `url:` stay keyword search.
+- **Explore theme labels.** Theme names are worked out on the host in
+  `core/explore/themes.ts`, over the same Hilbert walk the renderer lays figures
+  out by (`pathOrder`, now in `shared/explore-layout.ts`), with the naming shared
+  with Review Organization (`core/cluster-labels.ts`). The cache follows the
+  stored layout; title and tag changes show within 60 seconds.

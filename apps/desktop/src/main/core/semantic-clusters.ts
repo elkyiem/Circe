@@ -6,6 +6,7 @@ import {
   normalizedEmbeddingVector,
 } from "../../shared/embeddings";
 import type { Db } from "../db";
+import { rankedLabels } from "./cluster-labels";
 import { knnVec, parseJsonVector } from "./vec-index";
 
 export interface SemanticClusterCandidate {
@@ -71,32 +72,7 @@ function cosineDistance(left: Array<number>, right: Array<number>): number {
 function clusterLabels(
   candidates: Array<SemanticClusterCandidate>,
 ): Array<string> {
-  const counts = new Map<string, { count: number; label: string }>();
-  for (const candidate of candidates) {
-    const labels = [candidate.title, ...candidate.tags].flatMap((raw) => {
-      const label = raw?.replaceAll(/\s+/g, " ").trim();
-      return label ? [label] : [];
-    });
-    const seen = new Set<string>();
-    for (const label of labels) {
-      const key = label.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const current = counts.get(key);
-      if (!current) {
-        counts.set(key, { count: 1, label });
-        continue;
-      }
-      current.count += 1;
-      if (label < current.label) current.label = label;
-    }
-  }
-  return [...counts.values()]
-    .sort(
-      (left, right) =>
-        right.count - left.count ||
-        (left.label < right.label ? -1 : left.label > right.label ? 1 : 0),
-    )
+  return rankedLabels(candidates)
     .slice(0, MAX_CLUSTER_LABELS)
     .map(({ label }) => label);
 }

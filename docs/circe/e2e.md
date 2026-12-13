@@ -176,6 +176,22 @@ starting another host. No dev or watch command belongs in E2E verification.
   shows its Style (Flat/3D) and Shape choices. A marquee over three Note blocks
   selects them, and the grip menu's Copy Markdown puts exactly those blocks on
   the system clipboard. The `updates.*` queries are host-only and stay pending.
+- Circé-only features run as shared scenarios (`e2e/circe-*-cases.cjs`).
+  `search.archived-page-body-text` saves a page from a local server, waits for
+  its archive and text, finds it by a word that is only in the article body, and
+  checks that navigation text is left out. `search.typed-filter-becomes-chip`
+  types `type:` plus a word into the Library search box and checks the filter
+  chip and the narrowed result. `explore.theme-labels-query` checks that
+  `explore.themes` answers for the same scope and version as `explore.layout` on
+  both transports and names nothing for a two-Save map. `explore.labels-switch`
+  checks that Labels is on by default, stays off when the panel reopens, and is
+  greyed out for any grouping but Meaning. Untested: a theme label being named
+  and drawn, because the sandbox has no embeddings, so no map reaches the 24
+  placed Saves a theme needs; region detection and naming are covered by unit
+  tests on a seeded index only.
+- `CIRCE_E2E_ONLY=id,id pnpm e2e --suite=parity` narrows a local run to the
+  scenarios under work. The suites run the built bundles, so rebuild both first.
+  The full run stays the proof.
 - The headless server suite (`smoke-headless-server.cjs`, `pnpm e2e
   --suite=headless-server`) runs `Pond --server` as its own process: refused flag
   combinations and a short `POND_SERVER_TOKEN`, a created `server-token` file

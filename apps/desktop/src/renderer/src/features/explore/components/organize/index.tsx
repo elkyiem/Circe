@@ -40,6 +40,8 @@ export interface Organization {
   /** The lens under the pointer: its radius in CSS px, and how much it grows the card at its centre; 0 turns it off. */
   lensSize: number;
   lensPower: number;
+  /** Names each theme on a map arranged by meaning. */
+  labels: boolean;
 }
 
 export const INITIAL_ORGANIZATION: Organization = {
@@ -54,6 +56,7 @@ export const INITIAL_ORGANIZATION: Organization = {
   gap: GROUP_SPACING.initial,
   lensSize: LENS_SIZE.initial,
   lensPower: LENS_POWER.initial,
+  labels: true,
 };
 
 interface Option<Value extends string> {
@@ -201,7 +204,8 @@ function Amount({
 
 /**
  * Explore's one control, a round button in the map's bottom-right corner. Its panel has rows for Flat or 3D, the
- * shape, its spacing and depth, the lens under the pointer, what the Saves are grouped by and whether each group is its own figure, and how
+ * shape, its spacing and depth, the lens under the pointer, what the Saves are grouped by, whether a map by meaning names its
+ * themes and whether each group is its own figure, and how
  * separate groups are laid out, which comes first and how far apart. Every row always shows; one that can't apply yet,
  * like Depth while flat, is greyed out. Drawing a custom shape takes the panel
  * over until it's used or put back.
@@ -363,6 +367,14 @@ export function Organize({
                     items={SORTS}
                     value={value.sort}
                     onValueChange={(sort) => onChange({ ...value, sort })}
+                  />
+                </Row>
+                <Row label="Labels" disabled={!byMeaning}>
+                  <Switch.Root
+                    aria-label="Labels"
+                    checked={value.labels && byMeaning}
+                    disabled={!byMeaning}
+                    onCheckedChange={(labels) => onChange({ ...value, labels })}
                   />
                 </Row>
                 <Row label="Separate Groups" disabled={byMeaning}>

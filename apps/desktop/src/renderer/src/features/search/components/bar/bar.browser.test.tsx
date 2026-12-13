@@ -1,10 +1,20 @@
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { PrefsSchema } from "@pond/schema";
+import { PredicateSchema } from "@pond/schema/filters";
+import type { Predicate } from "@pond/schema/filters/types";
+import {
+  $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  REDO_COMMAND,
+  UNDO_COMMAND,
+} from "lexical";
 import type { LexicalEditor } from "lexical";
 import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   resetFilters,
   setSearchInput,
@@ -29,6 +39,47 @@ function CaptureEditor() {
     };
   }, [editor]);
   return null;
+}
+
+/** Typed filters convert in a microtask after the editor commits. */
+function settle() {
+  return Promise.resolve();
+}
+
+function searchText() {
+  return document.querySelector("[data-library-search]")?.textContent?.trim();
+}
+
+const FilterState = z.object({ rules: z.array(PredicateSchema) });
+
+function filterRules(): Array<Predicate> {
+  return FilterState.parse(
+    JSON.parse(
+      document.querySelector("[data-filter-state]")?.textContent ?? "{}",
+    ),
+  ).rules;
+}
+
+/** Inserts text at the caret in one update, like paste or the E2E harness's `insertText`. */
+async function insertText(text: string) {
+  await act(async () => {
+    harness.editor?.update(
+      () => {
+        const current = $getSelection();
+        const selection = $isRangeSelection(current)
+          ? current
+          : $getRoot().selectEnd();
+        selection.insertText(text);
+      },
+      { discrete: true },
+    );
+    await settle();
+  });
+}
+
+/** One update per character, like real typing. */
+async function typeKeys(text: string) {
+  for (const character of text) await insertText(character);
 }
 
 function SearchState() {
@@ -187,7 +238,7 @@ describe("search editor synchronization", () => {
     ).toEqual([rule]);
   });
 
-  it("treats field:value text as keywords, not filters", async () => {
+  it("keeps keyword prefixes and unfinished tokens as keywords", async () => {
     await act(async () =>
       root.render(
         <>
@@ -199,15 +250,135 @@ describe("search editor synchronization", () => {
       ),
     );
     await act(async () =>
-      harness.editor?.update(() => $writeSearchString("type:video")),
+      harness.editor?.update(() => $writeSearchString("title:harbour")),
     );
-    expect(
-      host.querySelector("[data-library-search]")?.textContent?.trim(),
-    ).toBe("type:video");
+    expect(searchText()).toBe("title:harbour");
+    expect(filterRules()).toEqual([]);
+    await act(async () => harness.editor?.update(() => $writeSearchString("")));
+    await typeKeys("type:video");
+    expect(searchText()).toBe("type:video");
     expect(host.querySelector("output")?.textContent).toBe("type:video");
-    expect(
-      JSON.parse(host.querySelector("[data-filter-state]")?.textContent ?? "{}")
-        .rules,
-    ).toEqual([]);
+    expect(filterRules()).toEqual([]);
+  });
+
+  it("turns a finished typed filter into a chip and keeps the rest as keywords", async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <SearchComposer>
+            <CaptureEditor />
+          </SearchComposer>
+          <SearchState />
+        </>,
+      ),
+    );
+    await typeKeys("type:video ");
+    expect(searchText()).toBe("");
+    expect(filterRules()).toEqual([
+      { field: "type", operator: "eq", value: "video" },
+    ]);
+    await typeKeys("harbour");
+    expect(searchText()).toBe("harbour");
+    expect(host.querySelector("output")?.textContent).toBe("harbour");
+  });
+
+  it("converts inserted text at once and leaves quoted and invalid tokens", async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <SearchComposer>
+            <CaptureEditor />
+          </SearchComposer>
+          <SearchState />
+        </>,
+      ),
+    );
+    await insertText(
+      'type:video color:blue saved:past-month type:banana "type:image" harbour',
+    );
+    expect(searchText()).toBe('type:banana "type:image" harbour');
+    expect(host.querySelector("output")?.textContent).toBe(
+      'type:banana "type:image" harbour',
+    );
+    expect(filterRules()).toEqual([
+      { field: "type", operator: "eq", value: "video" },
+      { field: "color", operator: "near", value: "#2b76e7" },
+      { field: "savedAt", operator: "gte", value: "-P1M" },
+    ]);
+  });
+
+  it("adds a typed choice to the chip the Filter menu made", async () => {
+    setSearchInput([{ field: "type", operator: "eq", value: "image" }], "", "");
+    await act(async () =>
+      root.render(
+        <>
+          <SearchComposer>
+            <CaptureEditor />
+          </SearchComposer>
+          <SearchState />
+        </>,
+      ),
+    );
+    await insertText("type:video");
+    expect(searchText()).toBe("");
+    expect(filterRules()).toEqual([
+      { field: "type", operator: "in", value: ["image", "video"] },
+    ]);
+  });
+
+  it("converts the last token on Enter", async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <SearchComposer>
+            <CaptureEditor />
+          </SearchComposer>
+          <SearchState />
+        </>,
+      ),
+    );
+    await typeKeys("harbour rating>=4");
+    expect(filterRules()).toEqual([]);
+    const input = host.querySelector<HTMLElement>("[data-library-search]");
+    await act(async () => {
+      input?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+      await settle();
+    });
+    expect(searchText()).toBe("harbour");
+    expect(filterRules()).toEqual([
+      { field: "rating", operator: "gte", value: 4 },
+    ]);
+  });
+
+  it("undo brings the token back and takes its chip away", async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <SearchComposer>
+            <CaptureEditor />
+          </SearchComposer>
+          <SearchState />
+        </>,
+      ),
+    );
+    await insertText("type:video harbour");
+    expect(searchText()).toBe("harbour");
+    expect(filterRules()).toHaveLength(1);
+    await act(async () => {
+      harness.editor?.dispatchCommand(UNDO_COMMAND, undefined);
+      await settle();
+    });
+    expect(searchText()).toBe("type:video harbour");
+    expect(filterRules()).toEqual([]);
+    await act(async () => {
+      harness.editor?.dispatchCommand(REDO_COMMAND, undefined);
+      await settle();
+    });
+    expect(searchText()).toBe("harbour");
+    expect(filterRules()).toEqual([
+      { field: "type", operator: "eq", value: "video" },
+    ]);
   });
 });

@@ -25,6 +25,10 @@ const inert = (name: string) => {
   );
 };
 
+/** The Labels switch, once the panel is open. */
+const labels = () =>
+  document.querySelector<HTMLElement>("[role='switch'][aria-label='Labels']");
+
 const DRAWN = { size: 128, inside: new Uint8Array(128 * 128).fill(1) };
 
 describe("organize panel", () => {
@@ -153,5 +157,22 @@ describe("organize panel", () => {
     await click("Clear");
     expect(inert("Clear")).toBe(true);
     expect(inert("Use Shape")).toBe(true);
+  });
+  it("turns theme labels on and off for a map by meaning, and greys them out for any other grouping", async () => {
+    await open(INITIAL_ORGANIZATION);
+    expect(labels()?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => labels()?.click());
+    await render();
+    expect(value.labels).toBe(false);
+    expect(labels()?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open({ ...INITIAL_ORGANIZATION, sort: "source" });
+    expect(labels()?.getAttribute("aria-checked")).toBe("false");
+    expect(
+      labels()?.hasAttribute("data-disabled") ||
+        labels()?.getAttribute("aria-disabled") === "true",
+    ).toBe(true);
   });
 });

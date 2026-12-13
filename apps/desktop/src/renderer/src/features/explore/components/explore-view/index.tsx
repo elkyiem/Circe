@@ -15,6 +15,7 @@ import {
   Organize,
 } from "@/features/explore/components/organize";
 import type { Organization } from "@/features/explore/components/organize";
+import { ThemeLabels } from "@/features/explore/components/theme-labels";
 import { cellBounds, fitCamera } from "@/features/explore/lib/cards";
 import {
   attachControls,
@@ -43,6 +44,8 @@ import type {
   ExploreScene,
 } from "@/features/explore/lib/scene";
 import { movedCards, randomCard } from "@/features/explore/lib/serendipity";
+import { onlyLabelsChanged, placeThemes } from "@/features/explore/lib/themes";
+import type { PlacedTheme } from "@/features/explore/lib/themes";
 import { useLibrarySaveRadius } from "@/features/library/view-state";
 import { getSourceLabel, SaveSelectionBar } from "@/features/saves";
 import { SelectionBar } from "@/shared/components/selection-bar";
@@ -211,6 +214,8 @@ export function ExploreView({
     count: number | null;
   } | null>(null);
   const [searching, setSearching] = useState(false);
+  /** The map's named themes, pinned to their cards, once read for the scene on screen. */
+  const [themes, setThemes] = useState<ReadonlyArray<PlacedTheme> | null>(null);
   const [opened, setOpened] = useState<OpenCard | null>(null);
   /** The Saves the lasso caught, in the order they were caught. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
@@ -231,6 +236,8 @@ export function ExploreView({
     /** The scene's facets once read. */
     let facets: { of: ExploreScene; value: Promise<CardFacets | null> } | null =
       null;
+    /** The scene whose themes were asked for, so each settled map asks once. */
+    let themed: ExploreScene | null = null;
     /** The cards in order of meaning, for the layout on screen. */
     let sequence: Int32Array = new Int32Array(0);
     /** The last organization asked for, so one that answers late for an older ask is dropped. */
@@ -371,6 +378,25 @@ export function ExploreView({
       return value;
     }
 
+    /** Reads the named themes of the settled map on screen, once per scene, when a map by meaning shows labels. */
+    function readThemes(next: Organization): void {
+      const shown = scene;
+      const read = layout;
+      if (!shown || !read || read.arranging || themed === shown) return;
+      if (next.sort !== "meaning" || !next.labels) return;
+      themed = shown;
+      const cards = index;
+      window.pond
+        .query("explore.themes", scope)
+        .then((answer) => {
+          if (scene !== shown || answer.version !== read.version) return;
+          setThemes(placeThemes(answer.themes, cards));
+        })
+        .catch((cause: unknown) => {
+          log.warn("[pond explore] couldn't name the map's themes", cause);
+        });
+    }
+
     async function groupingFor(next: Organization): Promise<Grouping | null> {
       if (next.sort === "meaning" || !layout) return null;
       if (next.sort === "color") return colourGroups(layout.colors, "No Color");
@@ -390,6 +416,7 @@ export function ExploreView({
       wanted = next;
       const shown = scene;
       if (!shown || !layout) return;
+      readThemes(next);
       shown.setDepth(next.depth, travel === 0 ? 0 : seconds(DEPTH_SECONDS));
       shown.setLens(lensSetting(next.lensSize, next.lensPower));
       const grouping = await groupingFor(next);
@@ -497,6 +524,12 @@ export function ExploreView({
     explorerRef.current = {
       organize(next) {
         const before = wanted;
+        /** Labels sit over the cards; turning them on or off moves nothing. */
+        if (onlyLabelsChanged(before, next)) {
+          wanted = next;
+          readThemes(next);
+          return;
+        }
         /** Only the lens changed: the cards stay where they are. */
         if (
           before.lensSize !== next.lensSize ||
@@ -548,6 +581,8 @@ export function ExploreView({
       caught = new Set();
       loop = null;
       setSelected([]);
+      themed = null;
+      setThemes(null);
       const created = createExploreScene(target, next, {
         placeholder: placeholderColor(target),
         accent: accentColor(target),
@@ -682,6 +717,13 @@ export function ExploreView({
       )}
       {groups && !found ? (
         <GroupFrame groups={groups} scene={currentScene} />
+      ) : null}
+      {themes &&
+      organization.sort === "meaning" &&
+      organization.labels &&
+      !found &&
+      !opened ? (
+        <ThemeLabels themes={themes} scene={currentScene} />
       ) : null}
       <svg className={styles.lasso} aria-hidden="true">
         <path ref={lassoRef} d="" />

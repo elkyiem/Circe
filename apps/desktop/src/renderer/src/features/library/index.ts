@@ -8,6 +8,7 @@ export {
   resetFilters,
   setSearchDraft,
   setSearchInput,
+  updateLocalFilters,
   useFilterQuery,
   useSearchInput,
   useSearchText,

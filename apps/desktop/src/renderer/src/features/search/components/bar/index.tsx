@@ -27,6 +27,10 @@ import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 import { stopAppHotkeysFromEditable } from "@/shared/lib/editable-target";
 import { usePrefs } from "@/shared/state/prefs";
 import { $readSearchString, $writeSearchString } from "./lib/editor-state";
+import {
+  TypedFilterPlugin,
+  typedFilterMenuItem,
+} from "./lib/typed-filter-plugin";
 import { buildSearchScopeItems } from "./search-scope-menu";
 import styles from "./styles.module.css";
 
@@ -134,12 +138,14 @@ function SearchField({ placeholder }: { placeholder: string }) {
   return (
     <div className={styles.wrap}>
       <SpecContextMenu
-        buildItems={() =>
-          buildSearchScopeItems({
+        buildItems={() => [
+          ...buildSearchScopeItems({
             scopes: searchPrefs.scopes,
             onChange: (scopes) => void patchSearchPrefs({ scopes }),
-          })
-        }
+          }),
+          { type: "separator" },
+          typedFilterMenuItem(editor),
+        ]}
       >
         <div className={styles.bar}>
           <div className={styles.editor}>
@@ -159,6 +165,7 @@ function SearchField({ placeholder }: { placeholder: string }) {
               ErrorBoundary={LexicalErrorBoundary}
             />
             <HistoryPlugin />
+            <TypedFilterPlugin />
             {searchNonce > 0 ? <AutoFocusPlugin /> : null}
           </div>
         </div>

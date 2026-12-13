@@ -9,16 +9,18 @@ import type { Save } from "@/features/saves/types";
 import { getPrefsSnapshot } from "@/shared/state/prefs";
 import type { Enricher } from "../types";
 
-function hasPdf(save: Save): boolean {
+/** Circé: an archived web page carries document text too, read from its WARC. */
+function hasDocumentText(save: Save): boolean {
   return (save.files ?? []).some(
     (file) =>
-      classifyLibraryFile(file.path, file.mimeType).previewKind === "pdf",
+      classifyLibraryFile(file.path, file.mimeType).previewKind === "pdf" ||
+      (file.kind === "archive" && file.path.endsWith(".warc.gz")),
   );
 }
 
-/** A PDF's text is read in the main process, so its start is fetched and embedded with the Save's other text. */
+/** A PDF's or archived page's text is read in the main process, so its start is fetched and embedded with the Save's other text. */
 async function documentExcerpt(save: Save): Promise<string | null> {
-  if (!hasPdf(save)) return null;
+  if (!hasDocumentText(save)) return null;
   const { text } = await window.pond.query("saves.documentExcerpt", {
     id: save.id,
   });
