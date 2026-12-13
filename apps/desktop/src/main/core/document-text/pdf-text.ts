@@ -14,6 +14,8 @@ export type PdfTextStatus = "ok" | "empty" | "too-large" | "locked";
 export interface PdfTextResult {
   status: PdfTextStatus;
   text?: string;
+  /** The document's page count, when it could be opened. */
+  pages?: number;
 }
 
 interface PdfTextLimits {
@@ -101,7 +103,9 @@ export async function extractPdfText(
       }
     }
     const text = pages.join("\n\n").slice(0, maxChars).trim();
-    return text ? { status: "ok", text } : { status: "empty" };
+    return text
+      ? { status: "ok", text, pages: document.numPages }
+      : { status: "empty", pages: document.numPages };
   } finally {
     await task.destroy();
   }

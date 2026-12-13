@@ -518,3 +518,16 @@ little to merge.
   `transcript`, with `transcriptModel: "captions"`. It runs inside
   `fetch_video_ytdlp` through `runSiteTranscript`, writes no file, never
   installs yt-dlp and never fails a Save.
+- **OCR.** `pond-ocr` (`apps/desktop/ocr/main.swift`, built by
+  `scripts/build-ocr.mjs` into `resources/bin`) reads PDFs and images with Apple
+  Vision as a child process, protocol version 1. The document-text worker runs
+  it when a PDF has no usable text layer (empty, or under 40 characters a page)
+  and stores the text like a text layer, under version
+  `PDF_TEXT_VERSION * 1000 + OCR_TEXT_VERSION`, so old scans are read once and
+  ordinary PDFs are not read again. With `storage.searchablePdfCopies` (on by
+  default) it also writes `searchable-copy.pdf`, a derived `searchable_pdf` file
+  with the text laid invisibly over each page; the original is never replaced.
+  For photos, the enrichment router asks the host first
+  (`saves.recognizeText`, host-only) and falls back to Florence-2. Without the
+  helper, or off macOS, everything behaves as upstream.
+

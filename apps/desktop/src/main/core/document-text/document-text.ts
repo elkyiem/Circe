@@ -1,6 +1,8 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { SEARCHABLE_PDF_KIND } from "../../../shared/save-file-names";
 import { PAGE_TEXT_VERSION } from "./page-text";
+import { REREAD_BELOW_CHARS, pdfOcrVersion } from "./pdf-ocr";
 import { PDF_TEXT_VERSION } from "./pdf-text";
 
 /**
@@ -22,13 +24,22 @@ export type DocumentTextStatus =
 const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 15 * 60_000;
 
-/** One PDF per Save: the first by path, so the choice is stable between passes. */
+/**
+ * One PDF per Save: the first by path, so the choice is stable between passes. Circé's
+ * searchable copy is derived from that PDF, so it is never the one read; indexes made before
+ * the copy was an auxiliary kind still list it among the assets.
+ */
 const PDF_ASSETS = `
-  SELECT a.save_id, MIN(a.path) AS path, a.size, a.sha256 || ':' || a.size AS source
+  SELECT a.save_id, MIN(a.path) AS path, a.size, a.sha256 || ':' || a.size AS source,
+    EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(s.files) THEN s.files ELSE '[]' END) f
+      WHERE json_extract(f.value, '$.kind') = '${SEARCHABLE_PDF_KIND}'
+    ) AS has_copy
   FROM save_assets a
   JOIN saves s ON s.id = a.save_id AND s.deleted_at IS NULL
-  WHERE lower(COALESCE(a.mime_type, '')) = 'application/pdf'
-    OR lower(a.path) LIKE '%.pdf'
+  WHERE (lower(COALESCE(a.mime_type, '')) = 'application/pdf'
+    OR lower(a.path) LIKE '%.pdf')
+    AND a.kind <> '${SEARCHABLE_PDF_KIND}'
   GROUP BY a.save_id`;
 
 const IS_PAGE_ARCHIVE = "a.kind = 'archive' AND lower(a.path) LIKE '%.warc.gz'";
@@ -42,13 +53,28 @@ const PAGE_ARCHIVES = `
     AND a.save_id NOT IN (SELECT save_id FROM (${PDF_ASSETS}))
   GROUP BY a.save_id`;
 
-/** Every file the queue reads, with the extractor version its text must match. */
+/**
+ * Every file the queue reads, with the extractor version its text must match. While Circé can
+ * recognise scanned pages, PDFs are stored under the recognition version.
+ */
 const TEXT_SOURCES = `
-  SELECT save_id, path, size, source, 'pdf' AS kind, NULL AS url, @pdfVersion AS version
+  SELECT save_id, path, size, source, 'pdf' AS kind, NULL AS url,
+    CASE WHEN @ocr = 1 THEN @pdfOcrVersion ELSE @pdfVersion END AS version, has_copy
   FROM (${PDF_ASSETS})
   UNION ALL
-  SELECT save_id, path, size, source, 'page' AS kind, url, @pageVersion AS version
+  SELECT save_id, path, size, source, 'page' AS kind, url, @pageVersion AS version, 0 AS has_copy
   FROM (${PAGE_ARCHIVES})`;
+
+/**
+ * A stored row also counts as current when it only differs by recognition: rows read with it
+ * stay when the helper goes missing, and text-layer rows from before it stay unless they hold
+ * no text or only a stamp, which is what a scanned PDF leaves.
+ */
+const CURRENT_VERSION = `(d.version = p.version
+  OR (p.kind = 'pdf' AND @ocr = 0 AND d.version = @pdfOcrVersion)
+  OR (p.kind = 'pdf' AND @ocr = 1 AND d.version = @pdfVersion
+    AND d.status <> 'empty'
+    AND NOT (d.status = 'ok' AND length(COALESCE(d.body, '')) < ${REREAD_BELOW_CHARS})))`;
 
 const JobRowSchema = z.object({
   save_id: z.string(),
@@ -58,6 +84,7 @@ const JobRowSchema = z.object({
   kind: z.enum(["pdf", "page"]),
   url: z.string().nullable(),
   version: z.number(),
+  has_copy: z.number(),
 });
 
 export type DocumentTextKind = "pdf" | "page";
@@ -74,6 +101,8 @@ export interface DocumentTextJob {
   version: number;
   /** The Save's URL, so the page document is picked out of the archive. */
   url: string | null;
+  /** Circé: the Save already holds a searchable copy of this PDF. */
+  hasCopy: boolean;
 }
 
 /** A row is settled when it matches the file and version, and is final, out of attempts, or backing off. */
@@ -81,17 +110,19 @@ export function nextDocumentTextJobs(
   sqlite: Database.Database,
   limit: number,
   now = Date.now(),
+  /** Circé: scanned PDFs can be recognised on this host. */
+  options: { ocr?: boolean } = {},
 ): Array<DocumentTextJob> {
   return z
     .array(JobRowSchema)
     .parse(
       sqlite
         .prepare(
-          `SELECT p.save_id, p.path, p.size, p.source, p.kind, p.url, p.version
+          `SELECT p.save_id, p.path, p.size, p.source, p.kind, p.url, p.version, p.has_copy
           FROM (${TEXT_SOURCES}) p
           WHERE NOT EXISTS (
             SELECT 1 FROM save_document_text d
-            WHERE d.save_id = p.save_id AND d.source = p.source AND d.version = p.version
+            WHERE d.save_id = p.save_id AND d.source = p.source AND ${CURRENT_VERSION}
               AND (d.status NOT IN ('failed', 'missing')
                 OR d.attempts >= ${MAX_ATTEMPTS}
                 OR d.updated_at >= @retryBefore)
@@ -100,6 +131,8 @@ export function nextDocumentTextJobs(
         )
         .all({
           pdfVersion: PDF_TEXT_VERSION,
+          pdfOcrVersion: pdfOcrVersion(),
+          ocr: options.ocr ? 1 : 0,
           pageVersion: PAGE_TEXT_VERSION,
           retryBefore: now - RETRY_AFTER_MS,
           limit,
@@ -113,6 +146,7 @@ export function nextDocumentTextJobs(
       source: row.source,
       version: row.version,
       url: row.url,
+      hasCopy: row.has_copy === 1,
     }));
 }
 

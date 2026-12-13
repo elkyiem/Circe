@@ -87,6 +87,8 @@ export const QueueWorkerPdfTextResultSchema = z.object({
   kind: z.literal("pdf_text"),
   status: z.enum(["ok", "empty", "too-large", "locked"]),
   text: z.string().optional(),
+  /** Circé: the document's page count, so a scan with a stamp of text still gets recognised. */
+  pages: z.number().int().min(0).optional(),
 });
 
 export const QueueWorkerImageDimsSchema = z.object({

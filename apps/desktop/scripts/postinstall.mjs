@@ -50,6 +50,13 @@ export const SETUP_STEPS = Object.freeze([
     required: false,
   },
   {
+    name: "Apple Vision text recognition helper",
+    script: "build-ocr.mjs",
+    // Circé: the dev runtime and the Circé host run from this checkout, so they find
+    // resources/bin/pond-ocr here. Without it, scanned PDFs and photos fall back as before.
+    required: false,
+  },
+  {
     name: "browser native host",
     script: "build-native-host.mjs",
     // Every release platform except macOS needs an extra toolchain (MSVC on

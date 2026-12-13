@@ -203,6 +203,16 @@ starting another host. No dev or watch command belongs in E2E verification.
   Links (browser test only), reaching the screenshot in the viewer, and a real
   caption fetch, which only the live case
   `live.video-link-transcript-without-video` proves (`pnpm e2e:live`).
+- OCR scenarios need the `pond-ocr` helper (`pnpm --filter @pond/desktop
+  build:ocr`), macOS and AC power; otherwise they print `E2E_CASE_SKIPPED` and
+  prove nothing. `search.scanned-pdf-text-and-searchable-copy` imports a scanned
+  PDF drawn in the page, waits for its text, finds it by a word that is only in
+  the scan, checks the excerpt, and checks the searchable copy is a second file
+  with the original untouched. `settings.searchable-pdf-copies-off` checks the
+  text is still read but no copy is written. `enrichment.photo-text-with-apple-vision`
+  checks a photo of a document gets its text from the helper.
+  `saves.recognizeText` is host-only and stays pending. Untested: handwriting,
+  very long scans, real phone photos and the packaged app's helper path.
 - `CIRCE_E2E_ONLY=id,id pnpm e2e --suite=parity` narrows a local run to the
   scenarios under work. The suites run the built bundles, so rebuild both first.
   The full run stays the proof.

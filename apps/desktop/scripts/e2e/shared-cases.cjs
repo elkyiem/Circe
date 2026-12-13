@@ -24,6 +24,7 @@ const {
 } = require("./circe-page-screenshot-cases.cjs");
 const { circeIntentCases } = require("./circe-intent-cases.cjs");
 const { circeTranscriptCases } = require("./circe-transcript-cases.cjs");
+const { circeOcrCases } = require("./circe-ocr-cases.cjs");
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -48,6 +49,7 @@ const cases = [
   ...circePageScreenshotCases,
   ...circeIntentCases,
   ...circeTranscriptCases,
+  ...circeOcrCases,
 ];
 exports.sharedCases = cases;
 

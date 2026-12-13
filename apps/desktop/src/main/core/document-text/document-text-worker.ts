@@ -6,11 +6,13 @@ import { labelWork } from "../../lib/main-thread-work";
 import { saveFile } from "../../paths";
 import { mediaWarmPauseReason } from "../media-warm/policy";
 import type { ThermalState } from "../media-warm/policy";
+import { hostOcrHelperPath } from "../ocr/ocr-host";
 import { QueueWorkerPdfTextResultSchema } from "../pipeline/worker-contract";
 import { runQueueWorkerJob } from "../pipeline/worker-host";
 import { deleteOrphanDocumentText } from "./document-text";
 import { runDocumentTextBatch } from "./document-text-batch";
 import { extractArchivePageText } from "./page-text";
+import { createPdfOcrRuntime } from "./pdf-ocr-runtime";
 import type { PdfTextResult } from "./pdf-text";
 
 const PAUSE_POLL_MS = 5000;
@@ -22,6 +24,8 @@ let running = false;
 let rerun = false;
 let swept = false;
 let timer: NodeJS.Timeout | null = null;
+/** Circé: ends a running text recognition when the worker stops. */
+let stopping = new AbortController();
 
 function schedule(delay: number): void {
   if (!started || timer) return;
@@ -65,8 +69,8 @@ async function extract(path: string): Promise<PdfTextResult> {
     leaseToken: "document-text",
     cancellationFence: 0,
   });
-  const { status, text } = QueueWorkerPdfTextResultSchema.parse(result);
-  return { status, text };
+  const { status, text, pages } = QueueWorkerPdfTextResultSchema.parse(result);
+  return { status, text, pages };
 }
 
 /** A Save's text embedding includes the start of its document text, so new text means a new embedding. */
@@ -104,6 +108,7 @@ async function tick(): Promise<void> {
       extract,
       /** Streamed and capped at one page document, so it runs here between idle batches. */
       extractPage: extractArchivePageText,
+      ocr: ocrRuntime(),
       onText: reembed,
       shouldStop: () => !started || paused(),
       closing: () => !started,
@@ -125,6 +130,14 @@ async function tick(): Promise<void> {
   }
 }
 
+/** Circé: scanned PDFs are recognised only where `pond-ocr` exists; elsewhere nothing changes. */
+function ocrRuntime() {
+  const binary = hostOcrHelperPath();
+  return binary
+    ? createPdfOcrRuntime(binary, () => stopping.signal)
+    : undefined;
+}
+
 /** Called when a Save's files may have changed; the worker wakes, reads what is new, and goes back to sleep. */
 export function kickDocumentTextWorker(): void {
   swept = false;
@@ -134,6 +147,7 @@ export function kickDocumentTextWorker(): void {
 export function startDocumentTextWorker(): void {
   if (started) return;
   started = true;
+  stopping = new AbortController();
   powerMonitor.on("on-ac", kickDocumentTextWorker);
   powerMonitor.on("resume", kickDocumentTextWorker);
   schedule(KICK_DELAY_MS);
@@ -141,6 +155,7 @@ export function startDocumentTextWorker(): void {
 
 export function stopDocumentTextWorker(): void {
   started = false;
+  stopping.abort();
   if (timer) clearTimeout(timer);
   timer = null;
   powerMonitor.off("on-ac", kickDocumentTextWorker);

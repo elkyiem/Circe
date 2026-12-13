@@ -80,6 +80,18 @@ export const storageSection = defineSection("storage", {
       ],
     },
     {
+      title: "Documents",
+      items: [
+        {
+          control: "switch",
+          key: "searchablePdfCopies",
+          title: "Searchable PDF Copies",
+          description: "Keep a copy of each scanned PDF with selectable text.",
+          keywords: ["ocr", "scan", "pdf", "text recognition", "searchable"],
+        },
+      ],
+    },
+    {
       title: "Storage Limits",
       items: [
         {

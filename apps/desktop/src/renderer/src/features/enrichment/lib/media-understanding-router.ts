@@ -3,6 +3,8 @@ import type {
   MediaUnderstandInput,
   MediaUnderstandResult,
 } from "@shared/query-contracts-system";
+import type { TextRecognitionResult } from "@shared/text-recognition";
+import { recognizeOnHost } from "./apple-vision-ocr";
 import { florenceModelVersion, runFlorence } from "./florence";
 import { loadImage } from "./image";
 
@@ -18,6 +20,11 @@ type MediaUnderstandingRouterDependencies = {
     saveId: string,
     task: MediaUnderstandingTask,
   ) => Promise<MediaUnderstandResult>;
+  /** Circé: Apple Vision on the Mac host reads text before Florence is loaded. */
+  recognizeText: (
+    saveId: string,
+    imageUrl: string,
+  ) => Promise<TextRecognitionResult>;
 };
 
 type MediaUnderstandingRunInput = {
@@ -53,6 +60,7 @@ const defaultDependencies: MediaUnderstandingRouterDependencies = {
   understandMedia(saveId, task) {
     return window.pond.query("saves.understandMedia", { saveId, task });
   },
+  recognizeText: recognizeOnHost,
 };
 
 function gemmaModelVersion(
@@ -125,6 +133,15 @@ export function createMediaUnderstandingRouter(
         }
       }
 
+      if (input.task === "ocr") {
+        const recognized = await resolved.recognizeText(
+          input.saveId,
+          input.imageUrl,
+        );
+        if (recognized.ok) {
+          return { text: recognized.text, model: recognized.model };
+        }
+      }
       return await runFlorencePrimary(input);
     },
   };

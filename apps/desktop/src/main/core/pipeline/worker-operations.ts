@@ -79,11 +79,13 @@ export async function executeQueueWorkerRequest(
         };
       }
       case "pdf_text": {
-        const { status, text } = await extractPdfText(request.sourcePath);
+        const { status, text, pages } = await extractPdfText(
+          request.sourcePath,
+        );
         return {
           ...identity,
           ok: true,
-          result: { kind: "pdf_text", status, text },
+          result: { kind: "pdf_text", status, text, pages },
         };
       }
     }

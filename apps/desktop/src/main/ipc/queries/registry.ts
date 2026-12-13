@@ -50,6 +50,7 @@ import { sourcesQueries } from "./sources";
 import { syncHistoryQueries } from "./sync-history";
 import { tagGroupsQueries } from "./tag-groups";
 import { tagsQueries } from "./tags";
+import { textRecognitionQueries } from "./text-recognition";
 import { transferJobsQueries } from "./transfer-jobs";
 import { updateQueries } from "./updates";
 import { videoQueries } from "./video";
@@ -89,6 +90,7 @@ const queryRegistry = {
   ...notificationQueries,
   ...shareLinkQueries,
   ...mediaUnderstandingQueries,
+  ...textRecognitionQueries,
   ...mediaProcessingQueries,
   ...inspectQueries,
   ...videoQueries,

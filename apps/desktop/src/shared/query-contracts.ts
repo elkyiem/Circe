@@ -129,6 +129,10 @@ import type {
   TagGroupQueryResults,
 } from "./tag-group-contracts";
 import type {
+  TextRecognitionQueryInputs,
+  TextRecognitionQueryResults,
+} from "./text-recognition";
+import type {
   TransferQueryInputs,
   TransferQueryResults,
 } from "./transfer-contracts";
@@ -205,6 +209,7 @@ export interface QueryInputs
     NotificationQueryInputs,
     ShareLinkQueryInputs,
     MediaProcessingQueryInputs,
+    TextRecognitionQueryInputs,
     TagGroupQueryInputs {
   "saves.understandMedia": MediaUnderstandInput;
   "folders.rules.get": { id: string };
@@ -478,6 +483,7 @@ export interface QueryResults
     LibraryHealthQueryResults,
     NotificationQueryResults,
     ShareLinkQueryResults,
+    TextRecognitionQueryResults,
     TagGroupQueryResults {
   "folders.rules.get": { tags: Array<string>; inheritedTags: Array<string> };
   "folders.rules.set": OkResult<{ affected: number }>;

@@ -432,6 +432,8 @@ const storage = z.object({
   autoArchive: z.boolean().catch(true),
   /** Circé: missing means on, like the archive; existing saves are not backfilled. */
   pageScreenshots: z.boolean().catch(true),
+  /** Circé: scanned PDFs get a copy with their recognised text selectable; missing means on. */
+  searchablePdfCopies: z.boolean().catch(true),
 });
 
 export const AgentReasoningSchema = z.enum([

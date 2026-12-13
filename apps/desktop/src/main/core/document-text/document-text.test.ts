@@ -209,10 +209,12 @@ describe.skipIf(!nativeSqliteAvailable())("PDF document text", () => {
     expect(await extractPdfText(path, { maxChars: 10 })).toEqual({
       status: "ok",
       text: "alpha beta",
+      pages: 2,
     });
     expect(await extractPdfText(path, { maxPages: 1 })).toEqual({
       status: "ok",
       text: "alpha beta gamma",
+      pages: 2,
     });
     expect(await extractPdfText(path, { maxBytes: 10 })).toEqual({
       status: "too-large",

@@ -7,6 +7,9 @@ export const ARTICLE_KIND = "article";
 export const ARTICLE_FILE = "article.html";
 const AVATAR_KIND = "avatar";
 const SOURCE_ICON_KIND = "source_icon";
+/** Circé: a scanned PDF with its recognised text laid over each page; the original stays first. */
+export const SEARCHABLE_PDF_KIND = "searchable_pdf";
+export const SEARCHABLE_PDF_FILE = "searchable-copy.pdf";
 
 const THUMBNAIL_WEBP_SUFFIX = "_thumbnail.webp";
 const THUMBNAIL_PNG_SUFFIX = "_thumbnail.png";
@@ -25,6 +28,7 @@ export const AUXILIARY_KINDS: ReadonlySet<string> = new Set([
   SOURCE_ICON_KIND,
   POSTER_KIND,
   ARTICLE_KIND,
+  SEARCHABLE_PDF_KIND,
 ]);
 
 export function isThumbnailKind(kind: string): boolean {
@@ -164,6 +168,7 @@ export function assignHarvestedFilenames<T extends { filename: string }>(
 export function inferKindFromFilename(filename: string): string {
   const name = basenameOf(filename);
   if (name === THUMBNAIL_DARK_FILE) return THUMBNAIL_DARK_KIND;
+  if (name === SEARCHABLE_PDF_FILE) return SEARCHABLE_PDF_KIND;
   if (isThumbnailFilename(name)) return THUMBNAIL_KIND;
   if (name.startsWith(PAGE_SCREENSHOT_BASENAME)) return PAGE_SCREENSHOT_KIND;
   if (name.startsWith("poster")) return POSTER_KIND;

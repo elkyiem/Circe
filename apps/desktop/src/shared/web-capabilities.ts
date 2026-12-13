@@ -277,6 +277,8 @@ export const WEB_QUERY_ACCESS = {
   "saves.setImageThumbnail": "browser",
   "saves.setPhash": "write",
   "saves.understandMedia": "write",
+  /** Circé: only the resident enrichment owner reads pictures with Apple Vision. */
+  "saves.recognizeText": "host",
   "saves.share": "browser",
   "saves.sidebarCounts": "read",
   "saves.startDrag": "host",

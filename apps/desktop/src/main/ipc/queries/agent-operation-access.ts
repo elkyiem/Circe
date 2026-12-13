@@ -340,6 +340,7 @@ export const queryOperationAccess = {
   "saves.setImageThumbnail": "review",
   "saves.setPhash": "hidden",
   "saves.understandMedia": "hidden",
+  "saves.recognizeText": "hidden",
   "saves.share": "review",
   "saves.sidebarCounts": "read",
   "saves.startDrag": "hidden",

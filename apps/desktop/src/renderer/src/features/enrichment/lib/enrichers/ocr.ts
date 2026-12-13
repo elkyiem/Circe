@@ -1,5 +1,6 @@
 import { DEFAULT_PREFS } from "@pond/schema";
 import type { Save } from "@/features/saves/types";
+import { isCurrentOcrModel } from "../apple-vision-ocr";
 import { representativeImageUrl } from "../image";
 import { mediaUnderstandingRouter } from "../media-understanding-router";
 import type { MediaUnderstandingRouter } from "../media-understanding-router";
@@ -18,7 +19,11 @@ export function createOcrEnricher(
       if (!representativeImageUrl(save)) {
         return false;
       }
-      return save.ocrModel !== router.primaryModel("ocr", prefs);
+      return !isCurrentOcrModel(
+        router.primaryModel("ocr", prefs),
+        prefs,
+        save.ocrModel,
+      );
     },
     async run(save: Save, prefs = DEFAULT_PREFS.ai) {
       const imageUrl = representativeImageUrl(save);

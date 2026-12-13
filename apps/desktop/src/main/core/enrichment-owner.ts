@@ -26,6 +26,10 @@ import {
 import { savesQueries } from "../ipc/queries/saves";
 import { settingsQueries } from "../ipc/queries/settings";
 import { tagsQueries } from "../ipc/queries/tags";
+import {
+  createTextRecognitionQueries,
+  textRecognitionQueries,
+} from "../ipc/queries/text-recognition";
 import { sampleFramesQuery, videoQueries } from "../ipc/queries/video";
 import { broadcast } from "../lib/broadcast";
 import { resolveMainOut, resolvePreload } from "../lib/resolve-preload";
@@ -81,6 +85,8 @@ const reads = {
   "video.sampleFrames": videoQueries["video.sampleFrames"],
   "media.decodeAudio": mediaProcessingQueries["media.decodeAudio"],
   "saves.understandMedia": mediaUnderstandingQueries["saves.understandMedia"],
+  /** Circé: Apple Vision answers "Text in Images" on the host before Florence loads. */
+  "saves.recognizeText": textRecognitionQueries["saves.recognizeText"],
 };
 const Names = z.enum(Object.keys(reads));
 const QueryName = z.custom<keyof typeof reads>(
@@ -127,6 +133,10 @@ function register(): void {
       const input = z.record(z.string(), z.unknown()).parse(params ?? {});
       if (parsed === "saves.understandMedia")
         return createMediaUnderstandingQueries({
+          signal: () => active.abort.signal,
+        })[parsed](input);
+      if (parsed === "saves.recognizeText")
+        return createTextRecognitionQueries({
           signal: () => active.abort.signal,
         })[parsed](input);
       if (parsed === "video.sampleFrames")

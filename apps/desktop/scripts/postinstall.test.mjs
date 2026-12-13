@@ -25,6 +25,7 @@ void test("classifies desktop setup steps by runtime requirement", () => {
       ["patch-electron-name.mjs", false],
       ["copy-replay-assets.mjs", true],
       ["fetch-mac-ffmpeg.mjs", false],
+      ["build-ocr.mjs", false],
       ["build-native-host.mjs", process.platform === "darwin"],
     ],
   );

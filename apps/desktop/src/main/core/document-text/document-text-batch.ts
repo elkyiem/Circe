@@ -4,6 +4,8 @@ import { nextDocumentTextJobs, recordDocumentText } from "./document-text";
 import type { DocumentTextJob, DocumentTextStatus } from "./document-text";
 import { extractArchivePageText } from "./page-text";
 import type { PageTextResult } from "./page-text";
+import { readPdfWithOcr } from "./pdf-ocr";
+import type { PdfOcrDeps, PdfOcrResult } from "./pdf-ocr";
 import type { PdfTextResult } from "./pdf-text";
 
 const DOCUMENT_TEXT_BATCH_SIZE = 10;
@@ -13,6 +15,8 @@ export interface DocumentTextBatchDeps {
   extract: (path: string) => Promise<PdfTextResult>;
   /** Circé: reads an archived web page; the page document is found by the Save's URL. */
   extractPage?: (path: string, url: string | null) => Promise<PageTextResult>;
+  /** Circé: recognises scanned PDFs with Apple Vision; left out where the helper is missing. */
+  ocr?: PdfOcrDeps;
   /** Called after a Save gains new text, so its text embedding can be made again. */
   onText?: (saveId: string) => Promise<void>;
   /** Checked between files so a long batch yields as soon as the machine gets busy. */
@@ -55,12 +59,14 @@ async function runJob(
     record("missing", { error: "File changed on disk" });
     return;
   }
-  let result: PdfTextResult | PageTextResult;
+  let result: PdfTextResult | PageTextResult | PdfOcrResult;
   try {
     result =
       job.kind === "page"
         ? await (deps.extractPage ?? extractArchivePageText)(path, job.url)
         : await deps.extract(path);
+    if (job.kind === "pdf" && deps.ocr)
+      result = await readPdfWithOcr(job, path, result, deps.ocr);
   } catch (error) {
     if (deps.closing?.()) return;
     record("failed", {
@@ -68,7 +74,10 @@ async function runJob(
     });
     return;
   }
-  record(result.status, { body: result.text });
+  record(result.status, {
+    body: result.text,
+    error: "error" in result ? result.error : undefined,
+  });
   if (result.status === "ok") await deps.onText?.(job.saveId);
 }
 
@@ -78,7 +87,9 @@ export async function runDocumentTextBatch(
   deps: DocumentTextBatchDeps,
   limit = DOCUMENT_TEXT_BATCH_SIZE,
 ): Promise<DocumentTextBatchResult> {
-  const jobs = nextDocumentTextJobs(sqlite, limit, deps.now?.() ?? Date.now());
+  const jobs = nextDocumentTextJobs(sqlite, limit, deps.now?.() ?? Date.now(), {
+    ocr: deps.ocr !== undefined,
+  });
   if (jobs.length === 0) return { state: "idle" };
   let count = 0;
   for (const job of jobs) {
