@@ -36,7 +36,23 @@ import { createBrowserLibrary, LibraryClientParamsSchema } from "./library";
 import { createBrowserPreferences } from "./preferences";
 import { createBrowserPreviews } from "./previews";
 import { installBrowserReplay } from "./replay";
+import { followBrowserTabIcon } from "./tab-icon";
 import { createBrowserWatchedFolder } from "./watched-folder";
+
+/** The light macOS 26 image of each color: `grape.png`, not `grape.dark.png` or `grape.27.png`. */
+function appIconsByColor(): Map<string, string> {
+  const images = import.meta.glob("../generated/app-icon-previews/*.png", {
+    eager: true,
+    import: "default",
+  });
+  const byColor = new Map<string, string>();
+  for (const [path, url] of Object.entries(images)) {
+    const color = /\/([^/.]+)\.png$/.exec(path)?.[1];
+    const href = z.string().safeParse(url);
+    if (color && href.success) byColor.set(color, href.data);
+  }
+  return byColor;
+}
 
 /** The host's server-sent event stream, as the adapter listens to it. */
 export interface HostEventStream {
@@ -210,6 +226,17 @@ export async function installBrowserAdapter(
   const syncListeners = new Set<(event: WireSyncAction) => void>();
   const stopZoom = followBrowserInterfaceZoom(preferences);
   window.addEventListener("pagehide", stopZoom, { once: true });
+  const tabIcon = followBrowserTabIcon({
+    read: () => preferences.read(),
+    subscribe: (listener) => preferences.subscribe(listener),
+    icons: appIconsByColor(),
+    fallback: defaultAppIcon,
+    show(href) {
+      const favicon = document.querySelector('link[rel="icon"]');
+      if (isHTMLTag(favicon, "link")) favicon.href = href;
+    },
+  });
+  window.addEventListener("pagehide", tabIcon.stop, { once: true });
   const eagleListeners = new Set<(event: EagleImportProgress) => void>();
   const files = createBrowserFiles({
     fetch: visiting.fetch,
@@ -286,9 +313,7 @@ export async function installBrowserAdapter(
       const identity = z
         .object({ icon: z.string().nullable() })
         .safeParse(result);
-      const favicon = document.querySelector('link[rel="icon"]');
-      if (identity.success && isHTMLTag(favicon, "link"))
-        favicon.href = identity.data.icon ?? defaultAppIcon;
+      if (identity.success) tabIcon.showLibraryLogo(identity.data.icon);
     }
     /** SAFETY: the name is checked against the shared allowlist; host handlers validate inputs and retain QueryResults. Local prefs use PrefsSchema. */
     // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- without the named result type, checking this against QueryClient exceeds TypeScript's union limit (TS2590)

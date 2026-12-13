@@ -154,7 +154,9 @@ identity mutation writes portable Library metadata within the mutation scope.
 No host path picker, arbitrary file read or Library lifecycle operation is
 exposed. The browser document declares the upstream default app icon before
 sign-in; authenticated Library reads and logo updates set the tab icon to the
-custom Library logo. Reset restores the default.
+custom Library logo. Reset restores the default. Without a custom logo the tab
+icon follows the App Icon color from Settings, since a browser has no Dock icon
+for that setting to change.
 
 ## Isolation and private access
 
