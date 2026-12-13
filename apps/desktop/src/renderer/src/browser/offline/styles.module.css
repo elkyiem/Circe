@@ -1,8 +1,8 @@
 html {
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: var(--ds-gray-12);
+  color: var(--ds-foreground-primary);
   color-scheme: dark;
-  background: var(--ds-gray-1);
+  background: var(--ds-background-primary);
 }
 
 body {

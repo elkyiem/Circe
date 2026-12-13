@@ -17,7 +17,7 @@ const {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LIBRARY_READY =
-  "document.querySelector('[data-library-search]') && document.querySelector('[aria-label=\"Search Pond\"]')";
+  "document.querySelector('[data-library-search]') && document.querySelector('[aria-label=\"Search Circé\"]')";
 
 /** Reads a Share Page's index.html from the browser's zip download or the desktop's export folder. */
 async function sharePageHtml({ mode, native }, exported) {
@@ -96,9 +96,9 @@ exports.upstream286Cases = [
           `localStorage.setItem(${JSON.stringify(shownKey)}, ${JSON.stringify(JSON.stringify(others))})`,
         );
 
-        await controls.click('[aria-label="Search Pond"]');
+        await controls.click('[aria-label="Search Circé"]');
         await waitFor(
-          "document.querySelector('[role=dialog][aria-label=\"Search Pond\"]') && document.activeElement?.tagName === 'INPUT'",
+          "document.querySelector('[role=dialog][aria-label=\"Search Circé\"]') && document.activeElement?.tagName === 'INPUT'",
         );
         await type("Rediscover");
         await clickText('[role="option"]', "Rediscover");

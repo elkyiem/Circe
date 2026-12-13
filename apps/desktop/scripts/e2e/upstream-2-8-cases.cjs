@@ -486,7 +486,7 @@ exports.upstream28Cases = [
           "copied prompt on the clipboard",
           5000,
         );
-        assert.ok(prompt.includes("Pond:"), prompt);
+        assert.ok(prompt.includes("Circé:"), prompt);
         return { staged: 1, imported: 1, discarded: true, promptCopied: true };
       } finally {
         await clipboard.restore();

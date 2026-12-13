@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { circeBrand } from "@pond/schema/circe-brand";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
@@ -125,9 +126,12 @@ function reactScanHookPlugin(): Plugin {
   };
 }
 
+/** Circé shows its own name without renaming upstream's source. */
+const brand = circeBrand(resolve(__dirname, "../.."));
+
 export default defineConfig({
   main: {
-    plugins: [cjsShimPlugin(), pdfjsWithoutCanvasPlugin()],
+    plugins: [brand, cjsShimPlugin(), pdfjsWithoutCanvasPlugin()],
     resolve: {
       alias: {
         "@main": resolve(__dirname, "src/main"),
@@ -172,6 +176,7 @@ export default defineConfig({
     },
   },
   preload: {
+    plugins: [brand],
     build: {
       externalizeDeps: { exclude: ["@pond/schema"] },
       rollupOptions: {
@@ -220,6 +225,7 @@ export default defineConfig({
       },
     },
     plugins: [
+      brand,
       cssComposesHmr([
         resolve(__dirname, "../../packages/ui/src"),
         resolve(__dirname, "../../packages/theme/src"),

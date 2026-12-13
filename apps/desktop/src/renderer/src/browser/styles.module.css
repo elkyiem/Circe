@@ -9,8 +9,8 @@
   justify-items: center;
   padding: var(--ds-space-2xl);
   overflow: auto;
-  color: var(--ds-gray-12);
-  background: var(--ds-background-1);
+  color: var(--ds-foreground-primary);
+  background: var(--ds-background-primary);
 }
 .connect input {
   font-size: var(--ds-text-title);
@@ -30,9 +30,9 @@
   min-height: 40px;
   padding: var(--ds-space-xs) var(--ds-space-lg);
   font-size: var(--ds-text-small);
-  color: var(--ds-gray-12);
-  background: var(--ds-gray-2);
-  border-bottom: 1px solid var(--ds-gray-4);
+  color: var(--ds-foreground-primary);
+  background: var(--ds-background-secondary);
+  border-bottom: 1px solid var(--ds-border-subtle);
 }
 .bar > span {
   margin-inline-end: auto;
@@ -100,7 +100,7 @@
     bottom: 0;
     z-index: 5;
     width: min(340px, calc(100dvw / var(--browser-interface-zoom, 1) - 24px));
-    background: var(--ds-gray-2);
+    background: var(--ds-background-secondary);
   }
   :global(html[data-runtime="browser"]) :global([data-slot="left"][data-open]) {
     inset-inline-start: 0;

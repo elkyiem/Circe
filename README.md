@@ -1,82 +1,62 @@
+<p align="center">
+  <img src="packages/icons/brand/tints/aqua/default.png" width="112" alt="Circé app icon">
+</p>
+
 # Circé
 
-Circé brings Pond's Library to desktop and mobile browsers through a private,
-authenticated host. This fork tracks [Pond](https://github.com/raphaelsalaja/pond);
-`main` mirrors upstream and `web` adds the browser application.
+Circé is my personal library for everything I save from the web: posts, images, videos, links, pages and files. It lives in a folder on my own computer, and I open it from any of my devices through a private, authenticated address. There is no account and no cloud.
 
-[Run Circé](docs/circe/runbook.md) · [Feature parity](docs/circe/parity.md) ·
-[Architecture](docs/circe/architecture.md)
+> **Circé is a fork of [Pond](https://github.com/raphaelsalaja/pond) by [Raphael Salaja](https://github.com/raphaelsalaja).**
+> The library, the sources, the design and almost all of the code are his work. If you want this app for yourself, install Pond. If you like it, [sponsor him](https://github.com/sponsors/raphaelsalaja) or [buy him a coffee](https://buymeacoffee.com/raphaelsalaja).
 
-The upstream Pond desktop installation instructions follow.
+[Run Circé](docs/circe/runbook.md) · [Feature parity](docs/circe/parity.md) · [Architecture](docs/circe/architecture.md) · [Keeping up with Pond](docs/circe/sync.md)
 
-> The web is a sea of information. Everyone deserves their own pond.
+## What I added
 
-Pond keeps what you save from the web in a library folder on your computer: posts, images, videos, links, and pages. There's no Pond account and no Pond cloud.
+Pond is a desktop app. I wanted the same Library on my phone and on other computers without moving my files anywhere, so Circé adds:
 
-The [wiki](https://github.com/raphaelsalaja/pond/wiki) covers every feature, from [Sources](https://github.com/raphaelsalaja/pond/wiki/Sources) and [Fish](https://github.com/raphaelsalaja/pond/wiki/Fish) to the [Model Context Protocol](https://github.com/raphaelsalaja/pond/wiki/Model-Context-Protocol), the [Local API](https://github.com/raphaelsalaja/pond/wiki/Local-API), and [Troubleshooting](https://github.com/raphaelsalaja/pond/wiki/Troubleshooting).
+- **The Library in a browser.** The desktop app on my Mac serves the same interface to desktop and mobile browsers, and it installs as a web app.
+- **A private door.** One access key, expiring sessions, and an address that only my own devices can reach.
+- **A paired browser extension.** It saves straight to my Library over that address instead of through the desktop app on the same machine.
+- **More to search.** Circé reads the text of saved pages, scanned PDFs and photos, and it keeps transcripts for video links.
+- **Small things I wanted.** Page screenshots as covers, intent tags, typed search filters and theme labels in Explore.
 
-## Install
+Everything else is Pond, kept current with upstream.
 
-Download Pond for macOS, Windows, or Linux from [GitHub Releases](https://github.com/raphaelsalaja/pond/releases). On a Mac, you can also install it with Homebrew:
+## What changed from Pond
 
-```bash
-brew tap raphaelsalaja/pond https://github.com/raphaelsalaja/pond
-brew install --cask raphaelsalaja/pond/pond
-```
+- The name and the logo. The keycap face replaces Pond's mark in the app, the menu bar, the extension and the icon tints.
+- In-app updates are removed. Circé runs from this checkout, so I update it by pulling and rebuilding.
 
-Then add the browser extension from the [Chrome Web Store](https://chromewebstore.google.com/detail/ghigndnldiagchoaifgndleogpkendbc) or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/desktop%40pond.so/). [Install Pond](https://github.com/raphaelsalaja/pond/wiki/Install-Pond) has system requirements, the Windows SmartScreen prompt, and the Linux packages.
+The source still says Pond almost everywhere, on purpose. Circé's builds swap the name in for interface text only, so keeping up with Pond stays a clean merge. Stored and system names are never swapped: the `.pond` Library format, the `~/Pond` folder, the `pond` command, the `@pond/*` packages and the `POND_*` settings.
 
-## Your accounts, your responsibility
+## Run it
 
-Sources run through your own browser session on your own computer. There are no Pond scraping servers, and Pond never sends your passwords or cookies anywhere. Pond paces every request, backs off when a site asks it to, and stops a Source if the site shows a challenge.
-
-You're responsible for following each site's terms. Read [Responsible Use](https://pond.raphaelsalaja.com/responsible-use) before you connect an account. If you're writing a source adapter, see "Add a source" in [CONTRIBUTING](.github/CONTRIBUTING.md#add-a-source).
-
-## Development
-
-Requires Node.js 24 (see `.nvmrc`) and pnpm 11.27.0. On Windows, see [Windows development](.github/CONTRIBUTING.md#windows-development) for the extra prerequisites.
+Circé needs Node.js 24 (see `.nvmrc`) and pnpm 11.27.0.
 
 ```bash
 pnpm install
-pnpm dev
+pnpm check
+pnpm build
 ```
 
-Run each of these in its own terminal for the browser extension, the Raycast extension, and the CLI:
+The [runbook](docs/circe/runbook.md) covers the host, the private address, the Dock app and the extension.
 
-```bash
-pnpm --filter @pond/extension dev
-pnpm --dir apps/raycast develop
-pnpm cli -- --help
-pnpm cli:build
-```
+## Branches
 
-If native modules fail after an Electron upgrade:
+- `main` mirrors Pond. I never commit to it.
+- `web` is Circé: Pond plus everything above.
+- `dev` follows `web` once a sync is verified.
 
-```bash
-pnpm --filter @pond/desktop rebuild
-```
+[Keeping up with Pond](docs/circe/sync.md) describes how a new Pond release gets into `web`.
 
-See [`apps/desktop/README.md`](apps/desktop/README.md) for architecture and on-disk layout. Before contributing, read the [contributor guide](.github/CONTRIBUTING.md). Run `pnpm check` and `pnpm build` from the repository root to verify a change.
+## Your accounts, your responsibility
 
-## Support Pond
+Sources run through your own browser session on your own computer. Circé paces every request, backs off when a site asks it to, and stops a Source if the site shows a challenge. You're responsible for following each site's terms. Pond's [Responsible Use](https://pond.raphaelsalaja.com/responsible-use) page applies here too.
 
-Pond is free, open source, and made by one person. Support covers the Apple Developer membership, Windows code signing, the website, and time to keep sources working as sites change.
+## Credits
 
-- [Buy Me a Coffee](https://buymeacoffee.com/raphaelsalaja), once or monthly
-- [GitHub Sponsors](https://github.com/sponsors/raphaelsalaja)
-- [Star the repository](https://github.com/raphaelsalaja/pond) to help others find it
-
-## Documentation
-
-- [Wiki](https://github.com/raphaelsalaja/pond/wiki)
-- [License](LICENSE)
-- [Privacy](https://pond.raphaelsalaja.com/privacy)
-- [Responsible Use](https://pond.raphaelsalaja.com/responsible-use)
-- [Roadmap](https://github.com/raphaelsalaja/pond/wiki/Roadmap)
-- [Security](.github/SECURITY.md)
-- [Releasing](.github/RELEASING.md)
-- [Contributing](.github/CONTRIBUTING.md)
-- [Local API Reference](https://github.com/raphaelsalaja/pond/wiki/Local-API-Reference)
-- [Extension](apps/extension/README.md)
-- [Raycast Extension](apps/raycast/README.md)
-- [Supported File Formats](https://github.com/raphaelsalaja/pond/wiki/Supported-File-Formats)
+- **[Pond](https://github.com/raphaelsalaja/pond)** by **[Raphael Salaja](https://github.com/raphaelsalaja)** is the original project, and it is where features and fixes come from.
+- Pond's [wiki](https://github.com/raphaelsalaja/pond/wiki) documents every feature Circé inherits, from [Sources](https://github.com/raphaelsalaja/pond/wiki/Sources) and [Fish](https://github.com/raphaelsalaja/pond/wiki/Fish) to the [Model Context Protocol](https://github.com/raphaelsalaja/pond/wiki/Model-Context-Protocol) and the [Local API](https://github.com/raphaelsalaja/pond/wiki/Local-API).
+- Pond is MIT licensed, and so is Circé. Raphael's copyright notice stays in [LICENSE](LICENSE).
+- Report bugs in the shared code to [Pond](https://github.com/raphaelsalaja/pond/issues). Bugs in the browser side are mine.

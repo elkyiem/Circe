@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { brandSource, circeBrand } from "@pond/schema/circe-brand";
 import { CIRCE_EXTENSION_KEY } from "@pond/schema/extension-connection";
 import { EXTENSION_KEY, FIREFOX_EXTENSION_ID } from "@pond/schema/native";
 import { defineConfig } from "wxt";
@@ -39,8 +40,18 @@ export default defineConfig({
         for (const entrypoint of entrypoints)
           if (entrypoint.name === "circe-connect") entrypoint.skipped = true;
     },
+    /** The manifest's own text is not a source module, so the build plugin never sees it. */
+    "build:manifestGenerated": (_wxt, manifest) => {
+      if (!CIRCE_BUILD) return;
+      if (manifest.description)
+        manifest.description = brandSource(manifest.description, "");
+      for (const command of Object.values(manifest.commands ?? {}))
+        if (command.description)
+          command.description = brandSource(command.description, "");
+    },
   },
   vite: () => ({
+    plugins: CIRCE_BUILD ? [circeBrand(resolve(__dirname, "../.."))] : [],
     build: { cssMinify: "esbuild" },
     define: { "import.meta.env.CIRCE_EXTENSION": JSON.stringify(CIRCE_BUILD) },
     resolve: {

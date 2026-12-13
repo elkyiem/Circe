@@ -20,6 +20,13 @@ git log --oneline web..origin/main
 git merge --no-ff --no-commit origin/main
 ```
 
+Upstream's source keeps the name "Pond". Circé's builds swap in "Circé" for
+interface text through `circeBrand` in `packages/schema/src/circe-brand.ts`, so a
+sync has no renamed text to merge. If new upstream code uses the bare value
+`"Pond"` as a label, add its module to `LABEL_MODULES` there; if it uses the word
+in a path the rules don't recognise, add the pattern to the kept list and a case
+to `circe-brand.test.ts` under `apps/desktop/src/shared`.
+
 Resolve conflicts while retaining both upstream behavior and Circé's browser
 adapters. Review new query names in `src/shared/web-capabilities.ts` under
 `apps/desktop`: native paths and OS controls remain host-only. Check new events

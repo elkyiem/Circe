@@ -25,7 +25,7 @@
 }
 
 .error {
-  color: var(--ds-red-11);
+  color: var(--ds-danger);
 }
 
 @media (prefers-reduced-motion: no-preference) {

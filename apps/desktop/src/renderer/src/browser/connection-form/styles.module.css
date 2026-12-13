@@ -12,8 +12,8 @@
   align-items: center;
 }
 .header h1 {
-  font-size: var(--ds-text-xl);
-  font-weight: var(--ds-weight-xl);
+  font-size: var(--ds-text-display);
+  font-weight: var(--ds-weight-bold);
 }
 .visually-hidden {
   position: absolute;
@@ -32,7 +32,7 @@
   justify-content: center;
 }
 .progress {
-  color: var(--ds-gray-10);
+  color: var(--ds-foreground-tertiary);
 }
 .field {
   gap: var(--ds-space-lg);
@@ -43,8 +43,8 @@
   display: flex;
   gap: 10px;
   align-items: flex-start;
-  font-size: var(--ds-text-sm);
-  color: var(--ds-gray-11);
+  font-size: var(--ds-text-small);
+  color: var(--ds-foreground-secondary);
   cursor: pointer;
 }
 .remember > span {

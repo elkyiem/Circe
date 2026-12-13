@@ -200,7 +200,7 @@ async function serverChecks() {
     "server listening",
   );
   assert.ok(
-    first.stdout.includes(`Pond server is serving ${library}`),
+    first.stdout.includes(`Circé server is serving ${library}`),
     first.stdout,
   );
   assert.ok(existsSync(library), "--library creates a missing Library");
@@ -352,7 +352,7 @@ async function serverChecks() {
   const secondExit = await exitOf(second, "second server");
   assert.equal(secondExit.code, 1);
   assert.ok(
-    second.stderr.includes("Pond is already running with this data folder"),
+    second.stderr.includes("Circé is already running with this data folder"),
     second.stderr,
   );
 

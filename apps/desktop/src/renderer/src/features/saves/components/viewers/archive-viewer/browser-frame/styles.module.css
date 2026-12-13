@@ -16,10 +16,10 @@
   inset: 0;
   display: grid;
   place-content: center;
-  padding: var(--ds-space-6);
+  padding: var(--ds-space-2xl);
   margin: 0;
-  color: var(--ds-gray-11);
-  background: var(--ds-gray-1);
+  color: var(--ds-foreground-secondary);
+  background: var(--ds-background-primary);
 }
 
 .url {
