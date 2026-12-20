@@ -213,6 +213,11 @@ starting another host. No dev or watch command belongs in E2E verification.
   checks a photo of a document gets its text from the helper.
   `saves.recognizeText` is host-only and stays pending. Untested: handwriting,
   very long scans, real phone photos and the packaged app's helper path.
+- MCP over HTTP (`/api/v2/mcp`, desktop only): initialize and `tools/list` on
+  separate requests answer with Pond's tools including `read_memory`
+  (`http/mcp.test.ts`). Untested end to end: a request without or with a wrong
+  Local API Token gets 401, a scoped token is refused, and a `remember` through
+  it lands with the app's writer. Check these by hand against the running app.
 - `CIRCE_E2E_ONLY=id,id pnpm e2e --suite=parity` narrows a local run to the
   scenarios under work. The suites run the built bundles, so rebuild both first.
   The full run stays the proof.
