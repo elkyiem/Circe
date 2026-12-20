@@ -233,6 +233,20 @@ function memoryOverview(units: ReadonlyArray<MemoryUnit>): JsonObject {
   };
 }
 
+/** One unit by id, read from `memory/` first; a forgotten unit stays on disk only so extraction doesn't learn it again. */
+async function memoryUnit(id: string): Promise<MemoryUnit | undefined> {
+  const db = await getDb();
+  await reconcileMemory(db.$raw, resolvePaths().libraryRoot);
+  const unit = getMemoryUnit(db.$raw, id);
+  return unit && !memoryMarks(unit).forgottenAt ? unit : undefined;
+}
+
+const readMemoryInput = z.object({
+  id: MemoryIdSchema.optional().describe(
+    "The memory to read in full, as recall or the overview lists it. Omit for the overview.",
+  ),
+});
+
 export function registerMemoryTools(
   server: McpServer,
   route?: MemoryRoute,
@@ -242,7 +256,7 @@ export function registerMemoryTools(
     {
       title: "Recall",
       description:
-        "Recall what Pond remembers about the person, their preferences and their projects, packed to fit maxTokens, best match first, with the Saves each memory cites. Call this before you say you don't know their context, and before you open Saves. A truncated memory's full text is at pond://memory/unit/{id}.",
+        "Recall what Pond remembers about the person, their preferences and their projects, packed to fit maxTokens, best match first, with the Saves each memory cites. Call this before you say you don't know their context, and before you open Saves. A truncated memory's full text is at pond://memory/unit/{id}, or from read_memory.",
       inputSchema: recallInput,
       annotations: {
         readOnlyHint: true,
@@ -310,6 +324,30 @@ export function registerMemoryTools(
       return structuredResult({ remembered: unitJson(result.unit) });
     }),
   );
+  /** The memory resources as a tool, for hosts that pass on tools only. */
+  server.registerTool(
+    "read_memory",
+    {
+      title: "Read Memory",
+      description:
+        "Without an id: the start-here overview, with the person's context and rules in full, every memory scope, and the newest memories by title. With an id: that memory's full text, scope and the Saves it cites, such as one recall cut short.",
+      inputSchema: readMemoryInput,
+      annotations: {
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    withAccess("search", async ({ id }) => {
+      if (id === undefined) {
+        return structuredResult(memoryOverview(await currentUnits()));
+      }
+      const unit = await memoryUnit(id);
+      return unit
+        ? structuredResult(unitJson(unit))
+        : errorResult("No memory has that id.");
+    }),
+  );
 }
 
 export function registerMemoryResources(server: McpServer): void {
@@ -350,13 +388,8 @@ export function registerMemoryResources(server: McpServer): void {
       await requireSearch();
       const raw = variables["id"];
       const id = decodeURIComponent((Array.isArray(raw) ? raw[0] : raw) ?? "");
-      const db = await getDb();
-      await reconcileMemory(db.$raw, resolvePaths().libraryRoot);
-      const unit = getMemoryUnit(db.$raw, id);
-      /** A forgotten unit stays on disk only so extraction doesn't learn it again. */
-      if (!unit || memoryMarks(unit).forgottenAt) {
-        throw new Error("No memory has that id.");
-      }
+      const unit = await memoryUnit(id);
+      if (!unit) throw new Error("No memory has that id.");
       return json(uri, unitJson(unit));
     },
   );

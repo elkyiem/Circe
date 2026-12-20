@@ -23,6 +23,7 @@ import { apiError, handleApiError } from "./errors";
 import { libraryRoutes } from "./library";
 import { libraryLocationRoutes } from "./library-locations";
 import { isLoopback } from "./loopback";
+import { mcpRoutes } from "./mcp";
 import { operationRoutes } from "./operations";
 import { savesRoutes } from "./saves";
 import { sessionImportHandler } from "./session-import";
@@ -89,6 +90,8 @@ export interface ApiAppOptions {
   libraryLocations: boolean;
   /** The desktop app tells loopback callers how to start its MCP server. */
   mcpSnippet: boolean;
+  /** The desktop app also serves that MCP server at `/api/v2/mcp`, for hosts that reach servers by URL. */
+  mcp?: boolean;
   runtime?: ApiRuntime;
   enqueue?: EnqueueDependencies;
 }
@@ -130,6 +133,8 @@ export function buildApiApp(options: ApiAppOptions): Hono {
   api.use("/api/v2/library/*", requireAuth);
   api.use("/api/v2/operations/*", requireAuth);
   api.use("/api/v2/session/*", requireAuth);
+  /** Unlisted in `scopes.ts`, so only the Local API Token reaches it: its tools read and write the whole Library. */
+  api.use("/api/v2/mcp", requireAuth);
 
   api.post("/api/v2/enqueue", createEnqueueHandler(options.enqueue));
   api.route("/api/v2/saves", savesRoutes(options.runtime));
@@ -140,6 +145,7 @@ export function buildApiApp(options: ApiAppOptions): Hono {
   api.route("/api/v2/operations", operationRoutes());
   api.post("/api/v2/session/import", sessionImportHandler);
   api.get("/api/v2/session/pending", sessionPendingHandler);
+  if (options.mcp) api.route("/api/v2/mcp", mcpRoutes(options.version));
 
   api.notFound((c) =>
     apiError(c, "not_found", `No route for ${c.req.method} ${c.req.path}.`),
@@ -160,6 +166,7 @@ function buildApp(): Hono {
     limiter: authLimiter,
     libraryLocations: true,
     mcpSnippet: true,
+    mcp: true,
   });
 }
 
