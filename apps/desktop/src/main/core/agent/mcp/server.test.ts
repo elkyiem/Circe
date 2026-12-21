@@ -88,6 +88,7 @@ describe("pond mcp server", () => {
         "recall",
         "reflect",
         "remember",
+        "correct_memory",
         "read_memory",
       ]),
     );

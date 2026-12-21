@@ -546,12 +546,28 @@ export interface MemoryFilter {
    * a forgotten fact isn't learned again.
    */
   includeRetired?: boolean;
+  /**
+   * Circé: leave out a unit a live unit supersedes, whatever the query
+   * matched, so a replaced fact never comes back because its replacement
+   * ranked lower or used other words. Readers turn it on; extraction doesn't,
+   * since it keeps a replaced fact as history.
+   */
+  hideReplaced?: boolean;
 }
 
 /** Matches `isRetired` in the frontmatter, from the keys the index keeps in `extra`. */
 const LIVE_SQL = `json_extract(u.extra, '$.staleAt') IS NULL
   AND json_extract(u.extra, '$.forgottenAt') IS NULL
   AND json_extract(u.extra, '$.mergedInto') IS NULL`;
+
+/** For `hideReplaced`. A unit returns if its replacement is retired. */
+const NOT_REPLACED_SQL = `u.id NOT IN (
+  SELECT s.supersedes FROM memory_units s
+  WHERE s.supersedes IS NOT NULL
+    AND json_extract(s.extra, '$.staleAt') IS NULL
+    AND json_extract(s.extra, '$.forgottenAt') IS NULL
+    AND json_extract(s.extra, '$.mergedInto') IS NULL
+)`;
 
 interface FilterClause {
   where: string;
@@ -562,6 +578,7 @@ function filterSql(filter: MemoryFilter): FilterClause {
   const clauses: Array<string> = [];
   const params: Array<string> = [];
   if (!filter.includeRetired) clauses.push(LIVE_SQL);
+  if (filter.hideReplaced) clauses.push(NOT_REPLACED_SQL);
   if (filter.scopes?.length) {
     clauses.push(`u.scope IN (${filter.scopes.map(() => "?").join(", ")})`);
     params.push(...filter.scopes);

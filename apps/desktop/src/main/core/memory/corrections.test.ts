@@ -64,12 +64,10 @@ async function library() {
     now,
   });
   const correct = async (correction: Parameters<typeof correctMemory>[2]) => {
-    const result = await correctMemory(
-      writer,
-      { sqlite, root },
-      correction,
+    const result = await correctMemory(writer, { sqlite, root }, correction, {
+      actor: "user",
       now,
-    );
+    });
     if (!result.ok) throw new Error(result.error);
     return result.unit;
   };
@@ -268,5 +266,46 @@ describe.runIf(nativeAvailable())("memory corrections", () => {
       forgottenAt: null,
       mergedInto: null,
     });
+  });
+
+  it("records an agent's correction under its name and keeps it off the person's rules", async () => {
+    const { root, sqlite, writer } = await library();
+    const write = async (kind: "directive" | "world", body: string) => {
+      const result = await writer.remember({
+        libraryId: LIBRARY_ID,
+        kind,
+        body,
+        actor: "user",
+      });
+      if (!result.ok) throw new Error(result.error);
+      return result.unit.id;
+    };
+    const rule = await write("directive", "Lint with oxlint.");
+    const fact = await write("world", "The restart is pending.");
+    const agent = {
+      actor: "mcp:claude",
+      refuseKinds: ["context", "directive"] as const,
+    };
+    const stale = await correctMemory(
+      writer,
+      { sqlite, root },
+      { action: "stale", id: fact },
+      agent,
+    );
+    expect(stale.ok && stale.unit.actor).toBe("mcp:claude");
+    const refused = await correctMemory(
+      writer,
+      { sqlite, root },
+      { action: "forget", id: rule },
+      agent,
+    );
+    expect(refused.ok).toBe(false);
+    const trusted = await correctMemory(
+      writer,
+      { sqlite, root },
+      { action: "forget", id: rule },
+      { actor: "mcp:shyrka" },
+    );
+    expect(trusted.ok).toBe(true);
   });
 });

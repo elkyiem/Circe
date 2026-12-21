@@ -20,6 +20,30 @@ export function mcpAccessAllowed(prefs: Prefs, group: McpAccessGroup): boolean {
   return prefs.agent.mcpExport;
 }
 
+/** `mcp:<client>`, from the name a host gave when it connected. */
+export function mcpActor(clientName: string | undefined): string {
+  const slug = (clientName ?? "")
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9._-]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return `mcp:${slug || "unknown"}`;
+}
+
+/**
+ * Circé: whether the person named this agent in Trusted Agents. A trusted
+ * agent writes context and rules as the person's own agent does. The name is
+ * what the host declares, so it is only as private as the Local API Token.
+ */
+export async function mcpClientTrusted(actor: string): Promise<boolean> {
+  try {
+    const { mcpTrustedClients } = (await getPrefs()).agent;
+    return mcpTrustedClients.some((name) => mcpActor(name) === actor);
+  } catch {
+    return false;
+  }
+}
+
 export async function mcpToolAllowed(group: McpAccessGroup): Promise<boolean> {
   try {
     return mcpAccessAllowed(await getPrefs(), group);

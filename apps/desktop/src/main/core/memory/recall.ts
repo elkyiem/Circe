@@ -133,7 +133,11 @@ export async function recallMemory(
   deps: RecallDeps,
 ): Promise<Recall> {
   const input = RecallInputSchema.parse(raw);
-  const search: MemorySearchInput = { query: input.query, limit: CANDIDATES };
+  const search: MemorySearchInput = {
+    query: input.query,
+    limit: CANDIDATES,
+    hideReplaced: true,
+  };
   if (input.scopes) search.scopes = input.scopes;
   /** An `entity` unit is only a name; recall finds the facts about it instead. */
   search.kinds = input.kinds ?? FACT_KINDS;

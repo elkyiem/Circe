@@ -11,6 +11,7 @@ import { getMemoryUnit, reconcileMemory } from "./memory-index";
 import type {
   MemoryWriter,
   RememberInput,
+  RememberOptions,
   RememberResult,
 } from "./memory-writer";
 
@@ -49,22 +50,13 @@ export const MemoryCorrectionSchema = z.discriminatedUnion("action", [
 ]);
 export type MemoryCorrection = z.infer<typeof MemoryCorrectionSchema>;
 
-/** Corrections are the person's own words about their memory. */
-const ACTOR = "user";
-
-function rewrite(
-  unit: MemoryUnit,
-  libraryId: string,
-  change: Partial<RememberInput>,
-): RememberInput {
-  return {
-    libraryId,
-    id: unit.id,
-    actor: ACTOR,
-    body: unit.body,
-    ...change,
-  };
+/** Who makes a correction. The memory view's are the person's own words; Circé also lets an agent correct, under its own name and limits. */
+export interface Corrector extends RememberOptions {
+  actor: string;
+  now?: () => Date;
 }
+
+const PERSON: Corrector = { actor: "user" };
 
 /**
  * Merging one entity into another keeps the absorbed one's name and aliases
@@ -93,7 +85,7 @@ export async function correctMemory(
   writer: MemoryWriter,
   binding: { sqlite: Database.Database; root: string },
   raw: MemoryCorrection,
-  now: () => Date = () => new Date(),
+  by: Corrector = PERSON,
 ): Promise<RememberResult> {
   const parsed = MemoryCorrectionSchema.safeParse(raw);
   if (!parsed.success) {
@@ -106,31 +98,34 @@ export async function correctMemory(
   await reconcileMemory(binding.sqlite, binding.root);
   const unit = getMemoryUnit(binding.sqlite, correction.id);
   if (!unit) return { ok: false, error: "No memory has that id." };
-  const at = now().toISOString();
-  const libraryId = writer.libraryId;
+  const at = (by.now?.() ?? new Date()).toISOString();
+  const options: RememberOptions = by.refuseKinds
+    ? { refuseKinds: by.refuseKinds }
+    : {};
+  const rewrite = (target: MemoryUnit, change: Partial<RememberInput>) =>
+    writer.remember(
+      {
+        libraryId: writer.libraryId,
+        id: target.id,
+        actor: by.actor,
+        body: target.body,
+        ...change,
+      },
+      options,
+    );
   switch (correction.action) {
     case "edit":
-      return writer.remember(
-        rewrite(unit, libraryId, { body: correction.body }),
-      );
+      return rewrite(unit, { body: correction.body });
     case "confirm":
-      return writer.remember(
-        rewrite(unit, libraryId, { marks: { confirmedAt: at, staleAt: null } }),
-      );
+      return rewrite(unit, { marks: { confirmedAt: at, staleAt: null } });
     case "stale":
-      return writer.remember(
-        rewrite(unit, libraryId, { marks: { staleAt: at } }),
-      );
+      return rewrite(unit, { marks: { staleAt: at } });
     case "forget":
-      return writer.remember(
-        rewrite(unit, libraryId, { marks: { forgottenAt: at } }),
-      );
+      return rewrite(unit, { marks: { forgottenAt: at } });
     case "restore":
-      return writer.remember(
-        rewrite(unit, libraryId, {
-          marks: { staleAt: null, forgottenAt: null, mergedInto: null },
-        }),
-      );
+      return rewrite(unit, {
+        marks: { staleAt: null, forgottenAt: null, mergedInto: null },
+      });
     case "merge": {
       if (correction.from === unit.id) {
         return { ok: false, error: "Choose another memory to merge." };
@@ -147,37 +142,30 @@ export async function correctMemory(
         ...new Set([...kept.entities, ...absorbed.entities]),
       ].filter((id) => id !== unit.id && id !== from.id);
       /** The kept unit takes the evidence first, so a failure leaves two live units rather than one with less evidence. */
-      const merged = await writer.remember(
-        rewrite(unit, libraryId, {
-          saves: [...new Set([...unit.saves, ...from.saves])],
-          chats,
-          contradicts,
-          entities,
-          ...mergedEntity(unit, from),
-        }),
-      );
+      const merged = await rewrite(unit, {
+        saves: [...new Set([...unit.saves, ...from.saves])],
+        chats,
+        contradicts,
+        entities,
+        ...mergedEntity(unit, from),
+      });
       if (!merged.ok) return merged;
-      const retired = await writer.remember(
-        rewrite(from, libraryId, { marks: { mergedInto: unit.id } }),
-      );
+      const retired = await rewrite(from, { marks: { mergedInto: unit.id } });
       return retired.ok ? merged : retired;
     }
     case "unlink": {
       const evidence = memoryEvidence(unit);
       const drop = (ids: ReadonlyArray<string>) =>
         ids.filter((id) => id !== correction.target);
-      return writer.remember(
-        rewrite(
-          unit,
-          libraryId,
-          correction.link === "save"
-            ? { saves: drop(unit.saves) }
-            : correction.link === "chat"
-              ? { chats: drop(evidence.chats) }
-              : correction.link === "entity"
-                ? { entities: drop(evidence.entities) }
-                : { contradicts: drop(evidence.contradicts) },
-        ),
+      return rewrite(
+        unit,
+        correction.link === "save"
+          ? { saves: drop(unit.saves) }
+          : correction.link === "chat"
+            ? { chats: drop(evidence.chats) }
+            : correction.link === "entity"
+              ? { entities: drop(evidence.entities) }
+              : { contradicts: drop(evidence.contradicts) },
       );
     }
   }

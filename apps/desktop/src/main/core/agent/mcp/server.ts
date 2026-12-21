@@ -22,13 +22,15 @@ export function createPondServer(
   skills?: SkillCatalog,
   /** Where `remember` sends writes; tests pass their own instead of Pond's socket. */
   memoryRoute?: MemoryRoute,
+  /** Circé: the client name an HTTP host declared for this request. */
+  declaredClient?: string,
 ): McpServer {
   const server = new McpServer(
     { name: "pond", title: "Pond", version },
     { instructions: POND_INSTRUCTIONS },
   );
   registerPondTools(server);
-  registerMemoryTools(server, memoryRoute);
+  registerMemoryTools(server, memoryRoute, declaredClient);
   registerPondResources(server);
   registerMemoryResources(server);
   registerPondPrompts(server);

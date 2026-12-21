@@ -9,7 +9,11 @@ import type {
 } from "../../../shared/memory-view";
 import { getDb } from "../../db";
 import { resolvePaths } from "../../paths";
-import { MCP_ACCESS_OFF, mcpToolAllowed } from "../agent/mcp-access";
+import {
+  MCP_ACCESS_OFF,
+  mcpClientTrusted,
+  mcpToolAllowed,
+} from "../agent/mcp-access";
 import { encodeQueryEmbeddings } from "../query-embeddings";
 import { chatMemory, chatMemoryContext } from "./chat-memory";
 import { correctMemory } from "./corrections";
@@ -41,6 +45,13 @@ export const AGENT_REFUSED_KINDS: ReadonlyArray<MemoryKind> = [
   "directive",
 ];
 
+/** Circé: an agent the person trusts writes every kind; any other is refused the person's own. */
+async function refusedKindsFor(
+  actor: string,
+): Promise<ReadonlyArray<MemoryKind>> {
+  return (await mcpClientTrusted(actor)) ? [] : AGENT_REFUSED_KINDS;
+}
+
 /** Beside the index, not in the Library, so a synced Library never carries a lock to another Mac. */
 function memoryLockPath(indexDb: string): string {
   return `${indexDb}.memory-lock`;
@@ -69,6 +80,7 @@ async function activeMemoryWriter(): Promise<MemoryWriter> {
     libraryId: paths.libraryId,
     sqlite: db.$raw,
     lockPath: memoryLockPath(paths.indexDb),
+    history: true,
   });
   bound = { sqlite: db.$raw, root: paths.libraryRoot, writer };
   return writer;
@@ -206,9 +218,34 @@ export async function rememberForAgent(
   }
   const writer = await activeMemoryWriter();
   const result = await writer.remember(input, {
-    refuseKinds: AGENT_REFUSED_KINDS,
+    refuseKinds: await refusedKindsFor(input.actor),
   });
   if (result.ok && embed) embedLibraryMemory(await getDb());
+  return result;
+}
+
+/**
+ * Circé: a correction an agent outside Pond makes, under the same Write
+ * Memory setting as `rememberForAgent`. The unit's file records the agent as
+ * its actor, and an agent the person doesn't trust can't touch their context
+ * or rules.
+ */
+export async function correctForAgent(
+  correction: MemoryCorrection,
+  actor: string,
+): Promise<RememberResult> {
+  if (!(await mcpToolAllowed("remember"))) {
+    return { ok: false, error: MCP_ACCESS_OFF.remember };
+  }
+  const writer = await activeMemoryWriter();
+  const db = await getDb();
+  const result = await correctMemory(
+    writer,
+    { sqlite: db.$raw, root: resolvePaths().libraryRoot },
+    correction,
+    { actor, refuseKinds: await refusedKindsFor(actor) },
+  );
+  if (result.ok) embedLibraryMemory(db);
   return result;
 }
 

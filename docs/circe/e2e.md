@@ -218,6 +218,19 @@ starting another host. No dev or watch command belongs in E2E verification.
   (`http/mcp.test.ts`). Untested end to end: a request without or with a wrong
   Local API Token gets 401, a scoped token is refused, and a `remember` through
   it lands with the app's writer. Check these by hand against the running app.
+- Agent memory (Circé only, desktop): a host names itself on each HTTP request
+  with `X-Circe-Client`, and its writes are recorded as `mcp:<name>`. A name in
+  Settings, Model Context Protocol, Trusted Agents may write `directive` and
+  `context` memory and correct it; any other agent is refused
+  (`corrections.test.ts`). `correct_memory` marks a memory stale or forgotten,
+  merges a duplicate and restores any of them, without deleting a file. Recall,
+  the overview and a fish chat's standing memory leave out a memory a live one
+  supersedes, even when only the old one matches the query, and every write is
+  one commit in `<Library>/memory/.git` (`recall.test.ts`). Untested end to
+  end: the header and the trust setting through the HTTP endpoint, the Trusted
+  Agents field in Settings on desktop and web, and a `git revert` in `memory/`
+  being read back by the running app. Check these by hand against the running
+  app.
 - `CIRCE_E2E_ONLY=id,id pnpm e2e --suite=parity` narrows a local run to the
   scenarios under work. The suites run the built bundles, so rebuild both first.
   The full run stays the proof.

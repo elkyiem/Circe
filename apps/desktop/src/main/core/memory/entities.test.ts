@@ -264,7 +264,7 @@ describe.runIf(nativeAvailable())("entities in memory", () => {
       writer,
       { sqlite, root },
       { action: "merge", id: named("Ada Vale").id, from: named("A. Vale").id },
-      now,
+      { actor: "user", now },
     );
     if (!merged.ok) throw new Error(merged.error);
     expect(memoryEntity(merged.unit).aliases).toEqual(["A. Vale"]);
@@ -290,7 +290,7 @@ describe.runIf(nativeAvailable())("entities in memory", () => {
       writer,
       { sqlite, root },
       { action: "forget", id: named("Ada Vale").id },
-      now,
+      { actor: "user", now },
     );
     if (!forgot.ok) throw new Error(forgot.error);
     await learn("Ada Vale moved her studio to Porto in 2026.", [

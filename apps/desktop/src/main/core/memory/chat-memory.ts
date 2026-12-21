@@ -41,7 +41,10 @@ export async function chatMemory(
   opening: string,
   deps: RecallDeps,
 ): Promise<ChatMemory> {
-  const units = listMemoryUnits(sqlite, { kinds: STANDING_KINDS });
+  const units = listMemoryUnits(sqlite, {
+    kinds: STANDING_KINDS,
+    hideReplaced: true,
+  });
   const replaced = new Set(units.flatMap((unit) => unit.supersedes ?? []));
   const standing = await packMemory(
     units.filter((unit) => !replaced.has(unit.id)).toSorted(standingOrder),

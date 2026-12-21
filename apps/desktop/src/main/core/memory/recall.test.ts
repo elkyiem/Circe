@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { countTokens } from "gpt-tokenizer";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { openSqlite } from "../../database/client";
 import { initializePondSchema } from "../../db";
 import { loadSqliteVec } from "../vec-index";
@@ -156,6 +157,22 @@ describe.runIf(nativeAvailable())("recall", () => {
     expect(recall.memories.map((memory) => memory.id)).toEqual([newer.unit.id]);
   });
 
+  it("leaves out a replaced memory when its replacement doesn't match the query", async () => {
+    const { sqlite, ids, writer } = await library([
+      { kind: "directive", body: "Lint with Biome.", actor: "user" },
+    ]);
+    const newer = await writer.remember({
+      libraryId: LIBRARY_ID,
+      kind: "directive",
+      body: "Use oxlint.",
+      actor: "mcp:shyrka",
+      supersedes: ids[0] ?? null,
+    });
+    if (!newer.ok) throw new Error(newer.error);
+    const recall = await recallMemory(sqlite, { query: "Biome" }, deps);
+    expect(recall.memories).toEqual([]);
+  });
+
   it("filters by scope and kind", async () => {
     const { sqlite } = await library([
       { kind: "preference", body: "Coffee before review.", actor: "user" },
@@ -180,5 +197,54 @@ describe.runIf(nativeAvailable())("recall", () => {
       deps,
     );
     expect(kinds.memories.map((memory) => memory.kind)).toEqual(["preference"]);
+  });
+});
+
+describe.runIf(nativeAvailable())("memory history", () => {
+  let subjects: Array<string> = [];
+  let id = "";
+
+  /** git starts three times per write, so the writes and the log are read once here. */
+  beforeAll(async () => {
+    const base = await mkdtemp(join(tmpdir(), "pond-history-"));
+    roots.push(base);
+    const root = join(base, "My Pond.pond");
+    await mkdir(root, { recursive: true });
+    const sqlite = openSqlite(join(base, `${LIBRARY_ID}.db`));
+    opened.push(sqlite);
+    initializePondSchema(sqlite, loadSqliteVec);
+    const writer = createMemoryWriter({
+      root,
+      libraryId: LIBRARY_ID,
+      sqlite,
+      history: true,
+    });
+    const first = await writer.remember({
+      libraryId: LIBRARY_ID,
+      kind: "preference",
+      body: "Prefers tea.",
+      actor: "mcp:shyrka",
+    });
+    if (!first.ok) throw new Error(first.error);
+    id = first.unit.id;
+    await writer.remember({
+      libraryId: LIBRARY_ID,
+      id,
+      body: "Prefers coffee.",
+      actor: "mcp:shyrka",
+    });
+    subjects = execFileSync("git", ["log", "--format=%s"], {
+      cwd: join(root, "memory"),
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n");
+  });
+
+  it("commits each write to a git repository inside memory/", () => {
+    expect(subjects).toEqual([
+      `update ${id} by mcp:shyrka`,
+      `remember ${id} by mcp:shyrka`,
+    ]);
   });
 });

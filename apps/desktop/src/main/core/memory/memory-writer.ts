@@ -24,6 +24,7 @@ import {
   serializeMemoryUnit,
 } from "./format";
 import type { MemoryKind, MemoryUnit } from "./format";
+import { commitMemory } from "./memory-history";
 import { getMemoryUnit, reconcileMemory } from "./memory-index";
 import { withMemoryLock } from "./memory-lock";
 
@@ -106,6 +107,8 @@ export interface MemoryWriterBinding {
    * only wait for writes in this process.
    */
   lockPath?: string;
+  /** Circé: commit `memory/` to its own git repository after each write. */
+  history?: boolean;
   now?: () => Date;
 }
 
@@ -393,6 +396,12 @@ export function createMemoryWriter(binding: MemoryWriterBinding): MemoryWriter {
               )
             : await create(binding, input.data, now, options);
           if (!written.ok) return written;
+          if (binding.history) {
+            await commitMemory(
+              binding.root,
+              `${input.data.id ? "update" : "remember"} ${written.id} by ${input.data.actor}`,
+            );
+          }
           await reconcileMemory(binding.sqlite, binding.root);
           const unit = getMemoryUnit(binding.sqlite, written.id);
           return unit
@@ -419,6 +428,9 @@ export function createMemoryWriter(binding: MemoryWriterBinding): MemoryWriter {
           }
           await reconcileMemory(binding.sqlite, binding.root);
           const removed = await remove(binding, input.data);
+          if (removed.ok && binding.history) {
+            await commitMemory(binding.root, `remove ${input.data.id}`);
+          }
           await reconcileMemory(binding.sqlite, binding.root);
           return removed;
         }),

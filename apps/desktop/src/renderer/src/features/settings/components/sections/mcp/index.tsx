@@ -1,6 +1,7 @@
-import { Settings, Switch } from "@pond/ui";
+import { Input, Settings, Switch } from "@pond/ui";
 import { MCP_HOST_CATALOG } from "@shared/mcp-hosts";
 import type { McpHostDefinition } from "@shared/mcp-hosts";
+import { useState } from "react";
 import { usePrefs } from "@/shared/state/prefs";
 import { FishServersSection } from "./fish-servers";
 import { HostPopover } from "./host-popover";
@@ -75,8 +76,45 @@ function AccessSection() {
             </Settings.ItemControl>
           </Settings.Item>
         ))}
+        <TrustedAgents />
       </Settings.List>
     </Settings.Section>
+  );
+}
+
+/** Circé: the agents allowed to write context and rules, by the name each declares. */
+function TrustedAgents() {
+  const [agent, patch] = usePrefs("agent");
+  const saved = agent.mcpTrustedClients.join(", ");
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Settings.Item>
+      <Settings.ItemDetails>
+        <Settings.ItemTitle>Trusted Agents</Settings.ItemTitle>
+        <Settings.ItemDescription>
+          Let these agents write and correct your rules and context. Separate
+          names with commas.
+        </Settings.ItemDescription>
+      </Settings.ItemDetails>
+      <Settings.ItemControl>
+        <Input.Root size="md">
+          <Input.Field
+            aria-label="Trusted Agents"
+            value={draft ?? saved}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onBlur={() => {
+              if (draft === null) return;
+              const names = draft
+                .split(",")
+                .map((name) => name.trim())
+                .filter(Boolean);
+              setDraft(null);
+              void patch({ mcpTrustedClients: [...new Set(names)] });
+            }}
+          />
+        </Input.Root>
+      </Settings.ItemControl>
+    </Settings.Item>
   );
 }
 

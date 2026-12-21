@@ -6,9 +6,13 @@ import { createPondServer, loadPondSkills } from "../core/agent/mcp/server";
 /**
  * Pond's MCP server over Streamable HTTP, for hosts that reach servers by URL
  * and can't start `Pond --mcp`, such as Executor. Each request gets its own
- * server, as each `Pond --mcp` host does, and nothing is kept between requests.
- * It runs in the app, so memory writes reach the app's single writer.
+ * server, as each `Pond --mcp` host does, and nothing is kept between requests,
+ * so a host names itself on every request with `X-Circe-Client`; memory it
+ * writes is recorded as `mcp:<that name>`. It runs in the app, so memory
+ * writes reach the app's single writer.
  */
+const CLIENT_HEADER = "x-circe-client";
+
 export function mcpRoutes(version: string): Hono {
   const skills = loadPondSkills().catch((cause: unknown) => {
     log.error(
@@ -18,7 +22,13 @@ export function mcpRoutes(version: string): Hono {
     return undefined;
   });
   const handler = createMcpHandler(
-    async () => createPondServer(version, await skills),
+    async ({ requestInfo }) =>
+      createPondServer(
+        version,
+        await skills,
+        undefined,
+        requestInfo?.headers.get(CLIENT_HEADER) ?? undefined,
+      ),
     { onerror: (error) => log.warn("[pond http] MCP request failed", error) },
   );
   const routes = new Hono();
