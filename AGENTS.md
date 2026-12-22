@@ -7,6 +7,10 @@
 
 ## Circé
 
-- For every upstream sync, follow the [E2E regression checklist](docs/circe/e2e.md). Add scenarios for new features and bug fixes on desktop and web, review the query/route coverage inventory, and keep untested parity gaps explicit.
-- Only a chat the user designates as the runtime owner may run or restart the shared runtime. Every other chat uses finite checks: lint, typecheck, test and build.
-- The browser transport, the resident enrichment owner and the other Circé-only boundaries are described in [Circé architecture](docs/circe/architecture.md).
+- To sync upstream Pond, follow the [pond-sync skill](.agents/skills/pond-sync/SKILL.md).
+- Only a chat the user designates as the runtime owner may run or restart the shared runtime, because every device uses that one host. Every other chat uses finite checks: lint, typecheck, test and build.
+- While you work, run the tests for what you changed, once. Run `pnpm check` once at the end, and only the E2E suites you touched (`pnpm e2e --suite=<name>`); the full `pnpm e2e` is for syncs. Don't re-run passing checks unless asked. For a data or Library migration, check as much as you need to.
+- Do what was asked. If you notice other work worth doing, list it at the end and leave it alone.
+- If another agent or a review bot objects, check the objection against the code and decide yourself.
+- Commits and PRs carry no Claude attribution.
+- [Circé architecture](docs/circe/architecture.md) describes the browser transport and what must stay on the host. Read it before changing either.
