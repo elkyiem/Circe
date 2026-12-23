@@ -1,45 +1,42 @@
 import {
   IconPalette as Appearance,
-  IconArchive as Backups,
+  IconCanvas as Canvas,
+  IconDownload as Downloads,
   IconPuzzle as Extension,
   IconNut as General,
   IconShieldCheck as Health,
   IconFolderBolt as RulesIcon,
-  IconImage as Images,
   IconGlobe as ShareLinks,
   IconFolder as Library,
   IconCode as LocalApi,
   IconBracketsCurly as Mcp,
-  IconCube as Models,
   IconUser as Personalization,
   IconImage as Preview,
   IconMagicWand as Processing,
-  IconNodes3 as Providers,
+  IconCube as Providers,
   IconCalendar as Schedule,
   IconKeyboard as Shortcuts,
-  IconDownload as Sources,
   IconServer as Storage,
+  IconRefresh as Sync,
   IconTag as Tags,
-  IconMovie as Videos,
 } from "@pond/icons";
 import type { IconComponent } from "@pond/icons/types";
-import {
-  SETTINGS_GROUP_LABELS,
-  SETTINGS_GROUP_ORDER,
-  SETTINGS_SECTIONS,
-} from "@pond/schema";
+import { SETTINGS_GROUP_ORDER, SETTINGS_SECTIONS } from "@pond/schema";
 import type { SettingsGroup, SettingsSection } from "@pond/schema";
 import { DOWNLOAD_SOURCE_IDS } from "@pond/schema/sources";
 import type { ExternalSource } from "@pond/schema/sources";
+import { messages } from "@shared/i18n";
 import type { ReactNode } from "react";
 import type { SectionConfig } from "@/features/settings/components/engine";
 import { sourceSectionId } from "@/features/settings/lib/download-sources";
 import { SECTION_CONFIGS } from "@/features/settings/lib/sections";
 import { BrandTile } from "@/features/sources";
+import { isBrowserRuntime } from "@/shared/lib/platform";
 
 const ICONS = new Map<string, IconComponent>([
   ["general", General],
   ["viewer", Preview],
+  ["canvas", Canvas],
   ["appearance", Appearance],
   ["shortcuts", Shortcuts],
   ["extension", Extension],
@@ -47,19 +44,16 @@ const ICONS = new Map<string, IconComponent>([
   ["share-links", ShareLinks],
   ["tags", Tags],
   ["library", Library],
+  ["library-sync", Sync],
   ["health", Health],
   ["rules", RulesIcon],
   ["processing", Processing],
-  ["backups", Backups],
   ["models", Providers],
-  ["agent-models", Models],
   ["personalization", Personalization],
   ["mcp", Mcp],
   ["storage", Storage],
   ["schedule", Schedule],
-  ["sources", Sources],
-  ["images", Images],
-  ["videos", Videos],
+  ["downloads", Downloads],
 ]);
 
 const SOURCE_SECTIONS = new Map(
@@ -76,28 +70,68 @@ function sectionIcon(id: string): ReactNode {
   return source ? <BrandTile source={source} size={14} /> : null;
 }
 
+const t = messages("settings");
+
+/** Page names in the interface language. Source pages keep the site's own name. */
+const SECTION_LABELS = new Map<string, string>([
+  ["general", t("generalLabel")],
+  ["viewer", t("viewerLabel")],
+  ["canvas", t("canvasLabel")],
+  ["appearance", t("appearanceLabel")],
+  ["shortcuts", t("shortcutsLabel")],
+  ["library", t("libraryLabel")],
+  ["library-sync", t("librarySyncLabel")],
+  ["tags", t("tagsLabel")],
+  ["rules", t("rulesLabel")],
+  ["health", t("healthLabel")],
+  ["storage", t("storageLabel")],
+  ["processing", t("processingLabel")],
+  ["schedule", t("scheduleLabel")],
+  ["downloads", t("downloadsLabel")],
+  ["models", t("modelsLabel")],
+  ["personalization", t("personalizationLabel")],
+  ["extension", t("extensionLabel")],
+  ["local-api", t("localApiLabel")],
+  ["mcp", t("mcpLabel")],
+  ["share-links", t("shareLinksLabel")],
+]);
+
+const GROUP_LABELS = {
+  general: null,
+  library: t("workspaceGroupLabel"),
+  harvesting: t("harvestingGroupLabel"),
+  ai: t("intelligenceGroupLabel"),
+  connections: t("connectionsGroupLabel"),
+} satisfies Record<SettingsGroup, string | null>;
+
 export interface SectionDef extends SettingsSection {
   icon: ReactNode;
   config: SectionConfig;
 }
 
-export const SECTIONS: Array<SectionDef> = SETTINGS_SECTIONS.map((section) => {
+/** Circé: Sync asks for bucket keys and a Pond account, which stay on the host. */
+const HOST_ONLY_SECTIONS = new Set(["library-sync"]);
+
+export const SECTIONS: Array<SectionDef> = SETTINGS_SECTIONS.filter(
+  (section) => !(isBrowserRuntime() && HOST_ONLY_SECTIONS.has(section.id)),
+).map((section) => {
   const icon = sectionIcon(section.id);
   const config = SECTION_CONFIGS.get(section.id);
   if (!icon || !config) {
     throw new Error(`settings registry missing renderer for "${section.id}"`);
   }
-  return { ...section, icon, config };
+  const label = SECTION_LABELS.get(section.id) ?? section.label;
+  return { ...section, label, icon, config };
 });
 
 const BESPOKE_SECTION_IDS = new Set([
   "tags",
   "rules",
   "models",
-  "agent-models",
   "personalization",
   "mcp",
   "local-api",
+  "library-sync",
   "share-links",
 ]);
 
@@ -146,5 +180,5 @@ export const SETTINGS_MASTER_GROUPS: Array<SettingsMasterGroup> =
   SETTINGS_GROUP_ORDER.flatMap((group) => {
     const sections = SECTIONS_BY_GROUP.get(group) ?? [];
     if (sections.length === 0) return [];
-    return [{ group, label: SETTINGS_GROUP_LABELS[group], sections }];
+    return [{ group, label: GROUP_LABELS[group], sections }];
   });

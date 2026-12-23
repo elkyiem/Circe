@@ -1,11 +1,16 @@
 import { IconArrowUpRight } from "@pond/icons";
+import { messages } from "@shared/i18n";
 import { flushSync } from "react-dom";
 import { buildSaveMenu, selectOnlySave } from "@/features/saves";
 import { selection } from "@/features/saves/navigation";
 import type { Save } from "@/features/saves/types";
 import { tagClipboard } from "@/features/tags";
+import { withFolderCreate } from "./folder-create";
 import { specEntries } from "./spec-entries";
 import type { MenuEntry } from "./types";
+
+const t = messages("commandMenu");
+const saveMenu = messages("saveMenu");
 
 /** Right-click selects the Save first; the menu does the same so selection-based actions like Add Tags hit it. */
 function onSave(entry: MenuEntry, focus: () => void): MenuEntry {
@@ -46,18 +51,22 @@ export function saveActions(
     opened: false,
   });
   const entries = specEntries(items, "", `save:${save.id}`).flatMap((entry) => {
-    if (entry.label === "Open Save") return [];
+    if (entry.label === saveMenu("openSaveLabel")) return [];
     /** The open Save's pane owns the title field, so renaming another Save opens it first. */
-    if (entry.label === "Rename" && openId && openId !== save.id) {
+    if (
+      entry.label === saveMenu("renameLabel") &&
+      openId &&
+      openId !== save.id
+    ) {
       return [onSave(entry, () => onOpenSave(save.id))];
     }
-    return [onSave(entry, select)];
+    return [onSave(withFolderCreate(entry, [save.id]), select)];
   });
   return [
     {
       id: "action:open",
       group: "",
-      label: "Open Save",
+      label: t("openSaveLabel"),
       icon: <IconArrowUpRight aria-hidden />,
       keywords: "view show",
       run: () => onOpenSave(save.id),

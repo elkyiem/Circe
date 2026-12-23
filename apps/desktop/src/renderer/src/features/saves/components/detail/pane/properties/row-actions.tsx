@@ -2,15 +2,21 @@ import {
   IconArrowUpRight,
   IconCompass,
   IconCopy,
+  IconExternalLink,
   IconMagnifier,
 } from "@pond/icons";
 import { normalizeListKinds } from "@pond/schema/list-kinds";
 import type { MenuItemSpec } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import log from "electron-log/renderer";
+import { openInBrowser } from "@/features/saves/lib/actions";
 import type { DetailRow } from "@/features/saves/lib/detail";
 import { saveLibraryBridge } from "@/features/saves/lib/library-bridge";
 import type { Save } from "@/features/saves/types";
 import { openSources } from "@/features/sources";
+
+const t = messages("saveDetails");
+const saveMenu = messages("saveMenu");
 
 interface RowAction {
   label: string;
@@ -27,8 +33,15 @@ function openProfile(row: DetailRow): RowAction | null {
   const href = row.href;
   if (!href) return null;
   return {
-    label: "Open Profile",
+    label: t("openProfileLabel"),
     run: () => void window.pond.openExternal(href),
+  };
+}
+
+function openOriginal(save: Save): RowAction {
+  return {
+    label: saveMenu("openOriginalInBrowserLabel"),
+    run: () => void openInBrowser(save),
   };
 }
 
@@ -36,12 +49,14 @@ function openAccount(row: DetailRow): RowAction | null {
   const id = row.accountId;
   if (!id) return null;
   return {
-    label: "Open in Sources",
+    label: t("openInSourcesLabel"),
     run: () =>
       openSources(
-        row.watch
-          ? { type: "inspect-watch", id }
-          : { type: "inspect-account", id },
+        row.folder
+          ? { type: "inspect-folder", id }
+          : row.watch
+            ? { type: "inspect-watch", id }
+            : { type: "inspect-account", id },
       ),
   };
 }
@@ -50,7 +65,7 @@ function showMatching(row: DetailRow, save: Save): RowAction | null {
   switch (row.id) {
     case "author":
       return {
-        label: `Show Saves by ${row.value}`,
+        label: t("showSavesByLabel", { name: row.value }),
         run: () =>
           saveLibraryBridge.showMatching({
             field: "creator",
@@ -62,7 +77,7 @@ function showMatching(row: DetailRow, save: Save): RowAction | null {
       const id = row.accountId;
       if (!id) return null;
       return {
-        label: `Show Saves from ${row.value}`,
+        label: t("showSavesFromLabel", { name: row.value }),
         run: () =>
           saveLibraryBridge.showMatching({
             field: "account",
@@ -73,7 +88,7 @@ function showMatching(row: DetailRow, save: Save): RowAction | null {
     }
     case "platform":
       return {
-        label: `Show ${row.value} Saves`,
+        label: t("showSourceSavesLabel", { source: row.value }),
         run: () =>
           saveLibraryBridge.showMatching({
             field: "source",
@@ -85,7 +100,7 @@ function showMatching(row: DetailRow, save: Save): RowAction | null {
       const origin = save.importedFrom;
       if (!origin) return null;
       return {
-        label: `Show Saves Imported from ${row.value}`,
+        label: t("showSavesImportedFromLabel", { origin: row.value }),
         run: () =>
           saveLibraryBridge.showMatching({
             field: "importedFrom",
@@ -98,7 +113,7 @@ function showMatching(row: DetailRow, save: Save): RowAction | null {
       const kinds = normalizeListKinds(save.listKinds);
       if (kinds.length === 0) return null;
       return {
-        label: `Show ${row.value}`,
+        label: t("showListLabel", { list: row.value }),
         run: () =>
           saveLibraryBridge.showMatching({
             field: "list",
@@ -116,6 +131,7 @@ function showMatching(row: DetailRow, save: Save): RowAction | null {
 export function primaryRowAction(row: DetailRow, save: Save): RowAction | null {
   if (row.kind === "author") return openProfile(row) ?? showMatching(row, save);
   if (row.kind === "account") return openAccount(row);
+  if (row.kind === "url") return openOriginal(save);
   return showMatching(row, save);
 }
 
@@ -145,19 +161,27 @@ export function buildRowMenu(row: DetailRow, save: Save): Array<MenuItemSpec> {
       onClick: account.run,
     });
   }
+  if (row.kind === "url") {
+    const original = openOriginal(save);
+    items.push({
+      label: original.label,
+      icon: <IconExternalLink />,
+      onClick: original.run,
+    });
+  }
   if (items.length > 0) items.push({ type: "separator" });
   items.push({
     label:
       row.kind === "author" || row.kind === "account"
-        ? "Copy Name"
-        : `Copy ${row.label}`,
+        ? t("copyNameLabel")
+        : saveMenu("factCopyLabel", { label: row.label }),
     icon: <IconCopy />,
     onClick: () => copy(row.value),
   });
   const href = row.href;
   if (href) {
     items.push({
-      label: "Copy Profile Link",
+      label: t("copyProfileLinkLabel"),
       icon: <IconCopy />,
       onClick: () => copy(href),
     });

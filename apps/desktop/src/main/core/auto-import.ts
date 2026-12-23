@@ -1,143 +1,79 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { shell } from "electron";
 import log from "electron-log/main.js";
-import { z } from "zod";
-import { labelWork } from "../lib/main-thread-work";
 import { libraryRoot } from "../paths";
-import { createAutoImportConfiguration } from "./auto-import-configuration";
-import { createAutoImportOwner } from "./auto-import-owner";
+import {
+  autoImportLocation,
+  LibraryOverlapError,
+} from "./auto-import-location";
+import { claimLoggedImports } from "./auto-import-owners";
+import { createAutoImport } from "./auto-import-runtime";
 import { emitFeedback } from "./feedback";
+import { libraryAccess } from "./library-access";
 import { createManualSave } from "./manual-import";
 import { getPrefs, setPrefs } from "./prefs";
+import { addWatchedFolder, moveWatchedFolder } from "./watched-folders";
+import type { MoveWatchedFolderResult } from "./watched-folders";
 
-const AutoImportLogSchema = z.object({
-  entries: z.array(
-    z.object({
-      at: z.number(),
-      name: z.string(),
-      mode: z.enum(["copy", "move"]),
-      ok: z.boolean(),
-      id: z.string().optional(),
+const autoImport = createAutoImport({
+  libraryRoot,
+  async readFolders() {
+    return (await getPrefs()).autoImport.folders;
+  },
+  async writeFolders(folders) {
+    await setPrefs({ autoImport: { folders: [...folders] } });
+  },
+  ingest: (input) =>
+    createManualSave({
+      filePaths: [input.path],
+      sourceId: input.sourceId,
+      accountId: input.folderId,
+      importedFrom: "watched-folder",
+      inboxChannel: "watches",
     }),
-  ),
-});
-type AutoImportLog = z.infer<typeof AutoImportLogSchema>;
-
-const owner = createAutoImportOwner({
-  create: createWorker,
-  warn: (error) => log.warn("[pond auto-import] scan failed", error),
+  trash: (path) => shell.trashItem(path),
+  imported: () => emitFeedback("autoImport"),
+  locate: autoImportLocation,
+  track: (work) => libraryAccess.run(work),
 });
 let quitting = false;
 
-const configuration = createAutoImportConfiguration({
-  read: async () => (await getPrefs()).autoImport,
-  normalize: async (next) => {
-    if (next.enabled) {
-      const { autoImportLocation } = await import("./auto-import-location");
-      next.path = (await autoImportLocation(next.path, libraryRoot())).path;
-    }
-    return next;
-  },
-  write: async (config) => {
-    await setPrefs({ autoImport: config });
-  },
-  start: () => owner.start(),
-});
-export const configureAutoImport = configuration.configure;
-
-function logPath(root = libraryRoot()): string {
-  return join(root, "auto-import-log.json");
-}
-
-async function readLogFile(root: string): Promise<AutoImportLog> {
-  let raw: string;
+export async function startAutoImport(): Promise<void> {
+  if (quitting) return;
+  await autoImport.start();
   try {
-    raw = await readFile(logPath(root), "utf8");
+    await claimLoggedImports((await autoImport.status()).folders);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return { entries: [] };
-    }
-    throw error;
+    log.warn("[pond auto-import] owning earlier imports failed", error);
   }
-  return AutoImportLogSchema.parse(JSON.parse(raw));
 }
 
-export function readAutoImportLog(): Promise<AutoImportLog> {
-  return readLogFile(libraryRoot());
-}
-
-export const stopAutoImport = owner.stop;
-export function startAutoImport(): Promise<void> {
-  return quitting ? Promise.resolve() : owner.start();
-}
+export const stopAutoImport = autoImport.stop;
 export async function shutdownAutoImport(): Promise<void> {
   quitting = true;
-  const configured = configuration.close();
-  try {
-    await owner.stop();
-  } finally {
-    await configured;
-  }
+  await autoImport.close();
 }
+export const autoImportStatus = autoImport.status;
+export const editWatchedFolders = autoImport.edit;
 
-async function createWorker() {
-  const root = libraryRoot();
-  const prefs = await getPrefs();
-  const cfg = prefs.autoImport;
-  if (!cfg.enabled || !cfg.path) return null;
-  const [{ autoImportLocation }, { createAutoImportWorker }] =
-    await Promise.all([
-      import("./auto-import-location"),
-      import("./auto-import-worker"),
-    ]);
-  const selected = await autoImportLocation(cfg.path, root);
-  const next = await createAutoImportWorker({
-    directory: selected.path,
-    checkpointPath: join(root, "auto-import-checkpoints.json"),
-    mode: cfg.mode,
-    async ingest(input) {
-      if (libraryRoot() !== root) {
-        throw new Error("The import library changed.");
-      }
-      return createManualSave({
-        filePaths: [input.path],
-        sourceId: input.sourceId,
-        importedFrom: "watched-folder",
-        inboxChannel: "watches",
-      });
-    },
-    trash: (path) => shell.trashItem(path),
-    async report(entry) {
-      try {
-        const history = await readLogFile(root);
-        history.entries = [
-          { ...entry, at: Date.now(), mode: cfg.mode },
-          ...history.entries,
-        ].slice(0, 200);
-        await mkdir(root, { recursive: true });
-        await writeFile(logPath(root), JSON.stringify(history, null, 2));
-      } catch (error) {
-        log.warn("[pond auto-import] import log not updated", error);
-      }
-      if (entry.ok) {
-        await emitFeedback("autoImport").catch((cause: unknown) =>
-          log.warn("[pond auto-import] feedback failed", cause),
-        );
-      }
-    },
-  });
-  return {
-    stop: () => next.stop(),
-    async scan() {
-      const location = await autoImportLocation(selected.path, root);
-      if (location.dev !== selected.dev || location.ino !== selected.ino) {
-        throw new Error(
-          "The watched folder was replaced. Choose it again before importing.",
-        );
-      }
-      /** Stall reports name this work, the way upstream's polling tick did. */
-      await labelWork("auto-import", () => next.scan());
-    },
-  };
+/**
+ * Watches a picked folder, or points the folder `id` at it. Circé: links are
+ * followed first, since a watcher can move the files it finds.
+ */
+export async function watchFolder(
+  path: string,
+  id?: string,
+): Promise<MoveWatchedFolderResult> {
+  const library = libraryRoot();
+  try {
+    await autoImportLocation(path, library);
+  } catch (error) {
+    if (error instanceof LibraryOverlapError)
+      return { ok: false, reason: "library" };
+    throw error;
+  }
+  return editWatchedFolders<MoveWatchedFolderResult>((folders) =>
+    id
+      ? moveWatchedFolder(folders, id, path, { library })
+      : addWatchedFolder(folders, path, { library }),
+  );
 }

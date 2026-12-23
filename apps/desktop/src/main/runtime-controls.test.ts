@@ -40,6 +40,9 @@ function setup(
     async setTrayVisible(visible) {
       events.push(`tray:${visible}`);
     },
+    refreshTray() {
+      events.push("refresh-tray");
+    },
     isPackaged,
     async setLoginItemSettings(settings) {
       events.push(`login:${settings.openAtLogin}`);
@@ -60,14 +63,14 @@ function setup(
     setPrefs(next: Prefs) {
       prefs = next;
     },
-    failStart() {
-      startError = new Error("Address already in use");
-    },
     failRead() {
       readError = new Error("unavailable preferences");
     },
     failClose() {
       closeError = new Error("close failed");
+    },
+    failStart(error: Error | null) {
+      startError = error;
     },
   };
 }
@@ -93,6 +96,51 @@ describe("runtime controls", () => {
     ]);
     await run.controls.closeHttpServer();
     expect(run.events.at(-1)).toBe("close");
+  });
+
+  it("reports whether the Local API is listening", async () => {
+    const run = setup();
+    expect(run.controls.httpServerStatus()).toEqual({
+      running: false,
+      error: null,
+    });
+    await run.controls.startHttpServer();
+    expect(run.controls.httpServerStatus()).toEqual({
+      running: true,
+      port: DEFAULT_PREFS.api.port,
+      host: "127.0.0.1",
+    });
+    await run.controls.closeHttpServer();
+    expect(run.controls.httpServerStatus()).toEqual({
+      running: false,
+      error: null,
+    });
+  });
+
+  it("says why the Local API couldn't start, then clears it once it does", async () => {
+    const run = setup();
+    run.failStart(
+      Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" }),
+    );
+    await expect(run.controls.startHttpServer()).rejects.toThrow("EADDRINUSE");
+    expect(run.controls.httpServerStatus()).toEqual({
+      running: false,
+      error: `Another app is using port ${DEFAULT_PREFS.api.port}.`,
+    });
+    run.failStart(null);
+    await run.controls.restartHttpServer();
+    expect(run.controls.httpServerStatus()).toMatchObject({ running: true });
+  });
+
+  it("stops reporting the old server once a restart fails", async () => {
+    const run = setup();
+    await run.controls.startHttpServer();
+    run.failStart(new Error("boom"));
+    await expect(run.controls.restartHttpServer()).rejects.toThrow("boom");
+    expect(run.controls.httpServerStatus()).toEqual({
+      running: false,
+      error: "Pond couldn't start the Local API.",
+    });
   });
 
   it("keeps the current server running when preferences cannot be read", async () => {
@@ -136,6 +184,7 @@ describe("runtime controls", () => {
         "invalidate",
         "read",
         `tray:${DEFAULT_PREFS.quickCapture.menuBarIcon}`,
+        "refresh-tray",
         ...login,
         `close-to-tray:${DEFAULT_PREFS.window.closeToTray === true}`,
         `icon:${DEFAULT_PREFS.window.appIcon}`,
@@ -168,9 +217,8 @@ it("keeps sandbox listeners disabled without an explicit resident host launch po
   await run.controls.startHttpServer();
   await run.controls.restartHttpServer();
   expect(run.events).toEqual([]);
-  expect(run.controls.httpStatus()).toEqual({
-    state: "disabled",
-    url: null,
+  expect(run.controls.httpServerStatus()).toEqual({
+    running: false,
     error: null,
   });
 });
@@ -191,29 +239,29 @@ it("preserves the opt-in loopback port across restart without changing preferenc
     "start:4788:loopback",
     "start:4788:loopback",
   ]);
-  expect(run.controls.httpStatus()).toEqual({
-    state: "listening",
-    url: "http://127.0.0.1:4788/api/v2",
-    error: null,
+  expect(run.controls.httpServerStatus()).toEqual({
+    running: true,
+    port: 4788,
+    host: "127.0.0.1",
   });
   await run.controls.closeHttpServer();
-  expect(run.controls.httpStatus()).toEqual({
-    state: "stopped",
-    url: null,
+  expect(run.controls.httpServerStatus()).toEqual({
+    running: false,
     error: null,
   });
 });
 it("reports a failed restart rather than retaining the closed listener", async () => {
   const run = setup(false, { enabled: true, port: 4788 });
   await run.controls.startHttpServer();
-  run.failStart();
+  run.failStart(
+    Object.assign(new Error("Address already in use"), { code: "EADDRINUSE" }),
+  );
   await expect(run.controls.restartHttpServer()).rejects.toThrow(
     "Address already in use",
   );
-  expect(run.controls.httpStatus()).toEqual({
-    state: "failed",
-    url: "http://127.0.0.1:4788/api/v2",
-    error: "Address already in use",
+  expect(run.controls.httpServerStatus()).toEqual({
+    running: false,
+    error: "Another app is using port 4788.",
   });
   run.events.length = 0;
   await run.controls.closeHttpServer();

@@ -1,6 +1,5 @@
-import { DOWNLOAD_SOURCE_IDS, sourceLabel } from "@pond/schema/sources";
 import type { SectionConfig } from "@/features/settings/components/engine";
-import { DownloadSources } from "@/features/settings/components/sections/download-sources";
+import { ScheduleSourceOverrides } from "@/features/settings/components/sections/schedule-overrides";
 import { lazyWithPreload } from "@/shared/lib/lazy-with-preload";
 
 export const ScheduleSection = lazyWithPreload(() =>
@@ -11,19 +10,18 @@ export const ScheduleSection = lazyWithPreload(() =>
 
 export const scheduleSection: SectionConfig = {
   title: "Schedule",
-  description: "Choose when Pond fetches updates from your sources.",
-  keywords: ["harvesting", "fetch", "schedule", "sync", "interval"],
-  groups: [{ title: "Fetch Schedule", render: () => <ScheduleSection /> }],
-};
-
-export const sourcesSection: SectionConfig = {
-  title: "Sources",
-  description: "Give a source its own image and video download settings.",
-  keywords: [
-    "harvesting",
-    "downloads",
-    "overrides",
-    ...DOWNLOAD_SOURCE_IDS.map(sourceLabel),
+  description:
+    "Choose when Pond fetches updates from your accounts and watches.",
+  keywords: ["harvesting", "fetch", "schedule", "sync", "interval", "sources"],
+  groups: [
+    {
+      title: "Fetch Schedule",
+      anchor: "schedule",
+      render: () => <ScheduleSection />,
+    },
+    {
+      anchor: "source-overrides",
+      render: () => <ScheduleSourceOverrides />,
+    },
   ],
-  groups: [{ render: () => <DownloadSources /> }],
 };

@@ -95,9 +95,10 @@ exports.upstream29Cases = [
         ids.push(created.id);
         const first = `# ${title}\n\nFirst draft links [the study](pond://item/${target}).\n`;
         const second = `# ${title}\n\nSecond draft drops the link.\n`;
-        assert.deepEqual(
-          await query("saves.writeNote", { id: created.id, markdown: first }),
-          { ok: true },
+        assert.equal(
+          (await query("saves.writeNote", { id: created.id, markdown: first }))
+            .ok,
+          true,
         );
         // A Note linking a Save shows up in that Save's Mentioned In.
         await eventually(
@@ -111,9 +112,10 @@ exports.upstream29Cases = [
         );
 
         // The text an edit replaces is kept as a version that can be restored.
-        assert.deepEqual(
-          await query("saves.writeNote", { id: created.id, markdown: second }),
-          { ok: true },
+        assert.equal(
+          (await query("saves.writeNote", { id: created.id, markdown: second }))
+            .ok,
+          true,
         );
         const listed = await query("saves.listNoteVersions", {
           id: created.id,
@@ -126,13 +128,11 @@ exports.upstream29Cases = [
         });
         assert.equal(version.ok, true, JSON.stringify(version));
         assert.ok(version.source.includes("First draft"), version.source);
-        assert.deepEqual(
-          await query("saves.restoreNoteVersion", {
-            id: created.id,
-            name: listed.versions[0].name,
-          }),
-          { ok: true },
-        );
+        const reverted = await query("saves.restoreNoteVersion", {
+          id: created.id,
+          name: listed.versions[0].name,
+        });
+        assert.equal(reverted.ok, true, JSON.stringify(reverted));
         const restored = await query("saves.readNote", { id: created.id });
         assert.equal(restored.ok, true, JSON.stringify(restored));
         assert.ok(restored.markdown.includes("First draft"), restored.markdown);
@@ -355,7 +355,7 @@ exports.upstream29Cases = [
     id: "pdf.text-search-and-excerpt",
     queries: [
       "saves.importFiles",
-      "saves.documentExcerpt",
+      "saves.embeddingInput",
       "saves.searchFts",
       "saves.bulkEdit",
     ],
@@ -377,7 +377,7 @@ exports.upstream29Cases = [
         ids.push(...imported.ids);
         if (onBatteryPower()) {
           // Pond reads document text only on AC power, so on battery the excerpt stays empty by design.
-          const pending = await query("saves.documentExcerpt", { id: ids[0] });
+          const pending = await query("saves.embeddingInput", { id: ids[0] });
           assert.equal(pending.id, ids[0]);
           const searched = await query("saves.searchFts", { q: word });
           assert.ok(Array.isArray(searched.ids));
@@ -387,7 +387,7 @@ exports.upstream29Cases = [
           return { extracted: "skipped on battery", searchFinds: "skipped" };
         }
         const excerpt = await eventually(
-          () => query("saves.documentExcerpt", { id: ids[0] }),
+          () => query("saves.embeddingInput", { id: ids[0] }),
           (value) => (value.text?.includes(word) ? value : null),
           "PDF text extracted",
           60_000,

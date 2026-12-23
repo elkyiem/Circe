@@ -4,10 +4,8 @@ import { writeSaveInfo } from "../lib/library";
 import { patchTouchesInfo, personFieldsIn } from "../lib/library-format";
 import { libraryWriteBlock } from "../lib/library-placement";
 import { libraryRoot } from "../paths";
-import {
-  patchTouchesEnrichment,
-  writeEnrichmentSidecar,
-} from "./enrichment-sidecar";
+import { patchTouchesEnrichment } from "./enrichment-fields";
+import { writeEnrichmentSidecar } from "./enrichment-sidecar";
 import { withMutationScope } from "./executor";
 import { writeAsSaveWorker } from "./pipeline/save-writer";
 import { applySavePatch, stageSaveFiles } from "./pipeline/workers/apply";

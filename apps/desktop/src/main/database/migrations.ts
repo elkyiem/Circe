@@ -1,6 +1,7 @@
 import { LEGACY_IMPORT_PREFIXES } from "@pond/schema/import-origin";
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { ensureTaskFrontier } from "./task-frontier";
 
 const ColumnRowSchema = z.object({ name: z.string() });
 
@@ -63,6 +64,7 @@ export function migratePond(sqlite: Database.Database): void {
 					blurhash TEXT,
 					embedding TEXT,
 					embedding_model TEXT,
+					embedding_input TEXT,
 					caption TEXT,
 					caption_model TEXT,
 					ocr_text TEXT,
@@ -352,6 +354,9 @@ export function migratePond(sqlite: Database.Database): void {
 					ON saves(id) WHERE embedding IS NOT NULL;
 				CREATE INDEX IF NOT EXISTS saves_has_clip_embedding_idx
 					ON saves(id) WHERE clip_embedding IS NOT NULL;
+				-- Only fonts still to check, so opening a Library never walks every Save for them.
+				CREATE INDEX IF NOT EXISTS saves_font_pending_idx
+					ON saves(id) WHERE media_type = 'font' AND COALESCE(font_activated, 0) = 0;
 				CREATE INDEX IF NOT EXISTS saves_split_post_idx
 					ON saves(source, json_extract(raw_slim, '$.split.sourceId'))
 					WHERE json_extract(raw_slim, '$.split.sourceId') IS NOT NULL;
@@ -363,7 +368,9 @@ export function migratePond(sqlite: Database.Database): void {
   ensureFavorite(sqlite);
   ensureInboxColumns(sqlite);
   ensureEditedAt(sqlite);
+  ensureEmbeddingInput(sqlite);
   ensureLiveSaveIndexes(sqlite);
+  ensureTaskFrontier(sqlite);
   ensureSavesFts(sqlite);
 }
 
@@ -371,7 +378,8 @@ export function migratePond(sqlite: Database.Database): void {
  * `saves` rows hold raw JSON and two embeddings as text ahead of `status`, `deleted_at` and `saved_at`,
  * so a count read from the table walks every row's overflow pages. Leading with the columns every
  * Library query matches by equality lets live-Save counts and the default page order read only
- * this narrow index. Account counts get their own.
+ * this narrow index. Account counts get their own, and so do Notes, which are few but told apart
+ * by `media_type` and `files`: its condition must match the one `noteSaveWhere` starts with.
  */
 function ensureLiveSaveIndexes(sqlite: Database.Database): void {
   sqlite.exec(`
@@ -379,6 +387,9 @@ function ensureLiveSaveIndexes(sqlite: Database.Database): void {
       ON saves(status, deleted_at, saved_at, id, inbox_state, tags);
     CREATE INDEX IF NOT EXISTS saves_live_account_idx
       ON saves(deleted_at, source, account_id);
+    CREATE INDEX IF NOT EXISTS saves_note_idx
+      ON saves(status, deleted_at, saved_at, id)
+      WHERE lower(coalesce(media_type, '')) = 'text';
   `);
 }
 
@@ -425,6 +436,12 @@ function ensureLibraryScanFingerprint(sqlite: Database.Database): void {
 function ensureEditedAt(sqlite: Database.Database): void {
   if (savesColumns(sqlite).includes("edited_at")) return;
   sqlite.exec("ALTER TABLE saves ADD COLUMN edited_at INTEGER");
+}
+
+/** Older vectors have no recorded input, so each Save is embedded once more and its input recorded. */
+function ensureEmbeddingInput(sqlite: Database.Database): void {
+  if (savesColumns(sqlite).includes("embedding_input")) return;
+  sqlite.exec("ALTER TABLE saves ADD COLUMN embedding_input TEXT");
 }
 
 function ensureFavorite(sqlite: Database.Database): void {

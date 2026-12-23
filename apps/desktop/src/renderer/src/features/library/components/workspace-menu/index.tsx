@@ -10,6 +10,7 @@ import {
 } from "@pond/icons";
 import { cssVars, Menu, Tooltip } from "@pond/ui";
 import type { MenuItemSpec } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import type { QueryResult } from "@shared/query-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -21,11 +22,17 @@ import {
   removeRecentLibrary,
   switchLibrary,
 } from "@/features/library/lib/library-location";
-import { useSidebarWidth } from "@/features/library/state/library-chrome";
+import {
+  SIDEBAR_WIDTH_MIN,
+  useSidebarWidth,
+} from "@/features/library/state/library-chrome";
 import defaultAppIcon from "@/generated/app-icon-previews/aqua.png";
 import { openSettings } from "@/shared/lib/open-settings";
 import { FILE_MANAGER } from "@/shared/lib/platform";
+import { useInterfaceZoom } from "@/shared/state/interface-zoom";
 import styles from "./styles.module.css";
+
+const t = messages("libraryMenus");
 
 type RecentLibrary = QueryResult<"library.recent">[number];
 
@@ -36,14 +43,16 @@ function libraryRowItems(
 ): Array<MenuItemSpec> {
   return [
     {
-      label: `Show in ${FILE_MANAGER}`,
+      label: t("workspaceShowInFileManagerLabel", {
+        fileManager: FILE_MANAGER,
+      }),
       icon: <IconFolderOpen />,
       hidden: !entry.available,
       onClick: () =>
         void window.pond.query("library.recent.reveal", { path: entry.path }),
     },
     {
-      label: "Remove from List",
+      label: t("workspaceRemoveFromListLabel"),
       icon: <IconCircleXmark />,
       hidden: entry.active,
       onClick: () => onRemove(entry.path),
@@ -63,7 +72,7 @@ function LibraryRowActions({
       <Menu.SubmenuTrigger
         icon
         className={styles.actions}
-        aria-label={`${entry.name} Actions`}
+        aria-label={t("workspaceLibraryActionsLabel", { name: entry.name })}
       >
         <IconDots size={12} />
       </Menu.SubmenuTrigger>
@@ -122,7 +131,7 @@ function LibraryMenuContent({
                   {entry.active ? (
                     <Menu.SecondaryLabel
                       className={styles.label}
-                      aria-label="Current Library"
+                      aria-label={t("workspaceCurrentLibraryLabel")}
                     >
                       <IconCheck size={12} />
                     </Menu.SecondaryLabel>
@@ -133,7 +142,9 @@ function LibraryMenuContent({
             ))
           ) : (
             <Menu.Item disabled>
-              <Menu.ItemLabel>No Recent Libraries</Menu.ItemLabel>
+              <Menu.ItemLabel>
+                {t("workspaceNoRecentLibrariesLabel")}
+              </Menu.ItemLabel>
             </Menu.Item>
           )}
         </Menu.List>
@@ -144,19 +155,19 @@ function LibraryMenuContent({
           <Menu.ItemIcon>
             <IconFolderPlus />
           </Menu.ItemIcon>
-          <Menu.ItemLabel>Create Library</Menu.ItemLabel>
+          <Menu.ItemLabel>{t("workspaceCreateLibraryLabel")}</Menu.ItemLabel>
         </Menu.Item>
         <Menu.Item onClick={() => void openLibrary()}>
           <Menu.ItemIcon>
             <IconFolderOpen />
           </Menu.ItemIcon>
-          <Menu.ItemLabel>Open Library</Menu.ItemLabel>
+          <Menu.ItemLabel>{t("workspaceOpenLibraryLabel")}</Menu.ItemLabel>
         </Menu.Item>
         <Menu.Item onClick={() => void mergeLibrary()}>
           <Menu.ItemIcon>
             <IconMerge />
           </Menu.ItemIcon>
-          <Menu.ItemLabel>Merge Library</Menu.ItemLabel>
+          <Menu.ItemLabel>{t("workspaceMergeLibraryLabel")}</Menu.ItemLabel>
         </Menu.Item>
       </Menu.Group>
       <Menu.Separator />
@@ -165,13 +176,13 @@ function LibraryMenuContent({
           <Menu.ItemIcon>
             <IconFaceSmile />
           </Menu.ItemIcon>
-          <Menu.ItemLabel>Customize Library</Menu.ItemLabel>
+          <Menu.ItemLabel>{t("workspaceCustomizeLibraryLabel")}</Menu.ItemLabel>
         </Menu.Item>
         <Menu.Item onClick={() => openSettings("library")}>
           <Menu.ItemIcon>
             <IconNut />
           </Menu.ItemIcon>
-          <Menu.ItemLabel>Library Settings</Menu.ItemLabel>
+          <Menu.ItemLabel>{t("workspaceLibrarySettingsLabel")}</Menu.ItemLabel>
         </Menu.Item>
       </Menu.Group>
     </>
@@ -180,7 +191,11 @@ function LibraryMenuContent({
 
 export function WorkspaceMenu() {
   const [open, setOpen] = useState(false);
-  const sidebarWidth = useSidebarWidth();
+  /** The menu zooms with the page and the sidebar doesn't, so match the sidebar as it looks on screen. */
+  const sidebarWidth = Math.max(
+    SIDEBAR_WIDTH_MIN,
+    Math.round(useSidebarWidth() / useInterfaceZoom()),
+  );
   const { data: info } = useQuery({
     queryKey: ["library-info"],
     queryFn: () => window.pond.query("library.info", {}),

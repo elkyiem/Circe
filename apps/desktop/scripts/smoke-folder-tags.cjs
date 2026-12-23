@@ -1,5 +1,6 @@
 const { app } = require("electron");
 const assert = require("node:assert/strict");
+const events = require("node:events");
 const {
   mkdirSync,
   mkdtempSync,
@@ -38,6 +39,12 @@ app.on("web-contents-created", (_, contents) => {
       }
       started = true;
       try {
+        await contents.executeJavaScript(
+          'window.pond.query("settings.setPrefs", { setup: { version: Number.MAX_SAFE_INTEGER } })',
+        );
+        const ready = events.once(contents, "did-finish-load");
+        contents.reload();
+        await ready;
         const state = await contents.executeJavaScript(`(async () => {
         const q = (name,input={}) => window.pond.query(name,input);
         const roots = await q("folders.createBatch",{names:["Work","Personal"]});
@@ -153,16 +160,14 @@ app.on("web-contents-created", (_, contents) => {
           if (!retried.ok) throw new Error("Retry refused: " + JSON.stringify(retried));
           finished = await settled(stopped.updatedAt);
         }
-        const downloads = [...document.querySelectorAll("button")].find((button)=>(button.getAttribute("aria-label") ?? button.textContent ?? "").trim().startsWith("Downloads"));
-        downloads?.click();
-        // Library Transfers are rows in the Downloads table since Pond 2.8.3.1.
-        const table = () => document.querySelector("[data-downloads-search]") ? document.querySelector("main")?.textContent ?? document.body.textContent ?? "" : "";
-        // Finished transfers are hidden by the default Status filter, like completed downloads.
-        for(let i=0;i<60 && !table().includes("Show Completed");i++) await new Promise((resolve)=>setTimeout(resolve,50));
-        [...document.querySelectorAll("button")].find((button)=>button.textContent?.trim()==="Show Completed")?.click();
-        // A finished transfer row is named for its destination folder.
-        for(let i=0;i<60 && !/exports\\s*complete/i.test(table());i++) await new Promise((resolve)=>setTimeout(resolve,50));
-        return {before,cancelled,stopped,finished,visible:table()};
+        document.querySelector('button[aria-label^="Downloads"]')?.click();
+        const exported = () => document.querySelector('[role="grid"][aria-label="Downloads"] [title="Export Files"]');
+        for (let i = 0; i < 60 && !exported(); i++) {
+          const show = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Show Completed");
+          show?.click();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        return {before,cancelled,stopped,finished,visible:exported()?.closest('[role="row"]')?.textContent ?? ""};
       })()`);
         console.log(
           "TRANSFER_SMOKE_STATES",
@@ -186,7 +191,7 @@ app.on("web-contents-created", (_, contents) => {
         assert.ok(
           readdirSync(exportDirectory).some((name) => name.endsWith(".txt")),
         );
-        assert.match(transfer.visible, /exports\s*complete\s*Completed/i);
+        assert.match(transfer.visible, /exports/);
         clearTimeout(timer);
         console.log(
           "FOLDER_TAGS_PASSED",

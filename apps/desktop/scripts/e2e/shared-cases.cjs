@@ -16,6 +16,7 @@ const { backlogCases } = require("./backlog-cases.cjs");
 const { upstream286Cases } = require("./upstream-2-8-6-cases.cjs");
 const { upstream29Cases } = require("./upstream-2-9-cases.cjs");
 const { upstream211Cases } = require("./upstream-2-11-cases.cjs");
+const { upstream212Cases } = require("./upstream-2-12-cases.cjs");
 const { circePageTextCases } = require("./circe-page-text-cases.cjs");
 const { circeTypedFilterCases } = require("./circe-typed-filter-cases.cjs");
 const { circeExploreLabelCases } = require("./circe-explore-label-cases.cjs");
@@ -43,6 +44,7 @@ const cases = [
   ...upstream286Cases,
   ...upstream29Cases,
   ...upstream211Cases,
+  ...upstream212Cases,
   ...circePageTextCases,
   ...circeTypedFilterCases,
   ...circeExploreLabelCases,

@@ -1,6 +1,7 @@
 import { copyFile, stat } from "node:fs/promises";
 import { dialog, shell } from "electron";
 import { z } from "zod";
+import { messages } from "../../../shared/i18n";
 import type { OkResult } from "../../../shared/query-contracts-shared";
 import { transferDelivery } from "../../core/transfer-delivery";
 import type { TransferDelivery } from "../../core/transfer-delivery";
@@ -8,6 +9,8 @@ import { transferJobStore } from "../../core/transfer-jobs";
 import { retryTransferJob } from "../../core/transfer-operations";
 import { query, StringParam } from "./params";
 import type { QueryHandlerMap } from "./params";
+
+const t = messages("dialogs");
 
 export function createTransferJobQueries(dependencies: {
   delivery(): TransferDelivery | null;
@@ -76,7 +79,7 @@ export const transferJobsQueries = createTransferJobQueries({
   retry: retryTransferJob,
   chooseFile: async (filename) => {
     const chosen = await dialog.showSaveDialog({
-      title: "Save Export",
+      title: t("exportFilesTitle"),
       defaultPath: filename,
     });
     return chosen.canceled ? null : (chosen.filePath ?? null);

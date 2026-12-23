@@ -8,6 +8,8 @@ import { backfillFontActivationIndex } from "../core/font-activation";
 import { libraryAccess } from "../core/library-access";
 import { hydrateOrganizationBundle } from "../core/organization-bundle";
 import { syncSeparateRelations } from "../core/relations/save-relations";
+import { trimSyncActions } from "../core/sync-actions-ring";
+import { hydrateTagsBundle } from "../core/tags-bundle";
 import { backfillVecBatch, pruneStaleVecRows } from "../core/vec-index";
 import { readOrCreateLibraryId } from "../lib/library-id";
 import { pinOpenLibrary } from "../lib/library-placement";
@@ -78,6 +80,11 @@ async function openPondDb(): Promise<Db> {
     libraryAccess.assertDatabaseAvailable();
     sqlite.exec("DELETE FROM mutation_commits");
     hydrateOrganizationBundle(opened, paths.libraryRoot);
+    try {
+      hydrateTagsBundle(opened, paths.libraryRoot, paths.backupDir);
+    } catch (error) {
+      log.warn("[pond db] tags.json hydrate failed", error);
+    }
     syncDeletedSources(opened, paths.libraryRoot);
   } catch (error) {
     sqlite.close();
@@ -107,6 +114,18 @@ function scheduleDataMigrations(
   sqlite: Database.Database,
   vectorEnabled: boolean,
 ): void {
+  /** Clears what an older Pond left past the ring, in short steps; the insert trigger keeps up from here. */
+  const trimChangeLog = (): void => {
+    if (!sqlite.open || cachedPond?.$raw !== sqlite) return;
+    try {
+      const more = labelWork("change-log-trim", () => trimSyncActions(sqlite));
+      if (more) setImmediate(trimChangeLog);
+    } catch (error) {
+      log.warn("[pond db] change log trim failed", error);
+    }
+  };
+  setImmediate(trimChangeLog);
+
   setImmediate(() => {
     if (!sqlite.open || cachedPond?.$raw !== sqlite) return;
     try {

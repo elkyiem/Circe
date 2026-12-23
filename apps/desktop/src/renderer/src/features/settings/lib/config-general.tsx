@@ -4,20 +4,24 @@ import {
 } from "@/features/settings/components/sections/general";
 import { BrowserSessionRow } from "@/features/settings/components/sections/general/browser-session";
 import { NotificationPreferences } from "@/features/settings/components/sections/general/feedback";
+import { LocalApiTokenRow } from "@/features/settings/components/sections/general/local-api-token";
 import {
   MarkdownDefaultAppRow,
   MarkdownQuickLookRow,
 } from "@/features/settings/components/sections/general/markdown-files";
-import { RaycastRow } from "@/features/settings/components/sections/general/raycast";
 import { SidebarPreferences } from "@/features/settings/components/sections/general/sidebar";
 import { SystemPreferences } from "@/features/settings/components/sections/general/system-preferences";
 import {
   defineCustomSection,
   group,
 } from "@/features/settings/lib/engine-types";
+
+import { messages } from "@shared/i18n";
 import { isBrowserRuntime, isCirce, isMacHost } from "@/shared/lib/platform";
 import { SHORTCUT_PLATFORM } from "@/shared/lib/shortcuts";
 import { notify } from "@/shared/lib/toast";
+
+const t = messages("settingsGeneral");
 
 const BROWSER = isBrowserRuntime();
 /** Circé runs from source, so it shows What's New but never Pond's updater. */
@@ -29,8 +33,8 @@ const HOST = IS_MAC ? "Mac host" : "host computer";
 function applyFailed(): void {
   notify({
     id: "settings-apply-error",
-    title: "Couldn't apply this setting",
-    description: "Try again or restart Pond.",
+    title: t("applyFailedTitle"),
+    description: t("applyFailedDescription"),
   });
 }
 
@@ -48,99 +52,126 @@ function runApply(
 }
 
 export const generalSection = defineCustomSection({
-  title: "Preferences",
+  title: t("sectionTitle"),
   description: BROWSER
     ? `Startup, networking and desktop windows on your ${HOST}.`
     : IS_WINDOWS
-      ? "Window behavior, notification area, and updates."
-      : "Window behavior, menu bar, and updates.",
+      ? t("sectionDescriptionNotificationArea")
+      : t("sectionDescriptionMenuBar"),
   groups: [
+    group.prefs("system", {
+      title: t("languageGroupTitle"),
+      items: [
+        {
+          control: "select",
+          key: "language",
+          title: t("languageTitle"),
+          description: t("languageDescription"),
+          keywords: [
+            "language",
+            "locale",
+            "translation",
+            "Chinese",
+            "中文",
+            "Korean",
+            "한국어",
+          ],
+          /** Each language keeps its own name, so a reader can find theirs in any interface language. */
+          options: [
+            { value: "system", label: t("languageSystemLabel") },
+            { value: "en", label: "English" },
+            { value: "zh-CN", label: "简体中文" },
+            { value: "ko", label: "한국어" },
+          ],
+        },
+      ],
+    }),
     group.prefs("window", {
-      title: BROWSER ? "Host Startup" : "Startup",
+      title: BROWSER ? "Host Startup" : t("startupGroupTitle"),
       items: [
         {
           control: "select",
           key: "startupPage",
-          title: "Startup Behavior",
-          description: "Where Pond opens when you launch.",
+          title: t("startupPageTitle"),
+          description: t("startupPageDescription"),
           options: [
-            { value: "continue", label: "Last Screen" },
-            { value: "library", label: "Library" },
-            { value: "sources", label: "Sources" },
-            { value: "trash", label: "Trash" },
-            { value: "settings", label: "Settings" },
+            { value: "continue", label: t("startupLastScreenLabel") },
+            { value: "library", label: t("startupLibraryLabel") },
+            { value: "sources", label: t("startupSourcesLabel") },
+            { value: "trash", label: t("startupTrashLabel") },
+            { value: "settings", label: t("startupSettingsLabel") },
           ],
         },
         {
           control: "switch",
           key: "launchAtLogin",
-          title: "Launch at Login",
+          title: t("launchAtLoginTitle"),
           description: BROWSER
             ? `Start Circé when you sign in to your ${HOST}.`
-            : "Start Pond when you sign in.",
+            : t("launchAtLoginDescription"),
           prefsKey: "quickCapture",
           apply: () => runApply("quickCapture.applyPrefs"),
         },
         {
           control: "switch",
           key: "launchHidden",
-          title: "Launch in Background",
+          title: t("launchHiddenTitle"),
           description: BROWSER
             ? "Keep the host running without opening its desktop window."
-            : "Start Pond without opening its window.",
+            : t("launchHiddenDescription"),
           apply: () => runApply("window.applyPrefs"),
         },
       ],
     }),
     group.prefs("system", {
-      title: BROWSER ? "Host System" : "System",
+      title: BROWSER ? "Host System" : t("systemGroupTitle"),
       items: [
         {
           control: "select",
           key: "proxyMode",
-          title: "Proxy",
+          title: t("proxyTitle"),
           description: BROWSER
             ? `How your ${HOST} reaches Sources and providers.`
-            : "How Pond reaches the network.",
+            : t("proxyDescription"),
           options: [
-            { value: "system", label: "System Settings" },
-            { value: "direct", label: "Direct" },
-            { value: "manual", label: "Manual" },
+            { value: "system", label: t("proxySystemLabel") },
+            { value: "direct", label: t("proxyDirectLabel") },
+            { value: "manual", label: t("proxyManualLabel") },
           ],
           apply: () => runApply("system.applyPrefs"),
         },
         {
           control: "custom",
           key: "proxy-url",
-          title: "Manual Proxy",
+          title: t("manualProxyTitle"),
           visible: (v) => v.proxyMode === "manual",
           render: () => <SystemPreferences />,
         },
         {
           control: "switch",
           key: "hardwareAcceleration",
-          title: "Hardware Acceleration",
+          title: t("hardwareAccelerationTitle"),
           description: BROWSER
             ? "Use the host GPU after restarting Circé on the host."
-            : "Use the GPU after you restart Pond.",
+            : t("hardwareAccelerationDescription"),
           apply: () => runApply("system.applyPrefs"),
         },
         {
           control: "select",
           key: "dockVisibility",
-          title: "Dock Visibility",
-          description: "Stay visible, or hide when windows close.",
+          title: t("dockVisibilityTitle"),
+          description: t("dockVisibilityDescription"),
           visible: () => IS_MAC,
           options: [
-            { value: "automatic", label: "Automatic" },
-            { value: "always", label: "Always Visible" },
+            { value: "automatic", label: t("dockAutomaticLabel") },
+            { value: "always", label: t("dockAlwaysLabel") },
           ],
           apply: () => runApply("system.applyPrefs"),
         },
         {
           control: "custom",
           key: "markdown-default-app",
-          title: "Open Markdown Files with Pond",
+          title: t("markdownDefaultAppTitle"),
           /** These act on the Mac that shows them, which a browser isn't. */
           visible: () => IS_MAC && !BROWSER,
           render: () => <MarkdownDefaultAppRow />,
@@ -148,7 +179,7 @@ export const generalSection = defineCustomSection({
         {
           control: "custom",
           key: "markdown-quick-look",
-          title: "Markdown Quick Look",
+          title: t("markdownQuickLookTitle"),
           /** These act on the Mac that shows them, which a browser isn't. */
           visible: () => IS_MAC && !BROWSER,
           render: () => <MarkdownQuickLookRow />,
@@ -156,32 +187,32 @@ export const generalSection = defineCustomSection({
       ],
     }),
     group.prefs("window", {
-      title: BROWSER ? "Host Desktop Window" : "Window",
+      title: BROWSER ? "Host Desktop Window" : t("windowGroupTitle"),
       items: [
         {
           control: "switch",
           key: "restorePosition",
-          title: "Restore Window Position",
+          title: t("restorePositionTitle"),
           description: BROWSER
             ? "Restore the desktop window position on the host."
-            : "Reopen Pond where you last left it.",
+            : t("restorePositionDescription"),
           apply: () => runApply("window.applyPrefs"),
         },
         {
           control: "switch",
           key: "closeToTray",
-          title: "Keep Running When Closed",
+          title: t("closeToTrayTitle"),
           description: BROWSER
             ? "Keep your Library available when the host’s desktop window closes."
-            : "Fetch with the window closed, until you quit.",
+            : t("closeToTrayDescription"),
           apply: () => runApply("window.applyPrefs"),
         },
         {
           control: "range",
           key: "interfaceZoom",
-          title: "Interface Zoom",
+          title: t("interfaceZoomTitle"),
           visible: () => !BROWSER,
-          description: "Doesn't change photo or video zoom.",
+          description: t("interfaceZoomDescription"),
           min: 50,
           max: 200,
           step: 5,
@@ -210,7 +241,7 @@ export const generalSection = defineCustomSection({
         {
           control: "custom",
           key: "sidebar",
-          title: "Sidebar",
+          title: t("sidebarTitle"),
           keywords: ["destinations", "counts", "double-click"],
           standalone: true,
           render: () => <SidebarPreferences />,
@@ -218,71 +249,71 @@ export const generalSection = defineCustomSection({
       ],
     }),
     group.prefs("tagPicker", {
-      title: "Tag Picker",
+      title: t("tagPickerGroupTitle"),
       items: [
         {
           control: "select",
           key: "layout",
-          title: "Layout",
-          description: "A list or grid for tagging Saves.",
+          title: t("tagLayoutTitle"),
+          description: t("tagLayoutDescription"),
           options: [
-            { value: "list", label: "List" },
-            { value: "grid", label: "Grid" },
+            { value: "list", label: t("tagLayoutListLabel") },
+            { value: "grid", label: t("tagLayoutGridLabel") },
           ],
         },
         {
           control: "select",
           key: "gridSize",
-          title: "Grid Size",
+          title: t("tagGridSizeTitle"),
           visible: (v) => v.layout === "grid",
-          description: "Set the density of tags in the grid layout.",
+          description: t("tagGridSizeDescription"),
           options: [
-            { value: "sm", label: "Small" },
-            { value: "md", label: "Medium" },
-            { value: "lg", label: "Large" },
+            { value: "sm", label: t("sizeSmallLabel") },
+            { value: "md", label: t("sizeMediumLabel") },
+            { value: "lg", label: t("sizeLargeLabel") },
           ],
         },
         {
           control: "switch",
           key: "showStarred",
-          title: "Starred Tags",
+          title: t("starredTagsTitle"),
           visible: (v) => v.layout === "grid",
-          description: "Show starred tags in their own section.",
+          description: t("starredTagsDescription"),
         },
         {
           control: "switch",
           key: "showRecently",
-          title: "Recent Tags",
+          title: t("recentTagsTitle"),
           visible: (v) => v.layout === "grid",
-          description: "Show tags you used recently.",
+          description: t("recentTagsDescription"),
         },
         {
           control: "switch",
           key: "showRecommended",
-          title: "Recommended Tags",
-          description: "Local suggestions for the selected Saves.",
+          title: t("recommendedTagsTitle"),
+          description: t("recommendedTagsDescription"),
         },
         {
           control: "switch",
           key: "showCounts",
-          title: "Tag Counts",
-          description: "Show how many Saves use each tag.",
+          title: t("tagCountsTitle"),
+          description: t("tagCountsDescription"),
         },
         {
           control: "switch",
           key: "pinned",
-          title: "Keep Tag Picker Open",
-          description: "Stays open while you tag more than one Save.",
+          title: t("keepTagPickerOpenTitle"),
+          description: t("keepTagPickerOpenDescription"),
         },
       ],
     }),
     group.plain({
-      title: "Notifications",
+      title: t("notificationsTitle"),
       items: [
         {
           control: "custom",
           key: "notifications",
-          title: "Notifications",
+          title: t("notificationsTitle"),
           keywords: ["alerts", "extension", "auto import"],
           standalone: true,
           render: () => <NotificationPreferences />,
@@ -293,18 +324,34 @@ export const generalSection = defineCustomSection({
       title: BROWSER
         ? "Host Menu Bar"
         : IS_WINDOWS
-          ? "Notification Area"
-          : "Menu Bar",
+          ? t("notificationAreaGroupTitle")
+          : t("menuBarGroupTitle"),
       items: [
         {
           control: "switch",
           key: "menuBarIcon",
-          title: IS_WINDOWS ? "Notification Area Icon" : "Menu Bar Icon",
+          title: IS_WINDOWS
+            ? t("notificationAreaIconTitle")
+            : t("menuBarIconTitle"),
           description: BROWSER
             ? `Show Circé in your ${HOST}’s ${IS_MAC ? "menu bar" : "notification area"}.`
             : IS_WINDOWS
-              ? "Show Pond in the notification area."
-              : "Show Pond in the menu bar.",
+              ? t("notificationAreaIconDescription")
+              : t("menuBarIconDescription"),
+          apply: () => runApply("quickCapture.applyPrefs"),
+        },
+        {
+          control: "select",
+          key: "menuBarDotSize",
+          title: t("activityDotTitle"),
+          description: t("activityDotDescription"),
+          keywords: ["indicator", "badge", "running", "saving"],
+          visible: () => IS_MAC,
+          options: [
+            { value: "small", label: t("sizeSmallLabel") },
+            { value: "medium", label: t("sizeMediumLabel") },
+            { value: "large", label: t("sizeLargeLabel") },
+          ],
           apply: () => runApply("quickCapture.applyPrefs"),
         },
       ],
@@ -323,41 +370,40 @@ export const generalSection = defineCustomSection({
       ],
     }),
     group.plain({
-      title: "Integrations",
+      title: t("integrationsGroupTitle"),
       visible: () => IS_MAC,
       items: [
         {
           control: "custom",
-          key: "raycast",
-          title: "Raycast",
-          keywords: ["extension", "local API", "token"],
-          render: () => <RaycastRow />,
+          key: "localApiToken",
+          title: t("localApiTokenTitle"),
+          keywords: ["local API", "token", "scripts"],
+          render: () => <LocalApiTokenRow />,
         },
       ],
     }),
     group.prefs("updates", {
-      title: CIRCE ? "What's New" : "Updates",
+      title: CIRCE ? "What's New" : t("updatesGroupTitle"),
       items: [
         {
           control: "switch",
           key: "autoInstall",
-          title: "Automatic Updates",
-          description:
-            "Download updates in the background and install them when Pond quits.",
+          title: t("automaticUpdatesTitle"),
+          description: t("automaticUpdatesDescription"),
           visible: () => !CIRCE,
           apply: () => runApply("updates.applyPrefs"),
         },
         {
           control: "custom",
           key: "check-now",
-          title: "Check for Updates",
+          title: t("checkForUpdatesTitle"),
           visible: () => !CIRCE,
           render: () => <CheckNowRow />,
         },
         {
           control: "custom",
           key: "whats-new",
-          title: "What's New",
+          title: t("whatsNewTitle"),
           keywords: ["changelog", "release notes", "version"],
           render: () => <WhatsNewRow />,
         },

@@ -1,10 +1,17 @@
 import { IconMagnifier } from "@pond/icons";
 import { Button, Empty, EmptyPreview } from "@pond/ui";
+import { messages } from "@shared/i18n";
+
+const t = messages("search");
 
 interface MatchesEmptyProps {
   query?: string;
   filtered?: boolean;
-  /** Counted noun the filters hide, like "12 sources". */
+  /** Related Saves are on screen below, so the copy can say why the page is not empty. */
+  relatedShown?: boolean;
+  size?: "card";
+  className?: string;
+  /** Counted noun the filters hide, like "12 sources", in the active language. */
   hidden?: string;
   onReset?: () => void;
 }
@@ -12,40 +19,61 @@ interface MatchesEmptyProps {
 function copy(query: string, filtered: boolean, hidden?: string) {
   if (query && filtered) {
     return {
-      description: "Nothing matches this search with your filters on.",
-      action: "Clear Search and Filters",
+      description: t("searchAndFiltersDescription"),
+      action: t("clearSearchAndFiltersLabel"),
     };
   }
   if (filtered) {
     return {
       description: hidden
-        ? `Your filters hide ${hidden}.`
-        : "Nothing matches your filters.",
-      action: "Clear Filters",
+        ? t("filtersHideDescription", { hidden })
+        : t("filtersDescription"),
+      action: t("clearFiltersLabel"),
     };
   }
   if (query) {
     return {
-      description: "Check the spelling or try another word.",
-      action: "Clear Search",
+      description: t("searchDescription"),
+      action: t("clearSearchLabel"),
     };
   }
   return {
-    description: "Try a different search or clear the filters.",
-    action: "Clear Search and Filters",
+    description: t("emptyDescription"),
+    action: t("clearSearchAndFiltersLabel"),
   };
 }
 
 export function MatchesEmpty({
   query = "",
   filtered = false,
+  relatedShown = false,
+  size,
+  className,
   hidden,
   onReset,
 }: MatchesEmptyProps = {}) {
   const trimmed = query.trim();
   const content = copy(trimmed, filtered, hidden);
+  let title = t("noResultsTitle");
+  if (trimmed) {
+    title =
+      relatedShown && !filtered
+        ? t("noSavesMatchForTitle", { query: trimmed })
+        : t("noResultsForTitle", { query: trimmed });
+  }
+  let description = content.description;
+  if (relatedShown) {
+    description = filtered
+      ? t("filteredRelatedSavesDescription")
+      : t("relatedSavesDescription");
+  }
   return (
-    <Empty.Root role="status" aria-live="polite">
+    <Empty.Root
+      role="status"
+      aria-live="polite"
+      size={size}
+      className={className}
+    >
       <Empty.Media>
         <EmptyPreview.Root kind="field" layout="single">
           <EmptyPreview.Row>
@@ -57,10 +85,8 @@ export function MatchesEmpty({
           </EmptyPreview.Row>
         </EmptyPreview.Root>
       </Empty.Media>
-      <Empty.Title>
-        {trimmed ? `No Results for “${trimmed}”` : "No Results Found"}
-      </Empty.Title>
-      <Empty.Description>{content.description}</Empty.Description>
+      <Empty.Title>{title}</Empty.Title>
+      <Empty.Description>{description}</Empty.Description>
       {onReset ? (
         <Empty.Action>
           <Button variant="secondary" size="sm" onClick={onReset}>

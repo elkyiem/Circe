@@ -5,9 +5,13 @@ import {
   CanvasIdSchema,
   CanvasWriteSchema,
 } from "../../../shared/canvas-contracts";
+import { ExcerptIdSchema } from "../../../shared/excerpt-contracts";
+import { messages } from "../../../shared/i18n";
 import type { QueryResult } from "../../../shared/query-contracts";
+import { saveLookFor } from "../../core/canvas-look";
 import { canvasPdf } from "../../core/canvas-pdf";
 import {
+  addExcerptsToCanvas,
   addSavesToCanvas,
   canvasSnapshot,
   createCanvas,
@@ -17,7 +21,10 @@ import {
   renameCanvas,
   updateCanvas,
 } from "../../core/canvases";
+import { getPrefs } from "../../core/prefs";
 import { query } from "./params";
+
+const t = messages("dialogs");
 
 const Id = z.object({ id: CanvasIdSchema });
 const SaveIds = z.array(z.string().min(1).max(200)).max(10_000);
@@ -29,10 +36,11 @@ const Rect = z.object({
   height: Length,
 });
 
-const EXPORT_FILTERS = {
-  png: { name: "PNG Image", extensions: ["png"] },
-  pdf: { name: "PDF Document", extensions: ["pdf"] },
-};
+function exportFilter(format: "png" | "pdf"): Electron.FileFilter {
+  return format === "png"
+    ? { name: t("pngImageFilterName"), extensions: ["png"] }
+    : { name: t("pdfDocumentFilterName"), extensions: ["pdf"] };
+}
 
 function fileNameOf(name: string): string {
   return name.replaceAll(/[/\\:*?"<>|]/g, "-").trim() || "Canvas";
@@ -49,7 +57,18 @@ export const canvasesQueries = {
       name: z.string().max(200).optional(),
       saveIds: SaveIds.optional(),
     }),
-    (input) => canvasSnapshot(createCanvas(input)),
+    async (input) => {
+      const { canvas } = await getPrefs();
+      const look = await saveLookFor(input.saveIds ?? []);
+      return canvasSnapshot(
+        createCanvas(
+          { ...input, grid: canvas.grid },
+          undefined,
+          undefined,
+          look,
+        ),
+      );
+    },
   ),
   "canvases.rename": query(
     Id.extend({ name: z.string().max(200) }),
@@ -67,7 +86,20 @@ export const canvasesQueries = {
   ),
   "canvases.addSaves": query(
     Id.extend({ saveIds: SaveIds.min(1) }),
-    ({ id, saveIds }) => canvasSnapshot(addSavesToCanvas(id, saveIds)),
+    async ({ id, saveIds }) =>
+      canvasSnapshot(
+        addSavesToCanvas(
+          id,
+          saveIds,
+          undefined,
+          undefined,
+          await saveLookFor(saveIds),
+        ),
+      ),
+  ),
+  "canvases.addExcerpts": query(
+    Id.extend({ excerptIds: z.array(ExcerptIdSchema).min(1).max(500) }),
+    ({ id, excerptIds }) => canvasSnapshot(addExcerptsToCanvas(id, excerptIds)),
   ),
   "canvases.capture": query(Rect, async (rect, event) => {
     if (!event) throw new Error("Capturing a canvas needs its window.");
@@ -89,10 +121,10 @@ export const canvasesQueries = {
     }),
     async (input, event): Promise<QueryResult<"canvases.export">> => {
       const options = {
-        title: "Export Canvas",
+        title: t("exportCanvasTitle"),
         defaultPath: `${fileNameOf(input.name)}.${input.format}`,
-        buttonLabel: "Export",
-        filters: [EXPORT_FILTERS[input.format]],
+        buttonLabel: t("exportButtonLabel"),
+        filters: [exportFilter(input.format)],
       };
       const owner = event ? BrowserWindow.fromWebContents(event.sender) : null;
       const picked = owner

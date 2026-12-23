@@ -1,5 +1,6 @@
 import type { PondPreviewApi } from "../../../preload/preview";
 import type { PreviewWindowState } from "../../../shared/preview-window-contracts";
+import { followLibraryLocale } from "./locale";
 import {
   BrowserPreviewAddress,
   BrowserPreviewMessage,
@@ -12,6 +13,7 @@ const channel = new BroadcastChannel(address.channel);
 const listeners = new Set<(state: PreviewWindowState) => void>();
 let current: PreviewWindowState | null = null;
 document.documentElement.dataset.runtime = "browser";
+followLibraryLocale();
 
 function showMessage(message: string) {
   const target = document.querySelector<HTMLElement>("#preview-message");

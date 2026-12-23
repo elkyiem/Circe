@@ -4,7 +4,7 @@ Pond ships via **GitHub Releases**: signed and notarized macOS `.dmg` and `.zip`
 
 ## Version bump
 
-The desktop app and browser extension ship in lockstep with the `vX.Y.Z` GitHub tag. The release workflow rejects a tag when any value below differs. `@pond/cli` is published independently to npm from `packages/cli/package.json`; a desktop release does not require a CLI bump, and a CLI release does not change the desktop or extension version. Other private workspace package versions are not Pond release inputs.
+The desktop app and browser extension ship in lockstep with the `vX.Y.Z` GitHub tag. The release workflow rejects a tag when any value below differs. `@pond/cli` isn't on npm yet; once it is, it ships independently from `packages/cli/package.json`, so a desktop release does not require a CLI bump, and a CLI release does not change the desktop or extension version. Other private workspace package versions are not Pond release inputs.
 
 Update the version string in all of these before tagging:
 
@@ -122,12 +122,16 @@ brew install --cask raphaelsalaja/pond/pond
 
 After both macOS artifacts are published, the release workflow opens a
 `release/homebrew-cask-<version>` pull request with the new version and
-checksums, starts CI on it, and turns on auto-merge. `main` requires CI to
-pass, and pull requests opened by a workflow don't trigger CI on their own, so
-CI is started from the release job. The repository setting "Allow GitHub
-Actions to create and approve pull requests" must stay on. If CI fails on that
-pull request, rerun it or merge it by hand; `brew` keeps serving the previous
-version until it merges.
+checksums and turns on auto-merge. `main` requires CI to pass, and CI on a
+pull request opened with the workflow's own `GITHUB_TOKEN` waits for someone to
+approve it, so the job pushes the branch and opens the pull request as the
+`raphaelsalaja-pond-release` GitHub App. The app is installed on this
+repository only, with read and write access to contents and pull requests. The
+job reads its client ID from the `RELEASE_APP_CLIENT_ID` repository variable
+and its private key from the `RELEASE_APP_PRIVATE_KEY` secret. To rotate the
+key, generate a new one under the app's Credentials settings, replace the
+secret, then delete the old key. If CI fails on that pull request, rerun it or
+merge it by hand; `brew` keeps serving the previous version until it merges.
 
 ## Local packaging (without publish)
 
@@ -170,8 +174,10 @@ Chrome uses the Chrome Web Store API v2 with a [service account](https://develop
 
 ## CLI publishing
 
-The `@pond/cli` npm package has an independent release policy from the desktop
-app. Before publishing it, run:
+The CLI isn't published yet. Another organization owns the `@pond` npm scope, so
+it needs a name outside that scope, the way the API client ships as `pond-api`.
+The package has an independent release policy from the desktop app. Before
+publishing it, run:
 
 ```bash
 pnpm --filter @pond/cli build

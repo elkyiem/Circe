@@ -66,20 +66,20 @@ export function registerSyncHandlers(): void {
 
   safeHandle(IPC.syncCancel, async (_, accountId: string) => {
     const id = String(accountId);
-    const { cancelSync, isSyncing } = await loadSync();
+    const { isSyncing, stopSync } = await loadSync();
     const running = isSyncing(id);
-    cancelSync(id);
+    await stopSync(id);
     return { ok: true as const, running };
   });
 
   safeHandle(IPC.governorSetPaused, async (_, paused: boolean) => {
-    if (paused) pauseAll();
-    else resumeAll();
+    if (paused) await pauseAll();
+    else await resumeAll();
     return { ok: true as const, allPaused: isAllPaused() };
   });
 
   safeHandle(IPC.governorResumeSource, async (_, source: string) => {
-    if (isSource(source)) resumeSource(source);
+    if (isSource(source)) await resumeSource(source);
     return { ok: true as const };
   });
 }

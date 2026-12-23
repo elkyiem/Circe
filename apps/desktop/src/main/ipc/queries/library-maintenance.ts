@@ -5,6 +5,7 @@ import { dialog, session, shell } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
 import { IPC } from "../../../shared/constants";
+import { messages } from "../../../shared/i18n";
 import { LibraryMarkSourceSchema } from "../../../shared/library-mark";
 import type { QueryResult } from "../../../shared/query-contracts";
 import {
@@ -24,7 +25,6 @@ import {
   invalidateStorageSnapshot,
   measureDirectory,
 } from "../../core/storage-stats";
-import { VIDEO_CACHE_DIR } from "../../core/video-preview-proxy";
 import {
   electronWebCacheSessions,
   measureWebCache,
@@ -33,16 +33,19 @@ import {
 import { closeDb, getDb } from "../../db";
 import { showDock } from "../../dock";
 import { broadcast } from "../../lib/broadcast";
+import { VIDEO_CACHE_DIR } from "../../lib/library-format";
 import {
   appDataRoot,
   libraryId,
   libraryRoot,
   thumbnailCacheRoot,
 } from "../../paths";
-import { proxyConfig } from "../../proxy";
+import { proxyConfig, proxySessions } from "../../proxy";
 import { runtimeControls } from "../../runtime";
 import { query } from "./params";
 import type { QueryHandlerMap } from "./params";
+
+const t = messages("dialogs");
 
 const StorageOrderSchema = z.enum(["largest", "smallest"]);
 
@@ -104,9 +107,9 @@ export const libraryMaintenanceQueries = {
     QueryResult<"library.exportDebugReport">
   > {
     const picked = await dialog.showSaveDialog({
-      title: "Export Debug Report",
-      defaultPath: `Pond Debug Report ${new Date().toISOString().slice(0, 10)}.zip`,
-      filters: [{ name: "ZIP Archive", extensions: ["zip"] }],
+      title: t("exportDebugReportTitle"),
+      defaultPath: `${t("debugReportFileName", { date: new Date().toISOString().slice(0, 10) })}.zip`,
+      filters: [{ name: t("zipArchiveFilterName"), extensions: ["zip"] }],
     });
     if (picked.canceled || !picked.filePath) {
       return { ok: false as const, reason: "cancelled" as const };
@@ -223,23 +226,31 @@ export const libraryMaintenanceQueries = {
     return getStorageGuardState();
   },
 
-  "api.status"() {
-    return runtimeControls.httpStatus();
-  },
-
   async "api.restart"(): Promise<QueryResult<"api.restart">> {
     try {
-      const result = await runtimeControls.restartHttpServer();
-      return { ok: true as const, ...result };
+      const { port } = await runtimeControls.restartHttpServer();
+      if (port === undefined) {
+        return {
+          ok: false as const,
+          error: "This host was started without the Local API.",
+        };
+      }
+      return { ok: true as const, port };
     } catch (error) {
+      const status = runtimeControls.httpServerStatus();
       return {
         ok: false as const,
         error:
-          error instanceof Error
+          (status.running ? null : status.error) ??
+          (error instanceof Error
             ? error.message
-            : "Something went wrong. Try again.",
+            : "Something went wrong. Try again."),
       };
     }
+  },
+
+  async "api.status"(): Promise<QueryResult<"api.status">> {
+    return runtimeControls.httpServerStatus();
   },
 
   async "quickCapture.applyPrefs"(): Promise<
@@ -279,7 +290,8 @@ export const libraryMaintenanceQueries = {
   async "system.applyPrefs"() {
     invalidatePrefs();
     const prefs = (await getPrefs()).system;
-    await session.defaultSession.setProxy(proxyConfig(prefs));
+    proxySessions.track(session.defaultSession);
+    await proxySessions.apply(proxyConfig(prefs));
     if (prefs.dockVisibility === "always") await showDock();
     return { ok: true as const, restartRequired: true };
   },

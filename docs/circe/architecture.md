@@ -485,6 +485,28 @@ Don't point a server and the Circé host at one Library with different app data:
 each keeps its own index, the memory lock sits beside that index, so memory
 writes from the two aren't serialized, and Fish learning would run in both.
 
+## Pond 2.12 boundaries
+
+- **Folder Custom Order** belongs to the host. The browser keeps the rest of a
+  folder's view on the visiting device, reads the order from the host, and sends
+  a new order back. View patches merge per entry and field, because Pond sends
+  only the fields that changed.
+- **Locked Notes** lock and unlock on the host, for the Mac and every paired
+  browser at once. Use in a browser counts as activity, so Notes don't lock while
+  the Mac itself is idle (`core/note-lock/idle.ts`). Touch ID stays on the Mac.
+- **Writes with their own lock** (text covers, Notes, Excerpts) run outside the
+  mutation queue in `web/web-write.ts`. They commit through the queue while they
+  hold a per-Save lock, so taking the queue first deadlocks with the same work
+  started in the Mac's window and freezes every edit. Add new writes of that kind
+  to `OWN_LOCK_WRITES`.
+- **Excerpt pictures** travel to the host as base64 PNG and are served from
+  `/web/media`.
+- **Watched folders** are a list with IDs. The browser picks a folder through the
+  scoped host chooser and changes one folder at a time by ID.
+- **Interface language** is a host setting; a browser that changes it changes the
+  Mac too. Text only Circé has stays in English.
+- **Sync** (Library sync and Pond Sync) is host-only and hidden in browsers.
+
 ## Circé-only features
 
 These live in new files with small hooks into upstream ones, so a sync has

@@ -18,6 +18,7 @@ import {
   getViewState,
   searchAllSaves,
 } from "@/features/library/state/view-store";
+import { configureShortcuts } from "@/shared/lib/shortcuts";
 import { bridge } from "@/shared/test/pond-bridge";
 import { AppHotkeys } from "./app-hotkeys";
 import { EditableHotkeyGuard } from "./editable-hotkey-guard";
@@ -32,12 +33,46 @@ function press(key: string, target: EventTarget = document) {
   );
 }
 
+/** Resolves whether the key was taken, so an untaken Tab still moves focus. */
+async function pressTab(target: HTMLElement): Promise<boolean> {
+  await act(async () =>
+    configureShortcuts({
+      profile: "pond",
+      overrides: { "view.sidebar": "Tab" },
+    }),
+  );
+  const event = new KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => target.dispatchEvent(event));
+  return event.defaultPrevented;
+}
+
 function PopoverProbe() {
   return <output data-popover={useViewPopover() ?? "closed"} />;
 }
 
 function SearchProbe() {
   return <output data-search={useCommandMenuOpen() ? "open" : "closed"} />;
+}
+
+async function pressBothSidebars() {
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "∫",
+        code: "KeyB",
+        metaKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  const { sidebarOpen, detailsOpen } = libraryChrome.getState();
+  return { sidebarOpen, detailsOpen };
 }
 
 function attr(name: string): string {
@@ -68,6 +103,7 @@ describe("app hotkeys in text fields", () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    configureShortcuts(PrefsSchema.parse({}).shortcuts);
     host.remove();
   });
 
@@ -98,6 +134,44 @@ describe("app hotkeys in text fields", () => {
     const open = libraryChrome.getState().sidebarOpen;
     await act(async () => press("["));
     expect(libraryChrome.getState().sidebarOpen).toBe(!open);
+  });
+
+  it("toggles the sidebar with Tab while a sidebar button has focus", async () => {
+    const button = document.createElement("button");
+    await mount(button);
+    const open = libraryChrome.getState().sidebarOpen;
+    expect(await pressTab(button)).toBe(true);
+    expect(libraryChrome.getState().sidebarOpen).toBe(!open);
+  });
+
+  it("leaves Tab to a text field", async () => {
+    const input = document.createElement("input");
+    await mount(input);
+    const open = libraryChrome.getState().sidebarOpen;
+    expect(await pressTab(input)).toBe(false);
+    expect(libraryChrome.getState().sidebarOpen).toBe(open);
+  });
+
+  it("leaves Tab to an open dialog", async () => {
+    const button = document.createElement("button");
+    await mount(button);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    host.append(dialog);
+    dialog.append(button);
+    button.focus();
+    const open = libraryChrome.getState().sidebarOpen;
+    expect(await pressTab(button)).toBe(false);
+    expect(libraryChrome.getState().sidebarOpen).toBe(open);
+  });
+
+  it("leaves Tab to a page without a sidebar", async () => {
+    await openLibraryAt("/explore");
+    const button = document.createElement("button");
+    await mount(button);
+    const open = libraryChrome.getState().sidebarOpen;
+    expect(await pressTab(button)).toBe(false);
+    expect(libraryChrome.getState().sidebarOpen).toBe(open);
   });
 
   it("does not toggle the sidebar while typing in an input", async () => {
@@ -294,6 +368,38 @@ describe("app hotkeys in text fields", () => {
       );
     });
     expect(libraryChrome.getState().detailsOpen).toBe(!open);
+  });
+
+  it("hides both sidebars when either shows, then shows both", async () => {
+    await mount();
+    libraryChrome.setDetailsOpen(false);
+    const hidden = { sidebarOpen: false, detailsOpen: false };
+    expect(await pressBothSidebars()).toEqual(hidden);
+    const shown = { sidebarOpen: true, detailsOpen: true };
+    expect(await pressBothSidebars()).toEqual(shown);
+    expect(await pressBothSidebars()).toEqual(hidden);
+    await pressBothSidebars();
+  });
+
+  it("toggles only the sidebar on a page without Details", async () => {
+    await openLibraryAt("/downloads");
+    await mount();
+    libraryChrome.setDetailsOpen(true);
+    expect(await pressBothSidebars()).toEqual({
+      sidebarOpen: false,
+      detailsOpen: true,
+    });
+    expect(await pressBothSidebars()).toEqual({
+      sidebarOpen: true,
+      detailsOpen: true,
+    });
+  });
+
+  it("leaves both sidebars as they are on a page that has neither", async () => {
+    await openLibraryAt("/explore");
+    await mount();
+    const { sidebarOpen, detailsOpen } = libraryChrome.getState();
+    expect(await pressBothSidebars()).toEqual({ sidebarOpen, detailsOpen });
   });
 
   it("runs a global shortcut command outside an input", async () => {

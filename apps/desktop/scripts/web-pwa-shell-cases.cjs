@@ -1113,15 +1113,15 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
       );
       await tap(disconnect, "Settings Disconnect", true);
       await waitFor(
-        "Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog]')).some(node=>node.textContent.includes('Disconnect This Browser?'))",
+        "Array.from(document.querySelectorAll('[role=alertdialog]')).some(node=>node.textContent.includes('Disconnect This Browser?'))",
       );
       const cancel = await mark(
-        "[role=dialog] button,[role=alertdialog] button",
+        "[role=alertdialog] button",
         "node.textContent.trim()==='Cancel'",
       );
       await tap(cancel, "Disconnect Cancel", true);
       await waitFor(
-        "!Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog]')).some(node=>node.textContent.includes('Disconnect This Browser?'))",
+        "!Array.from(document.querySelectorAll('[role=alertdialog]')).some(node=>node.textContent.includes('Disconnect This Browser?'))",
       );
       assert.equal(
         record.sessionDeletes,
@@ -1136,7 +1136,7 @@ exports.verifyBrowserPwaShell = async function verifyBrowserPwaShell({
         true,
       );
       const confirm = await mark(
-        "[role=dialog] button,[role=alertdialog] button",
+        "[role=alertdialog] button",
         "node.textContent.trim()==='Disconnect'",
       );
       await navigationBy(

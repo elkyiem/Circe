@@ -12,11 +12,6 @@ export const SETUP_STEPS = Object.freeze([
     required: true,
   },
   {
-    name: "Electron native module rebuild",
-    script: "rebuild-native.mjs",
-    required: true,
-  },
-  {
     name: "application icon preparation",
     script: "prepare-app-icon.mjs",
     required: false,
@@ -34,8 +29,8 @@ export const SETUP_STEPS = Object.freeze([
     skipEnv: "POND_SKIP_DOCK_ICONS",
   },
   {
-    name: "development Electron branding",
-    script: "patch-electron-name.mjs",
+    name: "development Electron runtime",
+    script: "prepare-dev-electron.mjs",
     required: false,
   },
   {
@@ -46,7 +41,8 @@ export const SETUP_STEPS = Object.freeze([
   {
     name: "Mac ffmpeg and ffprobe binaries",
     script: "fetch-mac-ffmpeg.mjs",
-    // Network-dependent and only needed for video downloads in dev; packaging runs it again in dist.
+    args: ["--dev"],
+    // Network-dependent and only needed for video downloads in dev; packaging runs the full fetch in dist.
     required: false,
   },
   {
@@ -69,7 +65,7 @@ export const SETUP_STEPS = Object.freeze([
 function runScript(step) {
   const result = spawnSync(
     process.execPath,
-    [resolve(appRoot, "scripts", step.script)],
+    [resolve(appRoot, "scripts", step.script), ...(step.args ?? [])],
     {
       cwd: appRoot,
       stdio: "inherit",

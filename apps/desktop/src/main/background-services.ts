@@ -25,6 +25,8 @@ import {
 } from "./core/global-shortcuts";
 import { syncLibraryRootMetadata } from "./core/library-ops";
 import { stopLibraryTransfers } from "./core/library-transfers";
+import { startNoteLockSession } from "./core/note-lock/auto-lock";
+import { sweepLockedNotes } from "./core/note-lock/lock-note";
 import { flushGovernor } from "./core/pipeline/rate-governor";
 import {
   releaseReconcilerForQuit,
@@ -48,10 +50,10 @@ import {
 } from "./core/storage-watcher";
 import { recoverInterruptedSyncs, subscribeToSyncStatus } from "./core/sync";
 import { startLaunchSync } from "./core/sync/launch";
-import { flushTagsDump, hydrateTagsFromBundle } from "./core/tags-bundle";
 import {
   registerCacheMaintenanceCron,
   registerInboxSnoozeCron,
+  registerListContinuationCron,
   registerShareLinkExpiryCron,
   registerSyncCron,
   registerTrashCron,
@@ -104,6 +106,7 @@ export async function startBackgroundServices(
   }
 
   watchLibraryFolder();
+  startNoteLockSession();
 
   try {
     await syncLibraryRootMetadata();
@@ -112,12 +115,6 @@ export async function startBackgroundServices(
     }
   } catch (error) {
     log.warn("[pond] recording active library failed", error);
-  }
-
-  try {
-    await hydrateTagsFromBundle();
-  } catch (error) {
-    log.warn("[pond] tags.json hydrate failed", error);
   }
 
   void startDeferredMaintenance(rendererReady);
@@ -136,11 +133,15 @@ export async function startBackgroundServices(
   await recoverInterruptedSyncs().catch((cause: unknown) =>
     log.warn("[pond] interrupted-sync recovery failed", cause),
   );
+  await sweepLockedNotes().catch((cause: unknown) =>
+    log.warn("[pond] locked Note sweep failed", cause),
+  );
   registerTrashCron();
   registerInboxSnoozeCron();
   registerShareLinkExpiryCron();
   registerYtDlpUpdateCron();
   registerSyncCron();
+  registerListContinuationCron();
   registerCacheMaintenanceCron();
   await startStorageWatcher().catch((cause: unknown) =>
     log.warn("[pond] storage watcher failed to start", cause),
@@ -301,9 +302,6 @@ export function flushForSessionEnd(): void {
   } catch (error) {
     log.warn("[pond] governor flush failed", error);
   }
-  void flushTagsDump().catch((cause: unknown) =>
-    log.warn("[pond] tags.json flush failed", cause),
-  );
 }
 
 /** `closeHeadlessServer` runs between the native hosts and the Local API, the order quit has always used. */
@@ -323,7 +321,7 @@ export async function stopBackgroundServices(
     const { stopLibraryRepairs } = await import("./core/library-repair-jobs");
     await stopLibraryRepairs();
     await shutdownAutoImport();
-    await stopLibraryTransfers();
+    await stopLibraryTransfers("interrupt");
   } catch (error) {
     log.warn("[pond] auto import shutdown failed", error);
   }
@@ -331,11 +329,6 @@ export async function stopBackgroundServices(
     await releaseReconcilerForQuit();
   } catch (error) {
     log.warn("[pond] queue release failed", error);
-  }
-  try {
-    await flushTagsDump();
-  } catch (error) {
-    log.warn("[pond] tags.json flush failed", error);
   }
   try {
     await stopStorageWatcher(true);

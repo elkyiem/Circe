@@ -42,6 +42,7 @@ const TagGroupPatchSchema = TagGroupRowSchema.partial().nullish().catch(null);
 
 let inflight: Promise<ReadonlyArray<TagGroupRow>> | null = null;
 let subscribed = false;
+let dirtyWhileLoading = false;
 
 function sortGroups(rows: ReadonlyArray<TagGroupRow>): Array<TagGroupRow> {
   return rows.slice().sort(bySortOrderThenName);
@@ -54,16 +55,26 @@ function setRows(rows: ReadonlyArray<TagGroupRow>): void {
 async function load(): Promise<ReadonlyArray<TagGroupRow>> {
   if (tagGroupsStore.state.loaded) return tagGroupsStore.state.rows;
   if (inflight) return inflight;
-  inflight = (async () => {
-    const rows = TagGroupRowsSchema.parse(
-      await window.pond.query("tagGroups.list", {}),
-    );
-    const normalised = rows.filter((r): r is TagGroupRow => r !== null);
-    setRows(normalised);
-    inflight = null;
-    return tagGroupsStore.state.rows;
-  })();
-  return inflight;
+  dirtyWhileLoading = false;
+  const request = fetchRows().finally(() => {
+    /** Cleared on failure too, so the next load asks again. */
+    if (inflight === request) inflight = null;
+  });
+  inflight = request;
+  return request;
+}
+
+async function fetchRows(): Promise<ReadonlyArray<TagGroupRow>> {
+  const rows = TagGroupRowsSchema.parse(
+    await window.pond.query("tagGroups.list", {}),
+  );
+  const normalised = rows.filter((r): r is TagGroupRow => r !== null);
+  setRows(normalised);
+  if (dirtyWhileLoading) {
+    dirtyWhileLoading = false;
+    scheduleRefetch();
+  }
+  return tagGroupsStore.state.rows;
 }
 
 let refetchScheduled = false;
@@ -91,11 +102,15 @@ function ensureSubscribed(): void {
   subscribed = true;
   window.pond.onSyncAction((event) => {
     if (event.modelName === "tag_group_member") {
-      scheduleRefetch();
+      if (inflight) dirtyWhileLoading = true;
+      else scheduleRefetch();
       return;
     }
     if (event.modelName !== "tag_group") return;
-    if (!tagGroupsStore.state.loaded) return;
+    if (!tagGroupsStore.state.loaded) {
+      if (inflight) dirtyWhileLoading = true;
+      return;
+    }
 
     const cache = tagGroupsStore.state.rows;
 
@@ -138,7 +153,10 @@ function ensureSubscribed(): void {
 export function useTagGroups(): ReadonlyArray<TagGroupRow> {
   useEffect(() => {
     ensureSubscribed();
-    void load();
+    void load().catch((cause: unknown) => {
+      // oxlint-disable-next-line no-console -- nothing to tell the person: the next view that shows tags loads them again
+      console.warn("[pond tags] loading tag groups failed", cause);
+    });
   }, []);
   return useSelector(tagGroupsStore, (s) => s.rows);
 }

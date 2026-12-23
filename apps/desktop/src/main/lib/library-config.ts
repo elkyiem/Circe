@@ -28,7 +28,7 @@ export interface BundleJsonRead {
   data: JsonValue;
 }
 
-export function writeBundleJson<T>(file: string, data: T): void {
+export function writeBundleJson<T>(file: string, data: T): string {
   const body: BundleEnvelope<T> = {
     schemaVersion: BUNDLE_JSON_SCHEMA,
     updatedAt: Date.now(),
@@ -36,8 +36,10 @@ export function writeBundleJson<T>(file: string, data: T): void {
   };
   mkdirSync(dirname(file), { recursive: true });
   const tmp = join(dirname(file), `.${basename(file)}.tmp`);
-  writeFileSync(tmp, JSON.stringify(body, null, 2));
+  const text = JSON.stringify(body, null, 2);
+  writeFileSync(tmp, text);
   renameSyncWithRetry(tmp, file);
+  return text;
 }
 
 export async function writeBundleJsonAsync<T>(
@@ -68,7 +70,7 @@ export async function readBundleJsonAsync(
     }
     throw error;
   }
-  return parseContents(contents);
+  return parseBundleJson(contents);
 }
 
 export function readBundleJson(
@@ -105,10 +107,10 @@ function parseEnvelope(file: string): BundleJsonRead | null {
     return null;
   }
   const contents = readFileSync(file, "utf8");
-  return parseContents(contents);
+  return parseBundleJson(contents);
 }
 
-function parseContents(contents: string): BundleJsonRead | null {
+export function parseBundleJson(contents: string): BundleJsonRead | null {
   try {
     const parsed = EnvelopeSchema.safeParse(JSON.parse(contents));
     if (!parsed.success) {
@@ -123,14 +125,23 @@ function parseContents(contents: string): BundleJsonRead | null {
   }
 }
 
+export function readBundleBackup(
+  file: string,
+  backupDir: string,
+  accept?: (read: BundleJsonRead) => boolean,
+): BundleJsonRead | null {
+  return recoverFromBackups(file, backupDir, accept);
+}
+
 function recoverFromBackups(
   file: string,
   backupDir: string,
+  accept?: (read: BundleJsonRead) => boolean,
 ): BundleJsonRead | null {
   const name = basename(file);
   for (const dir of listBackupDirsNewestFirst(backupDir)) {
     const candidate = parseEnvelope(join(backupDir, dir, name));
-    if (candidate) {
+    if (candidate && (!accept || accept(candidate))) {
       return candidate;
     }
   }
@@ -178,40 +189,4 @@ export function rotateBundleBackups(
       log.warn("[pond bundle] backup prune failed", dir, error);
     }
   }
-}
-
-interface DebouncedTask {
-  schedule(): void;
-  flush(): Promise<void>;
-}
-
-export function createDebouncedTask(
-  fn: () => Promise<void>,
-  waitMs = 1000,
-): DebouncedTask {
-  let timer: NodeJS.Timeout | null = null;
-
-  const run = async (): Promise<void> => {
-    try {
-      await fn();
-    } catch (error) {
-      log.warn("[pond bundle] debounced task failed", error);
-    }
-  };
-
-  return {
-    schedule() {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        void run();
-      }, waitMs);
-    },
-    async flush() {
-      if (!timer) return;
-      clearTimeout(timer);
-      timer = null;
-      await run();
-    },
-  };
 }

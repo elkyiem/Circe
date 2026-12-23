@@ -151,7 +151,7 @@ exports.circeOcrCases = [
       "settings.setPrefs",
       "saves.importFiles",
       "saves.get",
-      "saves.documentExcerpt",
+      "saves.embeddingInput",
       "saves.searchFts",
       "saves.bulkEdit",
     ],
@@ -173,7 +173,7 @@ exports.circeOcrCases = [
         const reason = skipReason();
         if (reason) {
           // Without the helper the scan keeps today's behaviour: no text, nothing found.
-          const pending = await query("saves.documentExcerpt", { id: ids[0] });
+          const pending = await query("saves.embeddingInput", { id: ids[0] });
           assert.equal(pending.id, ids[0]);
           const searched = await query("saves.searchFts", { q: word });
           assert.ok(Array.isArray(searched.ids));
@@ -187,7 +187,7 @@ exports.circeOcrCases = [
 
         // The scan has no text layer; Apple Vision's text lands in the document text.
         const excerpt = await eventually(
-          () => query("saves.documentExcerpt", { id: ids[0] }),
+          () => query("saves.embeddingInput", { id: ids[0] }),
           (value) => (value.text?.includes(word) ? value : null),
           "scanned PDF text recognised",
           OCR_TIMEOUT_MS,

@@ -218,6 +218,8 @@ export const saves = sqliteTable(
       .default(false),
     embedding: text("embedding", { mode: "json" }).$type<Array<number>>(),
     embeddingModel: text("embedding_model"),
+    /** Fingerprint of the text the stored vector was built from; null when it was never recorded or the text changed since. */
+    embeddingInput: text("embedding_input"),
     caption: text("caption"),
     captionModel: text("caption_model"),
     ocrText: text("ocr_text"),
@@ -583,6 +585,8 @@ export const SYNC_MODELS = [
   "folder",
   "save_folder",
   "settings",
+  /** An Excerpt file changed. Main sends these only to tell windows to read again; they're never stored. */
+  "excerpt",
 ] as const;
 export type SyncModel = (typeof SYNC_MODELS)[number];
 

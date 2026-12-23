@@ -35,10 +35,11 @@ import { extractFontMetadata, metadataFromOpenType } from "./font-metadata";
 import { extractImageKeywords, extractImageMetadata } from "./image-metadata";
 import type { ImageMetadata } from "./image-metadata";
 import { newSaveInbox } from "./inbox";
+import { runLibraryTransfer } from "./library-transfers";
 import { extractMediaMetadata } from "./media-metadata";
 import { persistSave } from "./persist-save";
 import type { WriteFileArgs } from "./pipeline/workers/apply";
-import { noteNewSaves } from "./rules/intake";
+import { prepareArrivals } from "./rules/intake";
 import { ensureSaveThumbnail } from "./save-thumbnail";
 import { libraryMediaMetadata } from "./storage/library-media-storage";
 import { normalizeTagList, prepareTagRegistryUpdates } from "./tags";
@@ -216,12 +217,20 @@ export function keepNote(note: string | null | undefined): string | null {
 export async function createManualSave(
   input: ManualSaveInput,
 ): Promise<ManualSaveResult> {
-  return withMutationScope(() => importManualSave(input));
+  /** Counted as a transfer, so a Library switch waits for the thumbnail too. */
+  return runLibraryTransfer(async () => {
+    const { result, stored } = await withMutationScope(() =>
+      importManualSave(input),
+    );
+    /** Drawing takes far longer than saving, so it lets go of the write lock first. */
+    if (stored) await ensureSaveThumbnail(stored.id, stored);
+    return result;
+  });
 }
 
 async function importManualSave(
   input: ManualSaveInput,
-): Promise<ManualSaveResult> {
+): Promise<{ result: ManualSaveResult; stored?: Save }> {
   const db = await getDb();
   let id = ulid();
   let recovering = false;
@@ -249,10 +258,12 @@ async function importManualSave(
         ))
       ) {
         return {
-          ok: true,
-          id: existing.id,
-          skipped: true,
-          trashed: existing.deletedAt !== null,
+          result: {
+            ok: true,
+            id: existing.id,
+            skipped: true,
+            trashed: existing.deletedAt !== null,
+          },
         };
       }
       id = existing.id;
@@ -275,7 +286,7 @@ async function importManualSave(
   ]);
 
   if (requestedFileCount > 0 && readable.length === 0) {
-    return { ok: false, error: "no_readable_files", failedFiles };
+    return { result: { ok: false, error: "no_readable_files", failedFiles } };
   }
 
   const first = readable[0];
@@ -324,7 +335,9 @@ async function importManualSave(
       readable.map((item) => item.format),
     ),
   });
-  if (!classified.ok) return { ok: false, error: classified.error };
+  if (!classified.ok) {
+    return { result: { ok: false, error: classified.error } };
+  }
 
   const { isTextSave, mediaType } = classified;
 
@@ -381,7 +394,7 @@ async function importManualSave(
   }
   const registry = await prepareTagRegistryUpdates(tags);
   if (!recovering) {
-    await noteNewSaves([
+    const recordArrivals = await prepareArrivals([
       {
         saveId: id,
         source,
@@ -389,20 +402,24 @@ async function importManualSave(
         ownerId: input.accountId ?? null,
       },
     ]);
-    await executeBatch([
-      ...registry,
-      {
-        kind: "create",
-        model: "save",
-        id,
-        data: insertValues,
-        meta: { actor: "user", actorReason: "manual:create" },
-      },
-    ]);
+    await executeBatch(
+      [
+        ...registry,
+        {
+          kind: "create",
+          model: "save",
+          id,
+          data: insertValues,
+          meta: { actor: "user", actorReason: "manual:create" },
+        },
+      ],
+      { alongside: (sqlite) => recordArrivals(sqlite, [id]) },
+    );
   } else if (registry.length) {
     await executeBatch(registry);
   }
 
+  let stored: Save | undefined;
   if (storesFiles) {
     const newFiles: Array<WriteFileArgs> = readable.map((item) => {
       const kind = storageKindForImport(item.format);
@@ -461,7 +478,7 @@ async function importManualSave(
         { status: "failed", ingestCompletedAt: null },
         { actorReason: "manual:import-incomplete" },
       );
-      return { ok: false, error: "incomplete_import" };
+      return { result: { ok: false, error: "incomplete_import" } };
     }
     const font = readable.find((item) => item.format.mediaType === "font");
     if (font) {
@@ -498,13 +515,13 @@ async function importManualSave(
         await persistSave(id, patch, { actorReason: "manual:font-family" });
       }
     }
-    await ensureSaveThumbnail(id, completed);
+    stored = completed;
   } else {
     const finalRow = (await db.select().from(saves).where(eq(saves.id, id)))[0];
     if (finalRow) await writeSaveInfo(finalRow);
   }
 
-  return { ok: true, id, failedFiles };
+  return { result: { ok: true, id, failedFiles }, stored };
 }
 
 export async function inspectImportPaths(

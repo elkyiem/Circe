@@ -74,7 +74,7 @@ env -u ELECTRON_RUN_AS_NODE pnpm --filter @pond/desktop exec electron scripts/sm
 This uses a temporary Library, verifies idle worker replacement without a model
 download, and decodes bounded synthetic audio through the actual owner preload.
 
-Use Node 24 (`.nvmrc`) and pnpm 11.27.0 (`packageManager`). For this machine:
+Use Node 24 (`.nvmrc`) and pnpm 12.29.0 (`packageManager`). For this machine:
 
 ```sh
 cd /Users/elkyiem/Documents/GitHub/Circé

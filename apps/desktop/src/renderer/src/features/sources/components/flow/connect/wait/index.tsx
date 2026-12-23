@@ -1,6 +1,7 @@
 import { IconCircleCheck } from "@pond/icons";
 import { connectsByHandle } from "@pond/schema/sources";
 import { Button, Dialog } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import { useEffect, useState } from "react";
 import { HandleForm } from "@/features/sources/components/flow/connect/handle";
 import { ConnectionVisual } from "@/features/sources/components/flow/connection-visual";
@@ -24,6 +25,8 @@ import { BrowserExtensionDialog } from "@/shared/components/browser-extension-di
 import { isBrowserRuntime } from "@/shared/lib/platform";
 import { findArrivedAccount } from "./arrival";
 import styles from "./styles.module.css";
+
+const t = messages("sources");
 
 export function ConnectWaitSection() {
   const source = useConnectSource();
@@ -60,12 +63,12 @@ export function ConnectWaitSection() {
       >
         <h2 className={styles.title}>
           {step === "connected"
-            ? `${label} is connected`
+            ? t("connectDoneHeading", { source: label })
             : step === "unavailable"
-              ? `Couldn't connect ${label}`
+              ? t("connectFailedHeading", { source: label })
               : step === "signed_out"
-                ? `Signed out of ${label}`
-                : `Connect ${label} to Pond`}
+                ? t("connectSignedOutHeading", { source: label })
+                : t("connectHeading", { source: label })}
         </h2>
         {askHandle ? (
           <HandleForm label={label} notFound={problem === "not_found"} />
@@ -73,23 +76,23 @@ export function ConnectWaitSection() {
           <p className={styles.description}>
             {choosing ? (
               <>
-                Next, choose what Pond imports.
+                {t("connectChooseImportMessage")}
                 <br />
-                Nothing syncs until you start the import.
+                {t("connectNothingSyncsMessage")}
               </>
             ) : next ? (
               <>
-                Pond is syncing your saved posts now.
+                {t("connectSyncingMessage")}
                 <br />
-                New saves keep arriving in your library.
+                {t("connectNewSavesMessage")}
               </>
             ) : step === "unavailable" ? (
               isBrowserRuntime() && mode === "extension" ? (
                 "Pair the Circé extension using Connection in its panel, then try again. No Source session has been connected."
               ) : byHandle ? (
-                `Pond couldn't reach ${label}. Check your connection and try again.`
+                t("connectUnreachableMessage", { source: label })
               ) : (
-                "Pond couldn't open the sign-in page. Try again."
+                t("connectSignInPageFailedMessage")
               )
             ) : step === "signed_out" ? (
               isBrowserRuntime() ? (
@@ -100,10 +103,9 @@ export function ConnectWaitSection() {
                 )
               ) : (
                 <>
-                  Pond&apos;s extension found a browser profile signed out of{" "}
-                  {label}.
+                  {t("connectSignedOutMessage", { source: label })}
                   <br />
-                  Sign in there, or add the extension to the profile you use.
+                  {t("connectSignedOutHint")}
                 </>
               )
             ) : (
@@ -112,9 +114,9 @@ export function ConnectWaitSection() {
                   ? mode === "extension"
                     ? `The Circé extension is connecting ${label} from your browser. Sign in there if needed.`
                     : `Sign in to ${label} in the isolated window on the host computer.`
-                  : `Sign in to ${label} in your browser.`}
+                  : t("connectSignInMessage", { source: label })}
                 <br />
-                Pond will finish the connection here.
+                {t("connectFinishMessage")}
               </>
             )}
           </p>
@@ -132,15 +134,15 @@ export function ConnectWaitSection() {
 const RESPONSIBLE_USE_URL = "https://pond.raphaelsalaja.com/responsible-use";
 
 const SESSION_PROMISES = [
-  "Keep your session on this device",
-  "Read your saved posts",
-  "Add new saves to your library",
+  t("connectKeepSessionPromise"),
+  t("connectReadSavedPromise"),
+  t("connectAddSavesPromise"),
 ];
 
 const HANDLE_PROMISES = [
-  "Read only what's public",
-  "Read your liked posts",
-  "Add new likes to your library",
+  t("connectReadPublicPromise"),
+  t("connectReadLikedPromise"),
+  t("connectAddLikesPromise"),
 ];
 
 function ConnectPromises({
@@ -155,7 +157,7 @@ function ConnectPromises({
   return (
     <>
       <div className={styles.details}>
-        <p className={styles.heading}>Pond will</p>
+        <p className={styles.heading}>{t("connectPromisesHeading")}</p>
         <ul className={styles.checklist}>
           {(byHandle ? HANDLE_PROMISES : SESSION_PROMISES).map((promise) => (
             <li key={promise}>
@@ -173,14 +175,13 @@ function ConnectPromises({
         <>
           {byHandle ? null : <ExtensionNote />}
           <p className={styles.note}>
-            You&apos;re responsible for following {label}&apos;s terms while
-            Pond syncs your account.{" "}
+            {t("connectTermsNote", { source: label })}{" "}
             <Button
               variant="link"
               size="xs"
               onClick={() => void window.pond.openExternal(RESPONSIBLE_USE_URL)}
             >
-              Responsible Use
+              {t("responsibleUseLabel")}
             </Button>
           </p>
         </>
@@ -242,11 +243,9 @@ function ExtensionNote() {
   }
   return (
     <p className={styles.note} data-state={silent ? "silent" : undefined}>
-      {silent
-        ? "Pond hasn't heard from its extension yet. Open the extension in the browser you sign in with to check that it can reach Pond."
-        : "Pond gets your session through its browser extension. Install it in the browser you sign in with."}{" "}
+      {silent ? t("extensionSilentNote") : t("extensionNote")}{" "}
       <Button variant="link" size="xs" onClick={() => setOpen(true)}>
-        Get Extension
+        {t("getExtensionLabel")}
       </Button>
       <BrowserExtensionDialog open={open} onOpenChange={setOpen} />
     </p>
@@ -266,7 +265,7 @@ export function ConnectActions() {
           openSources({ type: "inspect-account", id: account.id });
         }}
       >
-        Continue
+        {t("continueLabel")}
       </Dialog.Confirm>
     );
   }
@@ -275,11 +274,11 @@ export function ConnectActions() {
       <Dialog.Cancel />
       {problem === "unavailable" ? (
         <Dialog.Confirm onClick={() => connectFlow.retry()}>
-          Try Again
+          {t("tryAgainLabel")}
         </Dialog.Confirm>
       ) : problem === "signed_out" ? (
         <Dialog.Confirm onClick={() => connectFlow.retry()}>
-          Open Sign-In Page
+          {t("openSignInPageLabel")}
         </Dialog.Confirm>
       ) : null}
     </>

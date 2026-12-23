@@ -4,6 +4,7 @@ import { app, ipcMain, shell } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
 import { IPC } from "../../../shared/constants";
+import { getLocale } from "../../../shared/i18n";
 import {
   executeBatch,
   executeTransaction,
@@ -22,7 +23,9 @@ import {
 } from "../../core/undo";
 import { hasUserTitle } from "../../core/user-metadata";
 import { openSavedFile } from "../../lib/open-saved-file";
+import { getMainWindow } from "../../window";
 import { resolveSaveFilePath, safeHandle } from "../helpers";
+import { takeArrival } from "../queries/library-location-runtime";
 import { assertRendererTransactions } from "../renderer-transactions";
 
 const UndoStepIdSchema = z.string().min(1).max(64);
@@ -34,6 +37,13 @@ export function registerAppHandlers(): void {
     } catch {
       event.returnValue = "unbound";
     }
+  });
+  ipcMain.on(IPC.interfaceLocale, (event) => {
+    event.returnValue = getLocale();
+  });
+  ipcMain.on(IPC.libraryArrival, (event) => {
+    event.returnValue =
+      event.sender === getMainWindow()?.webContents ? takeArrival() : null;
   });
   safeHandle(IPC.appInfo, () => {
     let username = "Pond";

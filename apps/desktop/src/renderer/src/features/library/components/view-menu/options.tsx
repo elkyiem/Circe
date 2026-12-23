@@ -4,15 +4,18 @@ import {
   IconGridLayoutCols,
   IconGridLayoutRows,
 } from "@pond/icons";
+import { messages } from "@shared/i18n";
 import type { ReactNode } from "react";
+import type { SortKey } from "@/features/library/hooks/use-view";
 import type { LayoutValue } from "@/features/library/lib/view-prefs";
 import type { ItemInfoField } from "@/features/saves";
-import { SORT_OPTIONS } from "./sort";
+
+const t = messages("libraryMenus");
 
 export type CardDetail = "name" | "info" | "extension" | "source" | "count";
 export type Quality = "fast" | "balanced" | "quality";
 export type Fit = "fit" | "fill";
-interface Option<Value extends string> {
+export interface Option<Value extends string> {
   value: Value;
   label: string;
 }
@@ -20,48 +23,82 @@ interface Option<Value extends string> {
 export const LAYOUTS: Array<Option<LayoutValue> & { icon: ReactNode }> = [
   {
     value: "waterfall",
-    label: "Waterfall",
+    label: t("viewLayoutWaterfallLabel"),
     icon: <IconGridLayoutCols size={16} />,
   },
-  { value: "grid", label: "Grid", icon: <IconGrid size={16} /> },
+  {
+    value: "grid",
+    label: t("viewLayoutGridLabel"),
+    icon: <IconGrid size={16} />,
+  },
   {
     value: "justified",
-    label: "Justified",
+    label: t("viewLayoutJustifiedLabel"),
     icon: <IconGridLayoutRows size={16} />,
   },
-  { value: "list", label: "List", icon: <IconBulletList size={16} /> },
+  {
+    value: "list",
+    label: t("viewLayoutListLabel"),
+    icon: <IconBulletList size={16} />,
+  },
 ];
 
 export const DETAILS: Array<Option<CardDetail>> = [
-  { value: "name", label: "Name" },
-  { value: "info", label: "Item Info" },
-  { value: "extension", label: "Extension" },
-  { value: "source", label: "Source" },
-  { value: "count", label: "File Count" },
+  { value: "name", label: t("viewDetailNameLabel") },
+  { value: "info", label: t("viewDetailInfoLabel") },
+  { value: "extension", label: t("viewDetailExtensionLabel") },
+  { value: "source", label: t("viewDetailSourceLabel") },
+  { value: "count", label: t("viewDetailFileCountLabel") },
 ];
 
 export const INFO_FIELDS: Array<Option<ItemInfoField>> = [
-  { value: "dimensions", label: "Dimensions" },
-  { value: "fileSize", label: "File Size" },
-  { value: "tags", label: "Tags" },
-  { value: "rating", label: "Rating" },
-  { value: "modified", label: "Date Modified" },
-  { value: "created", label: "Date Created" },
-  { value: "published", label: "Date Published" },
+  { value: "dimensions", label: t("viewInfoDimensionsLabel") },
+  { value: "fileSize", label: t("viewInfoFileSizeLabel") },
+  { value: "tags", label: t("viewInfoTagsLabel") },
+  { value: "rating", label: t("viewInfoRatingLabel") },
+  { value: "modified", label: t("viewInfoModifiedLabel") },
+  { value: "created", label: t("viewInfoCreatedLabel") },
+  { value: "published", label: t("viewInfoPublishedLabel") },
 ];
 
 export const QUALITIES: Array<Option<Quality>> = [
-  { value: "fast", label: "Speed" },
-  { value: "balanced", label: "Balanced" },
-  { value: "quality", label: "Quality" },
+  { value: "fast", label: t("viewQualitySpeedLabel") },
+  { value: "balanced", label: t("viewQualityBalancedLabel") },
+  { value: "quality", label: t("viewQualityQualityLabel") },
 ];
 
 export const FITS: Array<Option<Fit>> = [
-  { value: "fit", label: "Fit" },
-  { value: "fill", label: "Fill" },
+  { value: "fit", label: t("viewFitFitLabel") },
+  { value: "fill", label: t("viewFitFillLabel") },
 ];
 
-export const SORTS = SORT_OPTIONS;
+export const SORTS: Array<Option<SortKey>> = [
+  { value: "random", label: t("viewSortRandomLabel") },
+  { value: "savedAt", label: t("viewSortSavedLabel") },
+  { value: "createdAt", label: t("viewSortAddedLabel") },
+  { value: "editedAt", label: t("viewSortEditedLabel") },
+  { value: "publishedAt", label: t("viewSortPublishedLabel") },
+  { value: "title", label: t("viewSortTitleLabel") },
+  { value: "type", label: t("viewSortTypeLabel") },
+  { value: "creator", label: t("viewSortCreatorLabel") },
+  { value: "source", label: t("viewSortSourceLabel") },
+  { value: "tagName", label: t("viewSortFirstTagLabel") },
+  { value: "tagCount", label: t("viewSortTagCountLabel") },
+  { value: "rating", label: t("viewSortRatingLabel") },
+  { value: "duration", label: t("viewSortDurationLabel") },
+  { value: "width", label: t("viewSortWidthLabel") },
+  { value: "height", label: t("viewSortHeightLabel") },
+  { value: "dimensions", label: t("viewSortDimensionsLabel") },
+  { value: "aspectRatio", label: t("viewSortAspectRatioLabel") },
+  { value: "fileSize", label: t("viewSortSizeLabel") },
+  { value: "fileCount", label: t("viewSortCountLabel") },
+];
+
+/** Only a Folder has an order of its own to keep. */
+export const FOLDER_SORTS: Array<Option<SortKey>> = [
+  { value: "manual", label: t("viewSortCustomLabel") },
+  ...SORTS,
+];
 
 export const SIZE_MIN = 80;
 export const SIZE_MAX = 360;
@@ -89,7 +126,7 @@ const BARE = {
 export const PRESETS: Array<Preset> = [
   {
     value: "calm",
-    label: "Calm",
+    label: t("viewPresetCalmLabel"),
     layout: "grid",
     size: 200,
     gap: 24,
@@ -99,7 +136,7 @@ export const PRESETS: Array<Preset> = [
   },
   {
     value: "moodboard",
-    label: "Moodboard",
+    label: t("viewPresetMoodboardLabel"),
     layout: "waterfall",
     size: 220,
     gap: 12,
@@ -109,7 +146,7 @@ export const PRESETS: Array<Preset> = [
   },
   {
     value: "gallery",
-    label: "Gallery",
+    label: t("viewPresetGalleryLabel"),
     layout: "justified",
     size: 240,
     gap: 4,
@@ -119,7 +156,7 @@ export const PRESETS: Array<Preset> = [
   },
   {
     value: "dense",
-    label: "Dense",
+    label: t("viewPresetDenseLabel"),
     layout: "grid",
     size: 110,
     gap: 6,
@@ -129,7 +166,7 @@ export const PRESETS: Array<Preset> = [
   },
   {
     value: "catalog",
-    label: "Catalog",
+    label: t("viewPresetCatalogLabel"),
     layout: "grid",
     size: 180,
     gap: 16,
@@ -140,7 +177,7 @@ export const PRESETS: Array<Preset> = [
   },
   {
     value: "inventory",
-    label: "Inventory",
+    label: t("viewPresetInventoryLabel"),
     layout: "list",
     rounding: 4,
     fit: "fit",

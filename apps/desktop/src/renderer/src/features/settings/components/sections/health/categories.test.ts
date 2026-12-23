@@ -107,6 +107,7 @@ const MISSING_VIDEOS = [
     error: "fetch-video-ytdlp: no video produced for video-stopped",
     attempts: 5,
     maxAttempts: 5,
+    cause: "interrupted" as const,
   },
 ];
 
@@ -269,6 +270,21 @@ describe("Library Health categories", () => {
         downloads: [
           download("running", { progress: 0.5 }),
           download("waiting"),
+          {
+            ...download("waiting", { id: "paused" }),
+            gate: {
+              source: "web",
+              state: "paused",
+              reason: "manual",
+              retryAt: null,
+              remainingHourly: 10,
+              remainingDaily: 10,
+              maxPerHour: 40,
+              maxPerDay: 600,
+              waiting: 0,
+              recoveryProbe: false,
+            },
+          },
           download("retrying", { attempts: 2, nextRunAt: 50 }),
           download("parked", {
             id: "auth",
@@ -305,6 +321,7 @@ describe("Library Health categories", () => {
     ).toEqual([
       ["download:row-running", "processing", "wait"],
       ["download:row-waiting", "pending", "wait"],
+      ["download:paused", "blocked", "user"],
       ["download:row-retrying", "failed", "wait"],
       ["download:auth", "blocked", "user"],
       ["download:budget", "deferred", "wait"],
@@ -321,10 +338,10 @@ describe("Library Health categories", () => {
         ?.nextAttemptAt,
     ).toBe(50);
     expect(downloads.status).toBe("terminal");
-    expect(downloads).toMatchObject({ attention: 4, progress: 3 });
+    expect(downloads).toMatchObject({ attention: 5, progress: 3 });
   });
 
-  it("lists a stopped video download as a downloadable terminal row", () => {
+  it("lists a stopped video download as a retryable failed row", () => {
     const downloads = category(
       buildHealthCategories(
         input({
@@ -342,16 +359,77 @@ describe("Library Health categories", () => {
     expect(downloads.entries).toHaveLength(1);
     expect(downloads.entries[0]).toMatchObject({
       saveId: "video-stopped",
-      status: "terminal",
+      status: "failed",
       resolution: "download",
       summary: "No video produced",
       found: "No video file.",
       attempts: { count: 5, max: 5 },
     });
     expect(downloads).toMatchObject({
-      status: "terminal",
+      status: "failed",
       attention: 1,
       progress: 0,
+    });
+  });
+
+  it("lists a video an earlier size limit skipped as ready to download", () => {
+    const downloads = category(
+      buildHealthCategories(
+        input({
+          overview: {
+            check: CHECK,
+            job: null,
+            media: MEDIA,
+            missingVideos: [
+              {
+                ...MISSING_VIDEOS[0]!,
+                saveId: "video-big",
+                error:
+                  "OversizedVideoError: fetch-video-ytdlp: video is over the 100 MB size limit for video-big",
+                cause: "oversized" as const,
+              },
+            ],
+            missingMedia: [],
+          },
+        }),
+      ),
+      "downloads",
+    );
+    expect(downloads.entries[0]).toMatchObject({
+      saveId: "video-big",
+      status: "blocked",
+      resolution: "download",
+      summary: "Skipped by an earlier size limit",
+    });
+  });
+
+  it("points a video that can't download at all at Refresh", () => {
+    const downloads = category(
+      buildHealthCategories(
+        input({
+          overview: {
+            check: CHECK,
+            job: null,
+            media: MEDIA,
+            missingVideos: [
+              {
+                ...MISSING_VIDEOS[0]!,
+                saveId: "video-gone",
+                error:
+                  "TerminalError: fetch-video-ytdlp: no video link in the capture for video-gone",
+                cause: "terminal" as const,
+              },
+            ],
+            missingMedia: [],
+          },
+        }),
+      ),
+      "downloads",
+    );
+    expect(downloads.entries[0]).toMatchObject({
+      saveId: "video-gone",
+      status: "terminal",
+      resolution: "refresh",
     });
   });
 

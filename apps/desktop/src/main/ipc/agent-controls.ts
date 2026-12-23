@@ -30,9 +30,9 @@ import {
   startRefreshBackfill,
 } from "../core/refresh/backfill";
 import {
-  cancelSync,
   getAccountSync,
   isSyncing,
+  stopSync,
   syncAccount,
   syncAllSources,
 } from "../core/sync";
@@ -254,7 +254,7 @@ export const agentControlOperations: Array<PondOperation> = [
     accountInput,
     async ({ accountId }) => {
       const running = isSyncing(accountId);
-      cancelSync(accountId);
+      await stopSync(accountId);
       return { cancelled: running };
     },
   ),
@@ -264,8 +264,8 @@ export const agentControlOperations: Array<PondOperation> = [
     "review",
     pausedInput,
     async ({ paused }) => {
-      if (paused) pauseAll();
-      else resumeAll();
+      if (paused) await pauseAll();
+      else await resumeAll();
       return { paused: isAllPaused() };
     },
   ),
@@ -275,7 +275,7 @@ export const agentControlOperations: Array<PondOperation> = [
     "review",
     sourceInput,
     async ({ source }) => {
-      resumeSource(source);
+      await resumeSource(source);
       return { ok: true };
     },
   ),

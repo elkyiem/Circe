@@ -48,7 +48,6 @@ apps/extension/.output
 apps/extension/.output-iris
 apps/extension/.output-circe
 apps/extension/.wxt
-apps/raycast/raycast-env.d.ts
 # vercel
 .vercel
 
@@ -86,6 +85,7 @@ packages/render/target/
 apps/desktop/vendor/
 apps/desktop/resources/bin/pond-icon-style
 apps/desktop/resources/bin/pond-haptics
+apps/desktop/resources/bin/pond-note-lock
 apps/desktop/resources/bin/pond-default-app
 apps/desktop/resources/DockTile/
 

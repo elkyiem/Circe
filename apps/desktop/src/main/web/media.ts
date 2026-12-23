@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { EXCERPT_FILES_HOST } from "../../shared/constants";
 import { readSave } from "../core/pipeline/workers/apply";
 import { isPathInside } from "../lib/path-identity";
 import { saveDir, saveFile } from "../paths";
@@ -22,13 +23,17 @@ export async function indexedMediaPath(
   }
 }
 
-/** Only indexed media of this Save is reachable; metadata and host paths are excluded. */
+/** Only indexed media of this Save, or an Excerpt's own snapshot images, is reachable; metadata and host paths are excluded. */
 export async function serveWebMedia(
   request: Request,
   saveId: string,
   filename: string,
 ): Promise<Response> {
-  if (!(await indexedMediaPath(saveId, filename))) {
+  /** The `pond://` handler admits only snapshot image names in the excerpts folder. */
+  if (
+    saveId !== EXCERPT_FILES_HOST &&
+    !(await indexedMediaPath(saveId, filename))
+  ) {
     return new Response(null, { status: 404 });
   }
   try {

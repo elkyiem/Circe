@@ -10,6 +10,7 @@ import {
   IconText,
 } from "@pond/icons";
 import type { MenuItemSpec } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import { isThumbnailKind } from "@shared/save-file-names";
 import {
   copyableImageIndex,
@@ -36,6 +37,8 @@ import { copyPondLinks } from "./links";
 import { glyph, notifyCopy, submenuHidden } from "./shared";
 import type { SaveMenuContext } from "./types";
 
+const t = messages("saveMenu");
+
 export function buildCopyItems({
   save,
   ids,
@@ -49,19 +52,19 @@ export function buildCopyItems({
 }: SaveMenuContext): Array<MenuItemSpec> {
   const more: Array<MenuItemSpec> = [
     {
-      label: "Copy Thumbnail",
+      label: t("copyThumbnailLabel"),
       icon: glyph(IconImage),
       hidden: batch || !save.files.some((file) => isThumbnailKind(file.kind)),
       onClick: () => void copyThumbnail(save),
     },
     {
-      label: "Copy as Base64",
+      label: t("copyAsBase64Label"),
       icon: glyph(IconBinary),
       hidden: batch || !hasFiles,
       onClick: () => void copyBase64(save, fileIndex),
     },
     {
-      label: "Copy Pond Link",
+      label: t("copyPondLinkLabel"),
       icon: glyph(IconLink2),
       onClick: () => copyPondLinks(ids),
     },
@@ -69,7 +72,7 @@ export function buildCopyItems({
 
   return [
     {
-      label: "Copy Name",
+      label: t("copyNameLabel"),
       icon: glyph(IconText),
       onClick: () => {
         if (batch) void copyNamesForSelection(ids).then(notifyCopy);
@@ -92,7 +95,7 @@ export function buildCopyItems({
       },
     },
     {
-      label: "Copy URL",
+      label: t("copyUrlLabel"),
       icon: glyph(IconGlobe),
       hidden: !hasSourceUrl,
       shortcut: shortcutGlyphs("save.copy-url"),
@@ -106,7 +109,7 @@ export function buildCopyItems({
       },
     },
     {
-      label: "Copy Prompt",
+      label: t("copyPromptLabel"),
       icon: glyph(IconChatBubble),
       keywords: "agent ai chat context markdown",
       hidden: allTrashed,
@@ -116,16 +119,18 @@ export function buildCopyItems({
           .then((result) =>
             notify({
               id: "copy-prompt",
-              title: result.ok ? "Prompt copied" : "Couldn't copy prompt",
+              title: result.ok
+                ? t("promptCopiedMessage")
+                : t("copyPromptFailedMessage"),
             }),
           )
           .catch(() =>
-            notify({ id: "copy-prompt", title: "Couldn't copy prompt" }),
+            notify({ id: "copy-prompt", title: t("copyPromptFailedMessage") }),
           );
       },
     },
     {
-      label: isBrowserRuntime() ? "Copy Media Link" : "Copy File Path",
+      label: isBrowserRuntime() ? "Copy Media Link" : t("copyFilePathLabel"),
       icon: glyph(IconPath),
       hidden: !hasFiles,
       onClick: () => {
@@ -138,13 +143,13 @@ export function buildCopyItems({
     },
     {
       type: "submenu",
-      label: "Copy Options",
+      label: t("copyOptionsLabel"),
       icon: glyph(IconCopy),
       hidden: submenuHidden(more),
       items: more,
     },
     {
-      label: "Copy Tags",
+      label: t("copyTagsLabel"),
       icon: glyph(IconTag),
       hidden: !hasTags,
       shortcut: shortcutGlyphs("save.copy-tags"),

@@ -1,24 +1,23 @@
 import { DOWNLOAD_SOURCE_IDS } from "@pond/schema/sources";
 import type { SectionConfig } from "@/features/settings/components/engine";
 import { appearanceSection } from "@/features/settings/lib/config-appearance";
-import { backupsSection } from "@/features/settings/lib/config-backups";
+import { canvasSection } from "@/features/settings/lib/config-canvas";
+import { downloadsSection } from "@/features/settings/lib/config-downloads";
 import { extensionSection } from "@/features/settings/lib/config-extension";
 import { generalSection } from "@/features/settings/lib/config-general";
 import {
   ScheduleSection,
   scheduleSection,
-  sourcesSection,
 } from "@/features/settings/lib/config-harvesting";
 import { healthSection } from "@/features/settings/lib/config-health";
-import { imagesSection } from "@/features/settings/lib/config-images";
 import { librarySection } from "@/features/settings/lib/config-library";
+import { librarySyncSection } from "@/features/settings/lib/config-library-sync";
 import { localApiSection } from "@/features/settings/lib/config-local-api";
 import { mcpSection } from "@/features/settings/lib/config-mcp";
 import { processingSection } from "@/features/settings/lib/config-processing";
 import { shareLinksSection } from "@/features/settings/lib/config-share-links";
 import { sourceDownloadsSection } from "@/features/settings/lib/config-source-downloads";
 import { storageSection } from "@/features/settings/lib/config-storage";
-import { videosSection } from "@/features/settings/lib/config-videos";
 import { viewerSection } from "@/features/settings/lib/config-viewer";
 import { sourceSectionId } from "@/features/settings/lib/download-sources";
 import { lazyWithPreload } from "@/shared/lib/lazy-with-preload";
@@ -32,11 +31,6 @@ const RulesSection = lazyWithPreload(() =>
 const AgentSection = lazyWithPreload(() =>
   import("@/features/settings/components/sections/agent").then(
     (m) => m.AgentSection,
-  ),
-);
-const ModelsSection = lazyWithPreload(() =>
-  import("@/features/settings/components/sections/agent/models").then(
-    (m) => m.ModelsSection,
   ),
 );
 const PersonalizationSection = lazyWithPreload(() =>
@@ -54,6 +48,11 @@ const LocalApiSection = lazyWithPreload(() =>
     (m) => m.LocalApiSection,
   ),
 );
+const LibrarySyncSection = lazyWithPreload(() =>
+  import("@/features/settings/components/sections/library-sync").then(
+    (m) => m.LibrarySyncSection,
+  ),
+);
 const ShareLinksSection = lazyWithPreload(() =>
   import("@/features/share-links/section").then((m) => m.ShareLinksSection),
 );
@@ -65,10 +64,10 @@ export const SECTION_PRELOADS = [
   TagsSection.preload,
   RulesSection.preload,
   AgentSection.preload,
-  ModelsSection.preload,
   PersonalizationSection.preload,
   McpSection.preload,
   LocalApiSection.preload,
+  LibrarySyncSection.preload,
   ShareLinksSection.preload,
   ShortcutSettings.preload,
   ScheduleSection.preload,
@@ -77,6 +76,7 @@ export const SECTION_PRELOADS = [
 export const SECTION_CONFIGS = new Map<string, SectionConfig>([
   ["general", generalSection],
   ["viewer", viewerSection],
+  ["canvas", canvasSection],
   ["appearance", appearanceSection],
   ["extension", extensionSection],
   ["local-api", { ...localApiSection, component: LocalApiSection }],
@@ -85,6 +85,8 @@ export const SECTION_CONFIGS = new Map<string, SectionConfig>([
     {
       component: ShortcutSettings,
       title: "Hotkeys",
+      description:
+        "Change the keys for Pond's commands. Changes apply at once.",
       keywords: ["hotkeys", "keys", "commands", "Eagle"],
     },
   ],
@@ -122,7 +124,7 @@ export const SECTION_CONFIGS = new Map<string, SectionConfig>([
       component: AgentSection,
       title: "Providers",
       description:
-        "Connect the AI providers your fish use with your keys or a local host you run.",
+        "Connect the AI providers your fish use, then choose which of their models they can pick.",
       keywords: [
         "ai",
         "agent",
@@ -136,22 +138,9 @@ export const SECTION_CONFIGS = new Map<string, SectionConfig>([
         "integrations",
         "language",
         "vision",
-      ],
-    },
-  ],
-  [
-    "agent-models",
-    {
-      component: ModelsSection,
-      title: "Models",
-      description: "Choose which models your fish can use.",
-      keywords: [
-        "ai",
-        "agent",
-        "intelligence",
+        "models",
         "catalog",
         "visibility",
-        "models",
         "pricing",
         "context",
       ],
@@ -175,15 +164,13 @@ export const SECTION_CONFIGS = new Map<string, SectionConfig>([
     },
   ],
   ["library", librarySection],
+  ["library-sync", { ...librarySyncSection, component: LibrarySyncSection }],
   ["health", healthSection],
   ["storage", storageSection],
-  ["backups", backupsSection],
   ["share-links", { ...shareLinksSection, component: ShareLinksSection }],
   ["processing", processingSection],
   ["schedule", scheduleSection],
-  ["sources", sourcesSection],
-  ["images", imagesSection],
-  ["videos", videosSection],
+  ["downloads", downloadsSection],
   [
     "mcp",
     {

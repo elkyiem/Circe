@@ -6,8 +6,8 @@ import {
   accountImportScope,
   savedSinceStart,
 } from "../../../shared/import-scope";
+import { getDb } from "../../db";
 import { enqueue } from "../pipeline/enqueue";
-import type { EnqueueItem } from "../pipeline/enqueue";
 import {
   dropMissingListKind,
   mergeListKindsOntoExisting,
@@ -16,18 +16,24 @@ import {
   createQueueGeneration,
   releaseQueueGeneration,
 } from "../pipeline/queue-generations";
+import { withKnownEnd } from "../pipeline/source-admission";
 import {
   harvestInstagramLikedList,
   harvestSourceCollections,
   harvestSourceList,
   harvestYoutubeLikedList,
+  isPartitionSignedIn,
   listSourceCollections,
 } from "../refresh/harvest-window";
-import type { ListHarvestResult } from "../refresh/harvest/list-types";
+import type {
+  ListFailure,
+  ListHarvestResult,
+} from "../refresh/harvest/list-types";
 import { harvestSubstackSubscriptions } from "../refresh/harvest/substack/api";
 import { resolveAccountHandle } from "./account-key";
 import { getAccountSync, partitionForAccount } from "./accounts";
 import { fileIntoFolders } from "./collection-folders";
+import { planContinuation, remainNote } from "./continuation";
 import {
   NO_COLLECTION_PASS,
   uncollectedFiling,
@@ -45,12 +51,14 @@ import {
   listHarvestPlan,
   subscriptionCheck,
 } from "./import-scope";
+import { listQueueItem, listRecovery } from "./list-seed";
 import {
   loadAllKnownIds,
   loadSyncBaseline,
   patchAccountSync,
   persistWatermark,
 } from "./sync-baseline";
+import { loadListRecovery } from "./sync-recovery";
 import { emit, listGapNote } from "./sync-status";
 
 /** Caps one subscriptions pass so a busy week of feeds can't flood the library. */
@@ -77,18 +85,51 @@ export const LIST_HARVEST_SOURCES = new Set<Source>([
   "linkedin",
 ]);
 
+/** The sign-in cookie is only ever reported as held or missing, never by value. */
+async function logTurnedAway(
+  source: Source,
+  partition: string,
+  { stage, cause, status }: ListFailure,
+): Promise<void> {
+  const signInCookie = (await isPartitionSignedIn(source, partition))
+    ? "held"
+    : "missing";
+  log.warn(
+    `[pond sync:${source}] list turned away: stage=${stage} cause=${cause} status=${status ?? "none"} sign-in-cookie=${signInCookie}`,
+  );
+}
+
+/** Says what to do about a list that signing in again alone won't bring back; null when signing in is the fix. */
+function turnedAwayNote(
+  source: Source,
+  failure: ListFailure | undefined,
+): string | null {
+  const label = sourceLabel(source);
+  if (failure?.cause === "checkpoint") {
+    return `Confirm your account on ${label}, then sign in again here.`;
+  }
+  if (failure?.cause === "refused") {
+    const status = failure.status ? ` (${failure.status})` : "";
+    return `${label} refused the list${status}. Signing in again may not help.`;
+  }
+  return null;
+}
+
 export async function syncListSource(
   account: ConnectedAccount,
   signal: AbortSignal,
   ev: SyncRunEvent,
   maxItems?: number,
   forceFull = false,
+  continuing = false,
 ): Promise<void> {
   const { source } = account;
   const accountId = account.id;
   const partition = partitionForAccount(accountId);
   const baseline = await loadSyncBaseline(account, forceFull);
   const knownIds = baseline.knownIds;
+  const db = await getDb();
+  const healing = loadListRecovery(db, source);
   await patchAccountSync(accountId, { knownCount: baseline.total });
   log.info(
     `[pond sync:${source}] starting for @${account.handle ?? accountId}; ${baseline.total} items already in library (${baseline.full ? "full" : `incremental, ${knownIds.size}-id window`})`,
@@ -139,7 +180,10 @@ export async function syncListSource(
   const plan = listHarvestPlan(source, scope);
   const accountSync = await getAccountSync(accountId);
   const { resumeCursor } = accountSync;
-  const resuming = plan.primary && baseline.full && Boolean(resumeCursor);
+  const resuming =
+    (plan.primary || plan.collections !== null) &&
+    (baseline.full || continuing) &&
+    Boolean(resumeCursor);
   if (resuming) {
     log.info(
       `[pond sync:${source}] continuing the list where the last run stopped`,
@@ -156,36 +200,59 @@ export async function syncListSource(
     earlyStop: !baseline.full,
     accountKey,
   };
-  if (resuming && resumeCursor) listArgs.resumeCursor = resumeCursor;
+  const resumeArgs = resuming && resumeCursor ? { resumeCursor } : {};
+  /** With collections picked, the stored place is theirs; a combined list beside them starts from the top. */
+  if (!plan.collections) Object.assign(listArgs, resumeArgs);
   if (plan.listKinds.length > 0) listArgs.listKinds = plan.listKinds;
   const savedSince = savedSinceStart(source, scope);
   if (savedSince) listArgs.savedSince = savedSince.toISOString();
   const harvest: ListHarvestResult = plan.collections
-    ? await harvestSourceCollections(
-        source,
-        plan.collections,
-        { ...listArgs, earlyStop: collectionEarlyStop },
-        { partition },
+    ? withKnownEnd(
+        await harvestSourceCollections(
+          source,
+          plan.collections,
+          { ...listArgs, ...resumeArgs, earlyStop: collectionEarlyStop },
+          { partition },
+        ),
       )
     : plan.primary
-      ? await harvestSourceList(source, listArgs, {
-          partition,
-          onProgress: () => {
-            emit({
-              accountId,
-              source,
-              state: "running",
-              message: "Scanning",
-            });
-          },
-        })
+      ? withKnownEnd(
+          await harvestSourceList(source, listArgs, {
+            partition,
+            onProgress: () => {
+              emit({
+                accountId,
+                source,
+                state: "running",
+                message: "Scanning",
+              });
+            },
+          }),
+        )
       : { ok: true, entries: [], reachedEnd: true };
   if (signal.aborted) {
     ev.outcome = "aborted";
     return;
   }
 
+  if (harvest.failure) {
+    await logTurnedAway(source, partition, harvest.failure);
+  }
   if (!harvest.ok) {
+    const turnedAway = turnedAwayNote(source, harvest.failure);
+    if (turnedAway) {
+      await patchAccountSync(accountId, { lastError: turnedAway });
+      emit({
+        accountId,
+        source,
+        state: "error",
+        message: turnedAway,
+        lastError: turnedAway,
+      });
+      ev.outcome = "error";
+      ev.error = { name: "HarvestError", message: turnedAway };
+      return;
+    }
     if (harvest.reason === "auth_required") {
       await patchAccountSync(accountId, { lastError: "auth_required" });
       emit({
@@ -229,12 +296,20 @@ export async function syncListSource(
   }
 
   const gaps: Array<string> = [];
+  if (harvest.failure) {
+    gaps.push(
+      `${sourceLabel(source)} refused the rest of the list, so older posts may be missing.`,
+    );
+  }
+  if (harvest.limited) {
+    gaps.push(listGapNote("Some collections", "rate_limited"));
+  }
   const dualHarvest = COMBINED_LISTS.has(source);
   let combined =
     dualHarvest && !plan.collections
       ? harvest.entries
       : defaultListKind(harvest.entries, "saved");
-  if (dualHarvest && plan.collections && plan.primary) {
+  if (dualHarvest && plan.collections && plan.primary && !harvest.limited) {
     const rest = await harvestSourceList(source, listArgs, { partition });
     if (rest.ok) {
       combined = unionById(
@@ -248,7 +323,8 @@ export async function syncListSource(
       gaps.push(listGapNote("Likes", rest.reason));
     }
   }
-  if (source === "instagram" && plan.liked) {
+  /** Another list would wait out the same rate limit before anything already read is saved. */
+  if (source === "instagram" && plan.liked && !harvest.limited) {
     const liked = await harvestInstagramLikedList(
       {
         knownIds: Array.from(knownIds),
@@ -271,7 +347,7 @@ export async function syncListSource(
       gaps.push(listGapNote("Likes", liked.reason));
     }
   }
-  if (source === "youtube" && plan.liked) {
+  if (source === "youtube" && plan.liked && !harvest.limited) {
     const liked = await harvestYoutubeLikedList(
       {
         knownIds: Array.from(knownIds),
@@ -356,51 +432,72 @@ export async function syncListSource(
   }
 
   const allFresh = combined.filter((e) => !knownIds.has(e.sourceId));
+  /** A capped run can't move its place in the list, so a walk that reads the whole list queues all it read. */
   const fresh =
-    maxItems && maxItems > 0 ? allFresh.slice(0, maxItems) : allFresh;
+    maxItems && maxItems > 0 && !baseline.full && !resuming
+      ? allFresh.slice(0, maxItems)
+      : allFresh;
   if (maxItems && allFresh.length > fresh.length) {
     log.info(
       `[pond sync:${source}] test cap active. Enqueueing ${fresh.length} of ${allFresh.length} fresh items`,
     );
   }
-  /** A capped run leaves harvested items unqueued, so the cursor must not move past them. */
-  const nextResumeCursor =
-    fresh.length < allFresh.length
+  const recovery = listRecovery(source, combined, healing, allFresh);
+  /** The place stays put when a capped run left posts unqueued, or while an older walk is still waiting to go on. */
+  const keepsPlace =
+    fresh.length < allFresh.length ||
+    (!resuming && !baseline.full && Boolean(accountSync.continuation));
+  const nextResumeCursor = keepsPlace
+    ? undefined
+    : harvest.reachedEnd || (plan.collections && !baseline.full)
+      ? null
+      : (harvest.resumeCursor ?? null);
+  const planNext = async (created: number) =>
+    nextResumeCursor === undefined
       ? undefined
-      : harvest.reachedEnd
-        ? null
-        : (harvest.resumeCursor ?? null);
+      : await planContinuation(source, accountSync, {
+          cursor: nextResumeCursor,
+          full: forceFull,
+          continuing,
+          created,
+          first: harvest.entries[0]?.sourceId ?? null,
+          reread: combined.length - allFresh.length,
+          known: Math.max(knownIds.size, baseline.total) + created,
+          turnedAway: Boolean(harvest.failure),
+        });
+  const collectionsChecked = checkCollections && !harvest.limited;
   ev.harvest = {
     seen: Math.max(harvest.seen ?? 0, combined.length),
     fresh: fresh.length,
-    recovery: 0,
+    recovery: recovery.length,
   };
   const uncollected = uncollectedFiling(collectionPass, {
     readToEnd: checkCollections,
     fresh,
   });
-  if (fresh.length === 0) {
+  const queue = [...fresh, ...recovery];
+  if (queue.length === 0) {
     await fileIntoFolders(
       account,
       filing,
       collectionPass.collections,
       uncollected,
     );
+    const continuation = await planNext(0);
     const lastSyncedAt = await persistWatermark(accountId, {
       full: baseline.full && harvest.reachedEnd,
       newestId: null,
       total: baseline.total,
       resumeCursor: nextResumeCursor,
-      collectionsChecked: checkCollections,
+      continuation,
+      collectionsChecked,
     });
     emit({
       accountId,
       source,
       state: "done",
       message: [
-        harvest.reachedEnd
-          ? "All caught up."
-          : "Paused mid-list. Will keep going next sync.",
+        harvest.reachedEnd ? "All caught up." : remainNote(continuation),
         ...gaps,
       ].join(" "),
       lastSyncedAt,
@@ -412,27 +509,23 @@ export async function syncListSource(
   }
 
   log.info(
-    `[pond sync:${source}] enqueueing ${fresh.length} new URLs into pipeline`,
+    `[pond sync:${source}] enqueueing ${fresh.length} new + ${recovery.length} recovered`,
   );
   emit({
     accountId,
     source,
     state: "running",
     message: "Queueing",
-    progress: { current: 0, total: fresh.length },
+    progress: { current: 0, total: queue.length },
   });
 
   const generationId = await createQueueGeneration({
     kind: "sync",
     source,
-    scope: { accountId, total: fresh.length },
+    scope: { accountId, total: queue.length },
   });
   const bulk = await enqueue(
-    fresh.map((entry) => {
-      const item: EnqueueItem = { url: entry.url };
-      if (entry.listKinds) item.listKinds = entry.listKinds;
-      return item;
-    }),
+    queue.map((entry) => listQueueItem(source, entry)),
     { trigger: `sync:${source}`, accountId, generationId },
   ).finally(() => releaseQueueGeneration(generationId));
   const succeeded = bulk.created + bulk.existing;
@@ -448,24 +541,28 @@ export async function syncListSource(
     uncollected,
   );
 
+  const continuation = await planNext(bulk.created);
   const lastSyncedAt = await persistWatermark(accountId, {
     full: baseline.full && harvest.reachedEnd,
     newestId: resuming ? null : (fresh[0]?.sourceId ?? null),
     total: baseline.total + bulk.created,
     resumeCursor: nextResumeCursor,
-    collectionsChecked: checkCollections,
+    continuation,
+    collectionsChecked,
   });
   emit({
     accountId,
     source,
     state: "done",
     message: [
-      harvest.reachedEnd
-        ? `Queued ${succeeded} item${succeeded === 1 ? "" : "s"} for ingest.`
-        : `Queued ${succeeded} item${succeeded === 1 ? "" : "s"}. More remain for the next sync.`,
+      recovery.length > 0
+        ? `Queued ${fresh.length} new + recovered ${recovery.length}.${harvest.reachedEnd ? "" : ` ${remainNote(continuation)}`}`
+        : harvest.reachedEnd
+          ? `Queued ${succeeded} item${succeeded === 1 ? "" : "s"} for ingest.`
+          : `Queued ${succeeded} item${succeeded === 1 ? "" : "s"}. ${remainNote(continuation)}`,
       ...gaps,
     ].join(" "),
-    progress: { current: fresh.length, total: fresh.length },
+    progress: { current: queue.length, total: queue.length },
     lastSyncedAt,
     lastError: null,
   });

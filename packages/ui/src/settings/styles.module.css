@@ -90,6 +90,32 @@
   color: var(--ds-foreground-secondary);
 }
 
+.inline-link {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--ds-weight-medium);
+  color: var(--ds-foreground-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--ds-border-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--ds-radius-xs);
+  transition: text-decoration-color var(--ds-duration-snap)
+    var(--ds-easing-in-out);
+
+  &:hover {
+    text-decoration-color: currentcolor;
+  }
+
+  &:focus-visible {
+    outline: var(--ds-focus-width) solid var(--ds-focus-outline);
+    outline-offset: 2px;
+  }
+}
+
 .section-details .section-title,
 .section-details .section-description {
   grid-column: 1;
@@ -172,16 +198,57 @@
 
 .item-description {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--ds-text-body);
   font-weight: var(--ds-weight-regular);
   color: var(--ds-foreground-secondary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 
   &[data-error] {
     color: var(--ds-danger-foreground);
   }
+}
+
+.item-button {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  outline: var(--ds-focus-width) solid transparent;
+  outline-offset: calc(var(--ds-focus-width) * -1);
+  background: none;
+  border: 0;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-easing-standard),
+    outline-color var(--ds-duration-fast) var(--ds-easing-standard);
+
+  &:hover {
+    background-color: var(--ds-surface-primary);
+  }
+
+  &:focus-visible {
+    outline-color: var(--ds-accent-foreground);
+  }
+}
+
+.chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ds-foreground-tertiary);
+}
+
+/* A count, and optionally the button that adds a row, at either end. */
+.list-header {
+  display: flex;
+  gap: var(--ds-space-lg);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: var(--settings-padding);
+  font-weight: var(--ds-weight-medium);
+  color: var(--ds-foreground-primary);
 }
 
 .control {
@@ -198,7 +265,7 @@
   }
 }
 
-/* Narrow hosts like a browser extension popup: tighter rhythm, and descriptions wrap instead of clipping. */
+/* Tighter spacing for narrow hosts like the browser extension popup. */
 .page[data-density="compact"] {
   --settings-margin-block: var(--ds-space-lg);
   --settings-width: 100%;
@@ -217,6 +284,5 @@
 
   & .item-description {
     font-size: var(--ds-text-small);
-    white-space: normal;
   }
 }

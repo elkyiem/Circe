@@ -28,7 +28,7 @@ export type WebValue =
   | { [key: string]: WebValue | undefined };
 type JsonValue = z.infer<ReturnType<typeof z.json>>;
 
-function isUint8Array(value: unknown): value is Uint8Array {
+export function isUint8Array(value: unknown): value is Uint8Array {
   return Object.prototype.toString.call(value) === "[object Uint8Array]";
 }
 
@@ -46,7 +46,7 @@ function typedArrayName(value: HostValue): TypedArrayName | null {
 /** Chunks keep `String.fromCharCode` under the engine's argument limit for large maps. */
 const BASE64_CHUNK = 32_768;
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let start = 0; start < bytes.length; start += BASE64_CHUNK)
     binary += String.fromCharCode(
@@ -55,13 +55,12 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64ToBuffer(base64: string): ArrayBuffer {
+export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
-  const buffer = new ArrayBuffer(binary.length);
-  const bytes = new Uint8Array(buffer);
+  const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1)
     bytes[index] = binary.charCodeAt(index);
-  return buffer;
+  return bytes;
 }
 
 function isDate(value: unknown): value is Date {
@@ -107,7 +106,7 @@ export function parseWebValue(text: string): WebValue {
       const typed = TypedValue.safeParse(current);
       if (!typed.success) return current;
       return new TYPED_ARRAYS[typed.data.$pondTyped](
-        base64ToBuffer(typed.data.base64),
+        base64ToBytes(typed.data.base64).buffer,
       );
     },
   );

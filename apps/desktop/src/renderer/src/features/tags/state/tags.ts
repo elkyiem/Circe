@@ -24,6 +24,8 @@ const tagsStore = new Store<TagsState>({ rows: [], loaded: false });
 
 let inflight: Promise<ReadonlyArray<TagRow>> | null = null;
 let subscribed = false;
+let refetchScheduled = false;
+let dirtyWhileLoading = false;
 
 const Timestamp = z
   .union([z.number(), z.string(), z.date()])
@@ -51,14 +53,37 @@ function setRows(rows: ReadonlyArray<TagRow>): void {
 async function load(): Promise<ReadonlyArray<TagRow>> {
   if (tagsStore.state.loaded) return tagsStore.state.rows;
   if (inflight) return inflight;
-  inflight = (async () => {
-    const rows = TagRowsSchema.parse(await window.pond.query("tags.list", {}));
-    const normalised = rows.filter((r): r is TagRow => r !== null).sort(byName);
-    setRows(normalised);
-    inflight = null;
-    return normalised;
-  })();
-  return inflight;
+  dirtyWhileLoading = false;
+  const request = fetchRows().finally(() => {
+    /** Cleared on failure too, so the next load asks again. */
+    if (inflight === request) inflight = null;
+  });
+  inflight = request;
+  return request;
+}
+
+async function fetchRows(): Promise<ReadonlyArray<TagRow>> {
+  const rows = TagRowsSchema.parse(await window.pond.query("tags.list", {}));
+  const normalised = rows.filter((r): r is TagRow => r !== null).sort(byName);
+  setRows(normalised);
+  if (dirtyWhileLoading) {
+    dirtyWhileLoading = false;
+    scheduleRefetch();
+  }
+  return normalised;
+}
+
+function scheduleRefetch(): void {
+  if (refetchScheduled) return;
+  refetchScheduled = true;
+  queueMicrotask(() => {
+    refetchScheduled = false;
+    void (async () => {
+      tagsStore.setState((state) => ({ ...state, loaded: false }));
+      inflight = null;
+      await load();
+    })();
+  });
 }
 
 function ensureSubscribed(): void {
@@ -66,9 +91,17 @@ function ensureSubscribed(): void {
   subscribed = true;
   window.pond.onSyncAction((event) => {
     if (event.modelName !== "tag") return;
-    if (!tagsStore.state.loaded) return;
+    if (!tagsStore.state.loaded) {
+      if (inflight) dirtyWhileLoading = true;
+      return;
+    }
 
     const cache = tagsStore.state.rows;
+
+    if (event.action === "U" && event.data === null) {
+      scheduleRefetch();
+      return;
+    }
 
     if (event.action === "I") {
       const inserted = TagRowSchema.safeParse(event.data);
@@ -112,7 +145,10 @@ function ensureSubscribed(): void {
 export function useTags(): ReadonlyArray<TagRow> {
   useEffect(() => {
     ensureSubscribed();
-    void load();
+    void load().catch((cause: unknown) => {
+      // oxlint-disable-next-line no-console -- nothing to tell the person: the next view that shows tags loads them again
+      console.warn("[pond tags] loading tags failed", cause);
+    });
   }, []);
   return useSelector(tagsStore, (s) => s.rows);
 }

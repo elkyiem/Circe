@@ -39,6 +39,13 @@ void app.whenReady().then(async () => {
     const cancelled = new Promise((resolve) => {
       cancelPortClosed = resolve;
     });
+    // The preload reads these synchronously, and an unanswered read blocks the page load.
+    ipcMain.on("pond:interface-locale", (event) => {
+      event.returnValue = "en";
+    });
+    ipcMain.on("pond:library-arrival", (event) => {
+      event.returnValue = null;
+    });
     ipcMain.on("pond:agent-stream", (event, body) => {
       const port = event.ports[0];
       port.start();

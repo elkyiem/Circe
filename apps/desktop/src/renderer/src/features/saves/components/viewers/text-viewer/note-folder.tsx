@@ -22,7 +22,8 @@ export function isNoteFolderPath(href: string): boolean {
   );
 }
 
-function decodedPath(href: string): string {
+/** The file a note-folder link names, as the Save's folder stores it. */
+export function noteFolderPath(href: string): string {
   const path = href.replace(/^\.\//, "").split(/[?#]/, 1)[0] ?? "";
   try {
     return decodeURI(path);
@@ -40,7 +41,7 @@ export function noteFolderHref(path: string): string {
 export function useNoteHref(href: string): string {
   const save = use(NoteFolderContext);
   if (!save || !isNoteFolderPath(href)) return href;
-  return pondFileUrl(save.id, decodedPath(href));
+  return pondFileUrl(save.id, noteFolderPath(href));
 }
 
 /** Opens a linked file: one in the Note's folder through Open With, anything else in its own app. */
@@ -48,7 +49,7 @@ export function useOpenNoteLink(): (href: string) => void {
   const save = use(NoteFolderContext);
   return (href) => {
     if (save && isNoteFolderPath(href)) {
-      const path = decodedPath(href);
+      const path = noteFolderPath(href);
       const fileIndex = save.files.findIndex((file) => file.path === path);
       /** Circé: a browser opens the Note's file from the host in a new tab, not in a host app. */
       if (fileIndex >= 0 && isBrowserRuntime()) {

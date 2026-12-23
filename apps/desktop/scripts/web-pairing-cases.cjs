@@ -142,10 +142,10 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     const baseline = await ownerList();
     await click("[data-pairing-create]");
     await waitFor(
-      String.raw`document.querySelector('[role=dialog] [aria-label="Connection code"]')?.value.replace(/\s/g,'').length===6`,
+      String.raw`document.querySelector('[role=dialog] [aria-label="Connection Code"]')?.value.replace(/\s/g,'').length===6`,
     );
     const code = await run(
-      String.raw`document.querySelector('[role=dialog] [aria-label="Connection code"]').value.replace(/\s/g,'')`,
+      String.raw`document.querySelector('[role=dialog] [aria-label="Connection Code"]').value.replace(/\s/g,'')`,
     );
     await snapshot("pairing-owner-code");
     await child.loadURL(origin);
@@ -211,7 +211,7 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     );
     await click('[role="dialog"] button[aria-label="Close"]');
     await waitFor(
-      "!document.querySelector('[role=dialog] [aria-label=\"Connection code\"]')",
+      "!document.querySelector('[role=dialog] [aria-label=\"Connection Code\"]')",
     );
     await child.loadURL(origin);
     await childConnected();
@@ -241,10 +241,10 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     );
     await childClick("[data-pairing-create]");
     await childWait(
-      "document.querySelector('[role=dialog] [aria-label=\"Connection code\"]')",
+      "document.querySelector('[role=dialog] [aria-label=\"Connection Code\"]')",
     );
     const unused = await childRun(
-      String.raw`document.querySelector('[role=dialog] [aria-label="Connection code"]').value.replace(/\s/g,'')`,
+      String.raw`document.querySelector('[role=dialog] [aria-label="Connection Code"]').value.replace(/\s/g,'')`,
     );
     await win.loadURL(`${origin}/settings/library`);
     await waitFor(
@@ -259,10 +259,10 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     );
     await click(disconnect);
     await waitFor(
-      "[...document.querySelectorAll('[role=alertdialog] button,[role=dialog] button')].some(button=>button.textContent.trim()==='Disconnect')",
+      "[...document.querySelectorAll('[role=alertdialog] button')].some(button=>button.textContent.trim()==='Disconnect')",
     );
     await run(
-      "[...document.querySelectorAll('[role=alertdialog] button,[role=dialog] button')].find(button=>button.textContent.trim()==='Disconnect').setAttribute('data-pairing-confirm','')",
+      "[...document.querySelectorAll('[role=alertdialog] button')].find(button=>button.textContent.trim()==='Disconnect').setAttribute('data-pairing-confirm','')",
     );
     await click("[data-pairing-confirm]");
     await waitFor(`!document.querySelector(${JSON.stringify(disconnect)})`);

@@ -8,6 +8,7 @@ import { bulkMutation, ensureSaves, pool } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
 import { formatPlural } from "@/shared/lib/format";
 import { getPrefsSnapshot } from "@/shared/state/prefs";
+import { requestReplacement } from "./agent-text";
 
 const ITEMS = { one: "item", other: "items" };
 
@@ -131,9 +132,11 @@ function kickRescan(ids?: TaskScope): void {
   });
 }
 
+/** Waits for the sweep to take the request, so a failed start reaches the caller. */
 export async function runEnrichment(ids?: TaskScope): Promise<TaskResult> {
   if (!isOwner()) return remote("scan", ids);
-  kickRescan(ids);
+  const { rescanEnrichment } = await import("./sweep");
+  rescanEnrichment(ids?.length ? ids : undefined);
   return { ok: true, message: "Enrichment sweep started." };
 }
 
@@ -150,18 +153,20 @@ async function reprocessStamped(
     await ensureSaves(ids);
   }
   const updated: Array<Save> = [];
+  let count = 0;
   for (const save of targetSaves(ids)) {
     const next = clear(save);
-    if (next) updated.push(next);
+    if (!next) continue;
+    count += 1;
+    if (!requestReplacement(save, next)) updated.push(next);
   }
   pool.bulkUpsert(updated);
   kickRescan(ids);
-  const n = updated.length;
   return {
     ok: true,
     message:
-      n > 0
-        ? `Reprocessing ${formatPlural(n, ITEMS)} in the background`
+      count > 0
+        ? `Reprocessing ${formatPlural(count, ITEMS)} in the background`
         : "Nothing to reprocess.",
   };
 }

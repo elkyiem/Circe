@@ -79,8 +79,8 @@ const reads = {
   "saves.getEmbedding": savesQueries["saves.getEmbedding"],
   "saves.setEmbedding": savesQueries["saves.setEmbedding"],
   "saves.patchDerived": savesQueries["saves.patchDerived"],
-  /** PDF Saves embed their extracted text, so the owner reads it too. */
-  "saves.documentExcerpt": savesQueries["saves.documentExcerpt"],
+  /** The text a Save embeds, with a PDF's own words, is composed in main. */
+  "saves.embeddingInput": savesQueries["saves.embeddingInput"],
   "tags.list": tagsQueries["tags.list"],
   "video.sampleFrames": videoQueries["video.sampleFrames"],
   "media.decodeAudio": mediaProcessingQueries["media.decodeAudio"],

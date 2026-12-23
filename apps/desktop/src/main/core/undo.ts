@@ -44,6 +44,8 @@ export function createUndoHistory(
   const redoStack: Array<UndoStep> = [];
   let epoch = 0;
   let revision = 0;
+  /** How many changes were ever recorded, to tell when one lands while a step commits. */
+  let recorded = 0;
   let commandTail = Promise.resolve();
   let pending: { kind: "undo" | "redo"; epoch: number } | null = null;
   /** A popped step remains part of the committed history until its write settles. */
@@ -78,10 +80,21 @@ export function createUndoHistory(
     );
     return result;
   }
+  /** Puts a step back in the undo stack, below any change recorded since `since`. */
+  function restore(step: UndoStep, since: number): void {
+    const newer = Math.min(recorded - since, undoStack.length);
+    undoStack.splice(undoStack.length - newer, 0, step);
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+  }
+  /** Keeps a step for Redo, unless a change recorded since `since` already cleared Redo. */
+  function keepForRedo(step: UndoStep, since: number): void {
+    if (recorded === since) redoStack.push(step);
+  }
   async function move(kind: "undo" | "redo", step: UndoStep): Promise<boolean> {
     const started = epoch;
-    const [from, to] =
-      kind === "undo" ? [undoStack, redoStack] : [redoStack, undoStack];
+    const since = recorded;
+    const [back, forward] =
+      kind === "undo" ? [restore, keepForRedo] : [keepForRedo, restore];
     pending = { kind, epoch: started };
     try {
       await commit(
@@ -102,7 +115,7 @@ export function createUndoHistory(
         kind === "undo" ? step.effects?.undo : step.effects?.redo,
       );
       if (epoch === started) {
-        to.push(step);
+        forward(step, since);
         pending = null;
         revision++;
         publish();
@@ -111,7 +124,7 @@ export function createUndoHistory(
     } catch (error) {
       log.warn(`[pond ${kind}] failed`, error);
       if (epoch === started) {
-        from.push(step);
+        back(step, since);
         pending = null;
         publish();
       }
@@ -142,6 +155,7 @@ export function createUndoHistory(
         return null;
       }
       const id = createId();
+      recorded += 1;
       undoStack.push({
         id,
         transactions: structuredClone(transactions),

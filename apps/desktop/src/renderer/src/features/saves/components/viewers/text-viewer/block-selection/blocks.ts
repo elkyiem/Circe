@@ -6,6 +6,7 @@ import { $isHeadingNode, $isQuoteNode } from "@lexical/rich-text";
 import { $isTableNode } from "@lexical/table";
 import {
   $createNodeSelection,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -31,6 +32,21 @@ export function $isNestedListWrapper(
   if (!node || !$isListItemNode(node)) return false;
   const children = node.getChildren();
   return children.length === 1 && $isListNode(children[0]);
+}
+
+/** The visible list item whose nested-list wrapper contains `item`'s list. */
+export function $semanticListParent(item: ListItemNode): ListItemNode | null {
+  const list = item.getParent();
+  if (!$isListNode(list)) return null;
+  const wrapper = list.getParent();
+  if (!$isListItemNode(wrapper) || !$isNestedListWrapper(wrapper)) {
+    return null;
+  }
+  let candidate = wrapper.getPreviousSibling();
+  while ($isListItemNode(candidate) && $isNestedListWrapper(candidate)) {
+    candidate = candidate.getPreviousSibling();
+  }
+  return $isListItemNode(candidate) ? candidate : null;
 }
 
 function $isBlockNode(node: LexicalNode): boolean {
@@ -114,4 +130,34 @@ export function $selectedCanonicalBlockKeys(): Array<string> {
     })
     .filter((key): key is string => typeof key === "string");
   return $orderCanonicalBlockKeys(keys);
+}
+
+/**
+ * The blocks a fragment owns, in document order: each key once, and none
+ * whose ancestor is also selected. A list item's ancestors include the item
+ * its nested list hangs from, so a selected parent carries its descendants.
+ * Copying and extracting share this, so a move removes what it copied.
+ */
+export function $fragmentRoots(keys: Iterable<string>): Array<LexicalNode> {
+  const nodes: Array<LexicalNode> = [];
+  for (const key of new Set(keys)) {
+    const node = $getNodeByKey(key);
+    if (node) nodes.push(node);
+  }
+  nodes.sort((a, b) => (a === b ? 0 : a.isBefore(b) ? -1 : 1));
+  const selected = new Set(nodes.map((node) => node.getKey()));
+  return nodes.filter((node) => {
+    for (let parent = node.getParent(); parent; parent = parent.getParent()) {
+      if (selected.has(parent.getKey())) return false;
+    }
+    if (!$isListItemNode(node)) return true;
+    for (
+      let parent = $semanticListParent(node);
+      parent;
+      parent = $semanticListParent(parent)
+    ) {
+      if (selected.has(parent.getKey())) return false;
+    }
+    return true;
+  });
 }

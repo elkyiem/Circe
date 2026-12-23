@@ -12,6 +12,7 @@ import {
 } from "../../../shared/save-file-names";
 import { migratePond } from "../../database/migrations";
 import { ensureAssetIndex } from "../duplicates/asset-index";
+import { ensureExcerptTables } from "../excerpts/excerpt-index";
 import { compileKeywordWhere } from "../keyword-query";
 import { OcrError } from "../ocr/ocr-helper";
 import { nextDocumentTextJobs, recordDocumentText } from "./document-text";
@@ -71,6 +72,7 @@ describe.skipIf(!nativeSqliteAvailable())("scanned PDF queue", () => {
     sqlite = new Database(":memory:");
     migratePond(sqlite);
     ensureAssetIndex(sqlite);
+    ensureExcerptTables(sqlite);
     layers.clear();
   });
 

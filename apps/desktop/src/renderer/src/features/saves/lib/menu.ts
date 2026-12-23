@@ -7,6 +7,7 @@ import {
   IconMediaPlay,
 } from "@pond/icons";
 import type { MenuItemSpec } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import { saveLibraryBridge } from "@/features/saves/lib/library-bridge";
 import type { Save } from "@/features/saves/types";
 import { openExplore } from "@/shared/lib/open-explore";
@@ -27,6 +28,8 @@ import { buildShareItem } from "./menu/share";
 import { glyph, submenuHidden } from "./menu/shared";
 import { buildTrashItems } from "./menu/trash";
 import type { BuildSaveMenuOptions } from "./menu/types";
+
+const t = messages("saveMenu");
 
 export {
   loadOpenWithApps,
@@ -62,7 +65,7 @@ export function buildSaveMenu(
     ...organizeItems.destinations,
     {
       type: "submenu",
-      label: "Export",
+      label: t("exportLabel"),
       icon: glyph(IconFileExport),
       hidden: submenuHidden(exportItems),
       items: exportItems,
@@ -76,7 +79,7 @@ export function buildSaveMenu(
     { type: "separator" },
     {
       type: "submenu",
-      label: "Thumbnail",
+      label: t("thumbnailLabel"),
       icon: glyph(IconImagePlus),
       hidden: submenuHidden(supplementalItems.details.thumbnail),
       items: supplementalItems.details.thumbnail,
@@ -87,7 +90,7 @@ export function buildSaveMenu(
     ...supplementalItems.details.source,
     {
       type: "submenu",
-      label: "Search by Image",
+      label: t("searchByImageLabel"),
       icon: glyph(IconMagnifier),
       hidden: submenuHidden(reverseSearchItems),
       items: reverseSearchItems,
@@ -101,7 +104,7 @@ export function buildSaveMenu(
     },
     {
       type: "submenu",
-      label: "More",
+      label: t("moreLabel"),
       icon: glyph(IconDots),
       hidden: submenuHidden(supplementalItems.more),
       items: supplementalItems.more,
@@ -122,9 +125,9 @@ function detailOpenItems(
   items: Array<MenuItemSpec>,
   defaultAppPath: string | null,
 ): Array<MenuItemSpec> {
-  const openInNewWindow = itemWithLabel(items, "Open in New Window");
+  const openInNewWindow = itemWithLabel(items, t("openInNewWindowLabel"));
   const openWithDefault = itemWithLabel(items, openMenuLabels().defaultApp);
-  const openWith = itemWithLabel(items, "Open With");
+  const openWith = itemWithLabel(items, t("openWithLabel"));
   const reveal = itemWithLabel(items, openMenuLabels().reveal);
 
   const combinedOpenWith: MenuItemSpec | null =
@@ -136,7 +139,7 @@ function detailOpenItems(
           hidden:
             "hidden" in openWithDefault && Boolean(openWithDefault.hidden),
           items: [
-            { ...openWithDefault, label: "Default App" },
+            { ...openWithDefault, label: t("defaultAppLabel") },
             ...openWith.items.filter(
               (item) => !("id" in item && item.id === defaultAppPath),
             ),
@@ -178,8 +181,11 @@ export function buildSaveDetailMenu(
   const openItems = buildOpenItems(context);
   const copyItems = buildCopyItems(context);
   const detailItems = buildDetailItems(context);
-  const viewThumbnail = itemWithLabel(detailItems.thumbnail, "View Thumbnail");
-  const replaceFile = itemWithLabel(detailItems.file, "Replace File");
+  const viewThumbnail = itemWithLabel(
+    detailItems.thumbnail,
+    t("viewThumbnailLabel"),
+  );
+  const replaceFile = itemWithLabel(detailItems.file, t("replaceFileLabel"));
   const defaultAppPath =
     context.openWithApps.find((app) => app.isDefault)?.path ?? null;
   const copyPrimary = copyItems.find(
@@ -190,7 +196,7 @@ export function buildSaveDetailMenu(
     ...detailOpenItems(openItems, defaultAppPath),
     {
       /** The Save's place on the Library's Explore map, beside its nearest Saves in meaning. */
-      label: "Show in Explore",
+      label: t("showInExploreLabel"),
       icon: glyph(IconMap),
       hidden: context.batch,
       onClick: () => openExplore(undefined, { saveId: save.id }),
@@ -199,7 +205,7 @@ export function buildSaveDetailMenu(
     { type: "separator" },
     replaceFile,
     {
-      label: "Export",
+      label: t("exportLabel"),
       icon: glyph(IconFileExport),
       onClick: () =>
         saveLibraryBridge.openConversion(
@@ -212,7 +218,7 @@ export function buildSaveDetailMenu(
     { type: "separator" },
     {
       type: "submenu",
-      label: "Copy",
+      label: t("copyLabel"),
       icon: copyPrimary && "icon" in copyPrimary ? copyPrimary.icon : undefined,
       hidden: submenuHidden(copyItems),
       items: replaceSubmenusWithGroups(copyItems),

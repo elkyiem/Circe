@@ -1,10 +1,16 @@
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Prefs } from "@pond/schema/db";
+import type { WatchedFolder } from "@pond/schema/db";
 import { afterEach, expect, it } from "vitest";
 import { HostLocationListRequestSchema } from "../../shared/web-host-locations";
 import { WebWatchedFolderRequestSchema } from "../../shared/web-watched-folder-contracts";
+import type { WebWatchedFolderRequest } from "../../shared/web-watched-folder-contracts";
+import { addWatchedFolder, moveWatchedFolder } from "../core/watched-folders";
+import type {
+  MoveWatchedFolderResult,
+  WatchedFolderEdit,
+} from "../core/watched-folders";
 import { createHostLocations } from "./host-locations";
 import { createWebWatchedFolder } from "./watched-folder";
 
@@ -43,66 +49,78 @@ async function fixture() {
     )
   ).entries[0];
   if (!folder) throw new Error("Missing watch folder");
-  let prefs: Prefs["autoImport"] = { enabled: false, path: "", mode: "copy" };
-  const changes: Array<{
-    enabled?: boolean;
-    path?: string;
-    mode?: "copy" | "move";
-  }> = [];
+  let folders: ReadonlyArray<WatchedFolder> = [];
+  const changes: Array<string> = [];
+  const apply = <Result>(edit: WatchedFolderEdit<Result>) => {
+    changes.push(JSON.stringify(edit.result));
+    folders = edit.folders;
+    return edit.result;
+  };
   const controller = createWebWatchedFolder({
     locations,
     libraryId: () => scope.library,
-    read: async () => prefs,
-    async configure(patch) {
-      changes.push(patch);
-      prefs = { ...prefs, ...patch };
-      return { ok: true, path: prefs.path };
-    },
+    read: async () => folders,
+    watch: async (path, id) =>
+      apply<MoveWatchedFolderResult>(
+        id
+          ? moveWatchedFolder(folders, id, path)
+          : addWatchedFolder(folders, path, { makeId: () => "incoming" }),
+      ),
+    edit: async (change) => apply(change(folders)),
   });
   return {
     root,
     scope,
     locations,
     folder,
-    controller,
     changes,
-    prefs: () => prefs,
+    folders: () => folders,
+    run: (request: WebWatchedFolderRequest) =>
+      controller(request, scope.library, scope.session),
+    controller,
   };
 }
 
-it("activates only the scoped selected host folder and preserves pause/resume/stop semantics", async () => {
+it("watches the selected host folder, then pauses, renames and stops it", async () => {
   const test = await fixture();
+  const path = join(test.root, "Incoming");
   await expect(
-    test.controller(
-      { name: "autoImport.pickFolder", params: { folder: test.folder.handle } },
-      "library",
-      "session",
-    ),
-  ).resolves.toEqual({ ok: true, path: join(test.root, "Incoming") });
-  expect(test.prefs()).toMatchObject({
-    enabled: true,
-    path: join(test.root, "Incoming"),
+    test.run({
+      name: "autoImport.pickFolder",
+      params: { folder: test.folder.handle },
+    }),
+  ).resolves.toEqual({ ok: true, id: "incoming", path });
+  expect(test.folders()).toMatchObject([
+    { id: "incoming", enabled: true, path },
+  ]);
+  await test.run({
+    name: "autoImport.set",
+    params: { id: "incoming", enabled: false, label: "Inbox" },
   });
-  await test.controller(
-    { name: "autoImport.set", params: { enabled: false } },
-    "library",
-    "session",
-  );
-  expect(test.prefs()).toMatchObject({
-    enabled: false,
-    path: join(test.root, "Incoming"),
+  expect(test.folders()).toMatchObject([
+    { enabled: false, label: "Inbox", mode: "copy", path },
+  ]);
+  await expect(
+    test.run({ name: "autoImport.remove", params: { id: "incoming" } }),
+  ).resolves.toEqual({ ok: true });
+  expect(test.folders()).toEqual([]);
+  await expect(
+    test.run({ name: "autoImport.remove", params: { id: "incoming" } }),
+  ).resolves.toEqual({ ok: false, reason: "missing" });
+});
+
+it("passes back why a folder can't be watched", async () => {
+  const test = await fixture();
+  const pick = {
+    name: "autoImport.pickFolder" as const,
+    params: { folder: test.folder.handle },
+  };
+  await test.run(pick);
+  await expect(test.run(pick)).resolves.toEqual({
+    ok: false,
+    reason: "watched",
   });
-  await test.controller(
-    { name: "autoImport.set", params: { enabled: true } },
-    "library",
-    "session",
-  );
-  await test.controller(
-    { name: "autoImport.set", params: { enabled: false, path: "" } },
-    "library",
-    "session",
-  );
-  expect(test.prefs()).toMatchObject({ enabled: false, path: "" });
+  expect(test.folders()).toHaveLength(1);
 });
 
 it("rejects arbitrary paths, expired/foreign selections and stale Libraries before configuring", async () => {
@@ -110,7 +128,7 @@ it("rejects arbitrary paths, expired/foreign selections and stale Libraries befo
   expect(
     WebWatchedFolderRequestSchema.safeParse({
       name: "autoImport.set",
-      params: { path: test.folder.path, enabled: true },
+      params: { id: "incoming", path: test.folder.path },
     }).success,
   ).toBe(false);
   for (const [library, session] of [
@@ -154,23 +172,19 @@ it("rejects arbitrary paths, expired/foreign selections and stale Libraries befo
 
 it("reveal returns an inspect-only location instead of opening Finder on the Mac", async () => {
   const test = await fixture();
-  await expect(
-    test.controller(
-      { name: "autoImport.reveal", params: {} },
-      "library",
-      "session",
-    ),
-  ).resolves.toMatchObject({ ok: false, reason: "missing" });
-  await test.controller(
-    { name: "autoImport.pickFolder", params: { folder: test.folder.handle } },
-    "library",
-    "session",
-  );
-  const result = await test.controller(
-    { name: "autoImport.reveal", params: {} },
-    "library",
-    "session",
-  );
+  const reveal = {
+    name: "autoImport.reveal" as const,
+    params: { id: "incoming" },
+  };
+  await expect(test.run(reveal)).resolves.toEqual({
+    ok: false,
+    reason: "missing",
+  });
+  await test.run({
+    name: "autoImport.pickFolder",
+    params: { folder: test.folder.handle },
+  });
+  const result = await test.run(reveal);
   expect(result).toMatchObject({
     ok: true,
     location: { path: test.folder.path },

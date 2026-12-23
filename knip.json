@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreBinaries": ["iconutil", "cl", "lipo", "mkfifo", "ffmpeg"],
+  "ignoreBinaries": ["iconutil", "cl", "lipo", "mkfifo", "ffmpeg", "chflags"],
   "workspaces": {
     "apps/desktop": {
       "entry": [
@@ -34,14 +34,9 @@
       "entry": ["entrypoints/**/*.{ts,tsx}", "scripts/*.mjs"],
       "project": ["**/*.{ts,tsx}"]
     },
-    "apps/raycast": {
-      "entry": [
-        "src/*.{ts,tsx}",
-        "src/tools/*.ts",
-        "scripts/*.mjs",
-        "tests/*.test.ts"
-      ],
-      "project": ["src/**/*.{ts,tsx}", "scripts/*.mjs", "tests/**/*.ts"]
+    "apps/sync-service": {
+      "entry": ["src/worker.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"]
     },
     "packages/share-page": {
       "entry": ["src/main.tsx"],
@@ -62,7 +57,11 @@
       "entry": ["index.cjs", "scripts/*.mjs"]
     },
     ".": {
-      "entry": ["scripts/*.{mjs,cjs,ts}", "tools/**/*.ts"]
+      "entry": [
+        "scripts/*.{mjs,cjs,ts}",
+        "tools/**/*.ts",
+        "apps/ios/scripts/*.mjs"
+      ]
     }
   },
   "ignoreExportsUsedInFile": {

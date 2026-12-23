@@ -23,6 +23,8 @@
     "vite.browser.config.ts",
     "browser-pwa.ts",
     "css-composes-hmr.ts",
+    "start-chunk.ts",
+    "start-chunk.test.ts",
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",

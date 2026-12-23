@@ -27,6 +27,7 @@ import {
   syncHardwareAcceleration,
 } from "./hardware-acceleration";
 import type { RunningServer } from "./http/server";
+import { syncInterfaceLocale } from "./interface-locale";
 import { registerIpc } from "./ipc";
 import { loadQueryRegistry } from "./ipc/queries";
 import { ensureIngestToken } from "./keychain";
@@ -51,13 +52,13 @@ import {
 } from "./lifecycle";
 import { resolveLogFile } from "./logging";
 import { handOffMcpToLauncher } from "./mcp-handoff";
-import { installAppMenu, setMenuRecents } from "./menu";
+import { installAppMenu, rebuildAppMenu, setMenuRecents } from "./menu";
 import { closeMissingLibraryWindow } from "./missing-library-window";
 import { flushOpenFiles, queueOpenFile } from "./open-files";
 import { resolvePaths } from "./paths";
 import type { PondPaths } from "./paths";
 import { registerProtocol, registerScheme } from "./protocol";
-import { applySavedProxy } from "./proxy";
+import { applySavedProxy, proxySessions } from "./proxy";
 import { parseServerArgs } from "./server-mode";
 import { configureSessionDefaults } from "./session-config";
 import {
@@ -70,6 +71,7 @@ import {
   markStartup,
   watchMainThreadStalls,
 } from "./startup-timing";
+import { queueTrayRefresh } from "./tray";
 import { setUpdateInstallPreparation } from "./update-restart";
 import {
   beginQuit,
@@ -85,7 +87,7 @@ import {
 } from "./window";
 
 /** Before any Electron setup: a legacy `Pond --mcp` config becomes the plain Node `pond-mcp` server here. */
-handOffMcpToLauncher(app.isPackaged);
+handOffMcpToLauncher();
 
 markStartup("modules-loaded");
 
@@ -237,6 +239,9 @@ void singleInstanceLock.then((acquired) => {
   }
 });
 
+/** Account and scraper partitions need the saved proxy too, including those opened later. */
+app.on("session-created", (ses) => proxySessions.track(ses));
+
 app.on("open-url", (event, url) => {
   event.preventDefault();
   if (serverMode) return;
@@ -353,12 +358,25 @@ void app
     });
     void applySavedProxy({
       getPrefs,
-      setProxy: (config) => session.defaultSession.setProxy(config),
+      setProxy: (config) => {
+        proxySessions.track(session.defaultSession);
+        return proxySessions.apply(config);
+      },
     }).catch((cause: unknown) => {
       log.warn("[pond] couldn't apply the saved proxy", cause);
     });
     registerCombineImagesWindowIpc();
     const menuPrefs = await getPrefs();
+    syncInterfaceLocale({
+      prefs: menuPrefs,
+      subscribePrefs,
+      preferredLanguages: () => app.getPreferredSystemLanguages(),
+      onChange: (locale) => {
+        rebuildAppMenu();
+        queueTrayRefresh();
+        broadcast(IPC.interfaceLocaleChanged, locale);
+      },
+    });
     installAppMenu({
       shortcuts: menuPrefs.shortcuts,
       focusedOrMain,

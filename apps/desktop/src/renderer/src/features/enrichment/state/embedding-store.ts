@@ -41,23 +41,27 @@ export async function embeddingFor(
   return entry;
 }
 
+/** Resolves to the input fingerprint the main process recorded, or null when the text changed while the vector was built. */
 export async function setEmbedding(
   id: string,
   vec: Float32Array,
   model: string,
-): Promise<void> {
-  z.object({ ok: z.literal(true) }).parse(
-    await window.pond.query("saves.setEmbedding", {
-      id,
-      embedding: Array.from(vec),
-      embeddingModel: model,
-    }),
-  );
+  input: string | null,
+): Promise<string | null> {
+  /** A failed write reaches the sweep, which runs in the host's own window and records it. */
+  const result = await window.pond.query("saves.setEmbedding", {
+    id,
+    embedding: Array.from(vec),
+    embeddingModel: model,
+    embeddingInput: input,
+  });
+  if (!result.ok) throw new Error("The vector wasn't saved.");
   store.setState((s) => {
     const byId = new Map(s.byId);
     byId.set(id, { vec, model });
     return { byId };
   });
+  return result.embeddingInput;
 }
 
 export function clearEmbeddings(ids?: ReadonlyArray<string>): number {

@@ -9,9 +9,6 @@ import {
 } from "../refresh/captions-transcript";
 import { countCaptureVideos, resolveYtDlpTarget } from "./specs";
 
-/** Marks a transcript read from the site's captions; the Whisper enricher leaves these alone. */
-export const CAPTIONS_TRANSCRIPT_MODEL = "captions";
-
 /** Timestamped paragraphs from a WebVTT or SRT file, the same text the Download dialog's transcript mode keeps. */
 export function captionsTranscript(
   text: string,

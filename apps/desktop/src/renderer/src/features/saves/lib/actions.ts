@@ -1,3 +1,4 @@
+import { messages } from "@shared/i18n";
 import { isThumbnailKind } from "@shared/save-file-names";
 import { z } from "zod";
 import { statusFeed } from "@/features/downloads/status-feed";
@@ -19,6 +20,8 @@ import type { Save, SaveFile } from "@/features/saves/types";
 import { mergeUniqueTags, tagClipboard } from "@/features/tags";
 import { isBrowserRuntime } from "@/shared/lib/platform";
 import { notify } from "@/shared/lib/toast";
+
+const t = messages("saveMenu");
 
 const OkSchema = z
   .object({ ok: z.boolean().catch(false) })
@@ -72,7 +75,7 @@ export async function copyUrl(url: string): Promise<void> {
   await writeClipboardText(url);
   notify({
     id: "copy-url",
-    title: "URL copied to clipboard",
+    title: t("urlCopiedMessage"),
   });
 }
 
@@ -81,14 +84,14 @@ export async function copyId(id: string): Promise<void> {
   await writeClipboardText(id);
   notify({
     id: "copy-id",
-    title: "ID copied to clipboard",
+    title: t("idCopiedMessage"),
   });
 }
 
 export async function copyValue(label: string, value: string): Promise<void> {
   if (!value) return;
   await writeClipboardText(value);
-  notify({ id: "copy-value", title: `${label} copied to clipboard` });
+  notify({ id: "copy-value", title: t("valueCopiedMessage", { label }) });
 }
 
 export async function copyName(save: Save): Promise<void> {
@@ -96,7 +99,7 @@ export async function copyName(save: Save): Promise<void> {
   await writeClipboardText(save.title?.trim() || fallback);
   notify({
     id: "copy-name",
-    title: "Name copied to clipboard",
+    title: t("nameCopiedMessage"),
   });
 }
 
@@ -178,7 +181,8 @@ export async function openDefaultApp(
   const result = OkSchema.parse(
     await window.pond.openSaveFile(save.id, fileIndex),
   );
-  if (!result.ok) statusFeed.error("Open", "Couldn't open this file.");
+  if (!result.ok)
+    statusFeed.error(t("openFileStep"), t("openFileFailedMessage"));
 }
 
 export async function revealFile(
@@ -193,7 +197,7 @@ export async function revealFile(
     await window.pond.revealSave(save.id, fileIndex),
   );
   if (!result.ok) {
-    statusFeed.error("Reveal", "Couldn't find this file on disk.");
+    statusFeed.error(t("revealFileStep"), t("revealFileFailedMessage"));
   }
 }
 
@@ -212,9 +216,7 @@ export async function copyFilePath(
   await writeClipboardText(result.path);
   notify({
     id: "copy-path",
-    title: isBrowserRuntime()
-      ? "Media link copied"
-      : "Path copied to clipboard",
+    title: isBrowserRuntime() ? "Media link copied" : t("pathCopiedMessage"),
   });
 }
 
@@ -234,8 +236,8 @@ async function copyFile(
   const title = isBrowserRuntime()
     ? "Download requested"
     : file && deriveTypeKind(file, save) === "video"
-      ? "Video copied to clipboard"
-      : "File copied to clipboard";
+      ? t("videoCopiedMessage")
+      : t("fileCopiedMessage");
   notify({ id: "copy-media", title });
 }
 
@@ -255,7 +257,7 @@ export async function refreshSaveMetadata(save: Save): Promise<void> {
   if (!save.url) return;
   notify({
     id: "refresh-details",
-    title: "Refreshing from source",
+    title: t("refreshingFromSourceMessage"),
   });
   await window.pond.refreshSave(save.id);
 }
@@ -299,7 +301,7 @@ async function copyImage(
   if (!result.ok) return;
   notify({
     id: "copy-media",
-    title: "Image copied to clipboard",
+    title: t("imageCopiedMessage"),
   });
 }
 
@@ -321,7 +323,7 @@ export async function copyThumbnail(save: Save): Promise<void> {
   if (!result.ok) return;
   notify({
     id: "copy-thumbnail",
-    title: "Thumbnail copied to clipboard",
+    title: t("thumbnailCopiedMessage"),
   });
 }
 
@@ -342,14 +344,14 @@ export async function copyBase64(
   if (!result.ok) return;
   notify({
     id: "copy-base64",
-    title: "Base64 copied to clipboard",
+    title: t("base64CopiedMessage"),
   });
 }
 
 export function copyTags(save: Save): void {
   if (save.tags.length === 0) return;
   tagClipboard.set(save.tags);
-  notify({ id: "copy-tags", title: "Tags copied" });
+  notify({ id: "copy-tags", title: t("tagsCopiedMessage") });
 }
 
 export async function pasteTags(save: Save): Promise<void> {
@@ -375,6 +377,6 @@ export async function exportFile(
   if (!result.ok) return;
   notify({
     id: "export-file",
-    title: "Exported",
+    title: t("fileExportedMessage"),
   });
 }

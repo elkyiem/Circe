@@ -8,7 +8,7 @@ import {
   createRuntimeControls,
   localApiLaunchPolicy,
 } from "./runtime-controls";
-import { setTrayVisible } from "./tray";
+import { queueTrayRefresh, setTrayVisible } from "./tray";
 import { setCloseToTray } from "./window";
 
 export const runtimeControls = createRuntimeControls({
@@ -17,6 +17,7 @@ export const runtimeControls = createRuntimeControls({
   invalidatePrefs,
   startHttpServer,
   setTrayVisible,
+  refreshTray: queueTrayRefresh,
   isPackaged: app.isPackaged,
   setLoginItemSettings: async (settings) => {
     if (process.platform === "linux") {

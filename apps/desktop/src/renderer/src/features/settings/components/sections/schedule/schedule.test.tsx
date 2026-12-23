@@ -1,10 +1,12 @@
+import { PrefsSchema } from "@pond/schema";
 import { isHTMLElement } from "@pond/ui/dom";
 import type { SyncSchedule } from "@shared/sync-schedule";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LaunchFetchControl, ScheduleEditor } from "./";
+import { bridge } from "@/shared/test/pond-bridge";
+import { LaunchFetchControl, ScheduleEditor, ScheduleSection } from "./";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -48,6 +50,39 @@ async function toggleSchedule() {
   if (!toggle) throw new Error("Missing schedule switch");
   await act(async () => toggle.click());
 }
+
+it("lets you edit the Library’s launch setting with fetching off on this computer", async () => {
+  let prefs = PrefsSchema.parse({ sync: { launch: true } });
+  bridge.use({
+    query: {
+      "settings.getPrefs": () => prefs,
+      "settings.setPrefs": (patch) => {
+        prefs = PrefsSchema.parse({ ...prefs, ...patch });
+        return { ok: true, prefs };
+      },
+    },
+  });
+  await act(async () => root.render(<ScheduleSection />));
+  const device = host.querySelector<HTMLButtonElement>(
+    '[aria-labelledby="device-fetch-title"]',
+  );
+  const launch = host.querySelector<HTMLButtonElement>(
+    '[aria-labelledby="fetch-on-launch-title"]',
+  );
+  if (!device || !launch) throw new Error("Missing fetch controls");
+
+  await act(async () => device.click());
+  expect(window.pond.query).toHaveBeenCalledWith("settings.setPrefs", {
+    system: { fetchOnThisDevice: false },
+  });
+
+  await act(async () => launch.click());
+  expect(window.pond.query).toHaveBeenCalledWith("settings.setPrefs", {
+    sync: { launch: false },
+  });
+  expect(device.getAttribute("aria-checked")).toBe("false");
+});
+
 it("saves edits automatically without saving on mount", async () => {
   await render({ enabled: true, intervalHours: 12 });
   expect(save).not.toHaveBeenCalled();
@@ -71,7 +106,7 @@ it("shows a disabled shell while preferences load, then the saved schedule", asy
   expect(toggle?.hasAttribute("data-disabled")).toBe(false);
   expect(toggle?.getAttribute("aria-checked")).toBe("true");
   expect(
-    host.querySelector('input[aria-label="Repeat interval"]'),
+    host.querySelector('input[aria-label="Repeat Interval"]'),
   ).toHaveProperty("value", "6");
   expect(save).not.toHaveBeenCalled();
 });
@@ -114,7 +149,7 @@ it("saves manual mode without a calendar rule", async () => {
   expect(
     host.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
   ).toBe("false");
-  expect(host.querySelector('input[aria-label="Start date"]')).toBeNull();
+  expect(host.querySelector('input[aria-label="Start Date"]')).toBeNull();
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({
       enabled: false,
@@ -152,12 +187,12 @@ it("retains monthly settings when toggling the schedule off and on", async () =>
     },
   });
   await toggleSchedule();
-  expect(host.querySelector('input[aria-label="Start date"]')).toBeNull();
+  expect(host.querySelector('input[aria-label="Start Date"]')).toBeNull();
   await toggleSchedule();
   expect(
     host.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
   ).toBe("true");
-  expect(host.querySelector('input[aria-label="Start date"]')).toHaveProperty(
+  expect(host.querySelector('input[aria-label="Start Date"]')).toHaveProperty(
     "value",
     "2026-09-09",
   );
@@ -185,10 +220,43 @@ it("saves rapid changes in order while keeping the controls available", async ()
   await toggleSchedule();
   await toggleSchedule();
   expect(saved).toHaveLength(1);
-  expect(host.querySelector('input[aria-label="Start date"]')).not.toBeNull();
+  expect(host.querySelector('input[aria-label="Start Date"]')).not.toBeNull();
   await act(async () => firstSave.resolve());
   expect(saved).toEqual([
     expect.objectContaining({ enabled: false }),
     expect.objectContaining({ enabled: true }),
   ]);
+});
+
+function interval(): HTMLInputElement | null {
+  return host.querySelector<HTMLInputElement>(
+    'input[aria-label="Repeat Interval"]',
+  );
+}
+
+it("follows a schedule saved elsewhere", async () => {
+  await render({ enabled: true, intervalHours: 6 });
+  await render({ enabled: true, intervalHours: 12 });
+  expect(interval()).toHaveProperty("value", "12");
+  await render({ enabled: false, intervalHours: 12 });
+  expect(
+    host.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
+  ).toBe("false");
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps an unsaved edit when the schedule changes elsewhere", async () => {
+  await render({ enabled: true, intervalHours: 6 });
+  const field = interval();
+  if (!field) throw new Error("Missing interval field");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.call(field, "");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(save).not.toHaveBeenCalled();
+  await render({ enabled: true, intervalHours: 12 });
+  expect(interval()).toHaveProperty("value", "");
 });

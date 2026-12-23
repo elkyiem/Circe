@@ -14,7 +14,14 @@ import type { ExtensionAuth } from "./extension-auth";
 /** The MCP server's own socket messages never come from a paired browser. */
 export type ExtensionRequest = Exclude<
   NativeRequest,
-  { type: "app.navigate" | "memory.remember" }
+  {
+    type:
+      | "app.navigate"
+      | "memory.remember"
+      | "operations.list"
+      | "operations.preview"
+      | "operations.run";
+  }
 >;
 
 function isExtensionRequest(

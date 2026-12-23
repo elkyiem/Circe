@@ -247,31 +247,47 @@ it("isolates cancellation between parallel transfers", async () => {
   await expect(stopped).rejects.toThrow("canceled");
 });
 
-it("reserves a retry before asynchronous checkpoint loading and admits it only once", async () => {
+it("runs one of two retries asked for at the same moment", async () => {
   const { store, request } = await fixture();
   await expect(
     store.run(request, async () => {
-      throw new Error("First failure");
+      throw new Error("Interrupted fixture");
     }),
-  ).rejects.toThrow("First failure");
+  ).rejects.toThrow("Interrupted fixture");
   const [job] = await store.list();
-  if (!job) throw new Error("Missing failed transfer");
-  const ready = deferred();
+  if (!job) throw new Error("Missing transfer");
   const resume = deferred();
-  let started = 0;
-  const operation = async () => {
-    started++;
-    ready.release();
-    await resume.promise;
-    return "done";
-  };
-  const first = store.run(request, operation, job.id);
-  const second = store.run(request, operation, job.id);
-  await expect(second).rejects.toThrow("cannot be retried");
-  await ready.promise;
-  expect(started).toBe(1);
-  expect((await store.list())[0]?.status).toBe("running");
+  let runs = 0;
+  const retry = () =>
+    store.run(
+      request,
+      async () => {
+        runs += 1;
+        await resume.promise;
+      },
+      job.id,
+    );
+  const first = retry();
+  await expect(retry()).rejects.toThrow("cannot be retried");
   resume.release();
-  await expect(first).resolves.toBe("done");
+  await first;
+  expect(runs).toBe(1);
   expect((await store.list())[0]?.status).toBe("completed");
+});
+
+it("lets a transfer be retried after its checkpoints couldn't be read", async () => {
+  const { store, request, directory } = await fixture();
+  await expect(
+    store.run(request, async () => {
+      throw new Error("Interrupted fixture");
+    }),
+  ).rejects.toThrow("Interrupted fixture");
+  const [job] = await store.list();
+  if (!job) throw new Error("Missing transfer");
+  const checkpoints = join(directory, `${job.id}.jsonl`);
+  await mkdir(checkpoints);
+  await expect(store.run(request, async () => {}, job.id)).rejects.toThrow();
+  expect((await store.list())[0]?.status).toBe("failed");
+  await rm(checkpoints, { recursive: true });
+  expect(await store.run(request, async () => "done", job.id)).toBe("done");
 });

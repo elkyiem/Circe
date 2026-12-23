@@ -1,81 +1,162 @@
-import { Input, Settings, Switch } from "@pond/ui";
-import { MCP_HOST_CATALOG } from "@shared/mcp-hosts";
-import type { McpHostDefinition } from "@shared/mcp-hosts";
+import { IconCopy, IconPlus } from "@pond/icons";
+import type { Prefs } from "@pond/schema";
+import { Button, Input, Settings, Switch } from "@pond/ui";
+import type { MenuItemSpec } from "@pond/ui";
+import { isMcpInstallHost, MCP_HOST_CATALOG } from "@shared/mcp-hosts";
+import type { McpClientStatus, McpHostDefinition } from "@shared/mcp-hosts";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { mcpSection } from "@/features/settings/lib/config-mcp";
+import { SpecMoreMenu } from "@/shared/components/spec-context-menu";
+import { errorCopy } from "@/shared/lib/error-copy";
+import { formatPlural } from "@/shared/lib/format";
+import { hostDeviceName } from "@/shared/lib/platform";
+import { notify } from "@/shared/lib/toast";
 import { usePrefs } from "@/shared/state/prefs";
+import { StatusCard } from "../status-card";
+import { copySetupText } from "./copy-text";
 import { FishServersSection } from "./fish-servers";
-import { HostPopover } from "./host-popover";
-import { HostLogo } from "./logo";
+import {
+  addPondToHost,
+  addToHostLabel,
+  HostPopover,
+  mcpSnippetQuery,
+} from "./host-popover";
 
 const ACCESS = [
   {
     key: "mcpSearch",
     title: "Search Saves",
+    verb: "search",
     description: "Let connected apps search and read your saves and folders.",
   },
   {
     key: "mcpOpen",
     title: "Open in Pond",
+    verb: "open",
     description:
       "Let connected apps open a save or filter your library in Pond.",
   },
   {
     key: "mcpExport",
     title: "Export Files",
+    verb: "export",
     description:
       "Let connected apps export converted copies and compress images.",
   },
   {
     key: "mcpRemember",
     title: "Write Memory",
+    verb: "write memory",
     description: "Let connected apps add to and update your memory.",
+  },
+  {
+    key: "mcpEdit",
+    title: "Edit Library",
+    verb: "edit your library",
+    description:
+      "Let connected apps save links, organize saves and move them to the Trash.",
   },
 ] as const;
 
+/** Turn On brings back the access Pond starts with; Write Memory and Edit Library stay opt-in. */
+const TURN_ON = { mcpSearch: true, mcpOpen: true, mcpExport: true };
+
+const listFormat = new Intl.ListFormat("en", {
+  style: "long",
+  type: "conjunction",
+});
+
+/** What connected apps may do, or null when every kind of access is off. */
+export function mcpAccessLine(agent: Prefs["agent"]): string | null {
+  const allowed = ACCESS.flatMap((item) => {
+    if (item.key === "mcpEdit" && !agent.mcpSearch) return [];
+    return agent[item.key] ? [item.verb] : [];
+  });
+  return allowed.length ? `On · Apps can ${listFormat.format(allowed)}` : null;
+}
+
 export function McpSection() {
+  const [agent, patch, loaded] = usePrefs("agent");
+  const access = mcpAccessLine(agent);
+
   return (
     <Settings.Page>
       <Settings.Header>
         <Settings.HeaderText>
-          <Settings.Title>Model Context Protocol</Settings.Title>
-          <Settings.Description>
-            Let Cursor and Claude search this library, and give your fish tools
-            from servers you run.
-          </Settings.Description>
+          <Settings.Title>{mcpSection.title}</Settings.Title>
+          <Settings.Description>{mcpSection.description}</Settings.Description>
         </Settings.HeaderText>
       </Settings.Header>
-      <AccessSection />
-      <AgentsSection />
+      <Settings.Section>
+        {access ? (
+          <StatusCard title="MCP Server">{access}</StatusCard>
+        ) : (
+          <StatusCard
+            title="MCP Is Off"
+            action={
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!loaded}
+                onClick={() => void patch(TURN_ON)}
+              >
+                Turn On
+              </Button>
+            }
+          >
+            Apps on {hostDeviceName()} can&apos;t use your library.
+          </StatusCard>
+        )}
+      </Settings.Section>
+      {access ? <ClientsSection /> : null}
       <FishServersSection />
+      <AccessSection />
     </Settings.Page>
   );
 }
 
 function AccessSection() {
-  const [agent, patch] = usePrefs("agent");
+  const [agent, patch, loaded] = usePrefs("agent");
   return (
     <Settings.Section>
-      <Settings.SectionTitle>Access</Settings.SectionTitle>
+      <Settings.SectionDetails>
+        <Settings.SectionTitle>Settings</Settings.SectionTitle>
+        <Settings.SectionDescription>
+          Changes apply to the next request from a connected app.
+        </Settings.SectionDescription>
+      </Settings.SectionDetails>
       <Settings.List>
-        {ACCESS.map((item) => (
-          <Settings.Item key={item.key}>
-            <Settings.ItemDetails>
-              <Settings.ItemTitle>{item.title}</Settings.ItemTitle>
-              <Settings.ItemDescription>
-                {item.description}
-              </Settings.ItemDescription>
-            </Settings.ItemDetails>
-            <Settings.ItemControl>
-              <Switch.Root
-                aria-label={item.title}
-                checked={agent[item.key]}
-                onCheckedChange={(checked) => {
-                  void patch({ [item.key]: checked });
-                }}
-              />
-            </Settings.ItemControl>
-          </Settings.Item>
-        ))}
+        {ACCESS.map((item) => {
+          const needsSearch = item.key === "mcpEdit" && !agent.mcpSearch;
+          return (
+            <Settings.Item key={item.key}>
+              <Settings.ItemDetails>
+                <Settings.ItemTitle>{item.title}</Settings.ItemTitle>
+                <Settings.ItemDescription>
+                  {needsSearch
+                    ? "Turn on Search Saves to let apps edit your library."
+                    : item.description}
+                </Settings.ItemDescription>
+              </Settings.ItemDetails>
+              <Settings.ItemControl>
+                <Switch.Root
+                  aria-label={item.title}
+                  checked={!needsSearch && agent[item.key]}
+                  disabled={!loaded || needsSearch}
+                  onCheckedChange={(checked) => {
+                    void patch(
+                      item.key === "mcpSearch" && !checked
+                        ? { mcpSearch: false, mcpEdit: false }
+                        : { [item.key]: checked },
+                    );
+                  }}
+                />
+              </Settings.ItemControl>
+            </Settings.Item>
+          );
+        })}
         <TrustedAgents />
       </Settings.List>
     </Settings.Section>
@@ -118,29 +199,95 @@ function TrustedAgents() {
   );
 }
 
-function AgentsSection() {
+function ClientsSection() {
+  /** Only some clients can be checked; the rest show no status rather than a guess. */
+  const detected = useQuery({
+    queryKey: ["mcp-clients"],
+    queryFn: async () =>
+      (await window.pond.query("agent.mcpClients", {})).clients,
+    retry: false,
+  });
   return (
     <Settings.Section>
-      <Settings.SectionTitle>Agents</Settings.SectionTitle>
       <Settings.List>
+        <Settings.ListHeader>
+          {formatPlural(MCP_HOST_CATALOG.length, {
+            one: "Client",
+            other: "Clients",
+          })}
+        </Settings.ListHeader>
         {MCP_HOST_CATALOG.map((host) => (
-          <HostRow key={host.id} host={host} />
+          <HostRow
+            key={host.id}
+            host={host}
+            client={detected.data?.find((entry) => entry.id === host.id)}
+          />
         ))}
       </Settings.List>
     </Settings.Section>
   );
 }
 
-function HostRow({ host }: { host: McpHostDefinition }) {
+function HostRow({
+  host,
+  client,
+}: {
+  host: McpHostDefinition;
+  client: McpClientStatus | undefined;
+}) {
+  const queries = useQueryClient();
   return (
     <Settings.Item>
-      <HostLogo id={host.id} />
       <Settings.ItemDetails>
         <Settings.ItemTitle>{host.name}</Settings.ItemTitle>
+        {client ? (
+          <Settings.ItemDescription>
+            {client.connected ? "Connected" : "Not connected"}
+          </Settings.ItemDescription>
+        ) : null}
       </Settings.ItemDetails>
       <Settings.ItemControl>
-        <HostPopover host={host} />
+        {client?.connected ? null : <HostPopover host={host} />}
+        <SpecMoreMenu
+          label={`${host.name} Actions`}
+          buildItems={() => hostActions(host, queries)}
+        />
       </Settings.ItemControl>
     </Settings.Item>
   );
+}
+
+function hostActions(
+  host: McpHostDefinition,
+  queries: QueryClient,
+): Array<MenuItemSpec> {
+  const copy: MenuItemSpec = {
+    label: "Copy Config",
+    icon: <IconCopy />,
+    onClick: () => void copyConfig(host, queries),
+  };
+  if (!isMcpInstallHost(host.id)) return [copy];
+  return [
+    {
+      label: addToHostLabel(host),
+      icon: <IconPlus />,
+      onClick: () => void addPondToHost(host),
+    },
+    copy,
+  ];
+}
+
+async function copyConfig(host: McpHostDefinition, queries: QueryClient) {
+  let json: string;
+  try {
+    json = (await queries.fetchQuery(mcpSnippetQuery(host.id))).json;
+  } catch (error) {
+    notify({
+      id: "mcp-copy",
+      title: "Couldn't Copy the Config",
+      description: errorCopy(error, "Try again."),
+    });
+    return;
+  }
+  await copySetupText(json, "Couldn't Copy the Config");
 }

@@ -20,6 +20,8 @@ import {
   isLocked,
   noteAt,
   pasteOf,
+  placeExcerpts,
+  originalFrame,
   placeSaves,
   placeSavesBeside,
   reorder,
@@ -29,6 +31,7 @@ import {
   textAt,
   tidyFrames,
   toEdge,
+  toItem,
   toNode,
   withBox,
   withCap,
@@ -109,8 +112,14 @@ describe("canvas document", () => {
       label: "Next",
     } satisfies CanvasSnapshot["connectors"][number];
     const edges = [toEdge(connector)];
-    const content = contentOf(nodes, edges, { x: 12.345, y: -4, zoom: 1.5 });
+    const content = contentOf(
+      nodes,
+      edges,
+      { x: 12.345, y: -4, zoom: 1.5 },
+      true,
+    );
     expect(CanvasContentSchema.parse(content)).toEqual({
+      grid: true,
       viewport: { x: 12.35, y: -4, zoom: 1.5 },
       items,
       connectors: [connector],
@@ -151,6 +160,58 @@ describe("canvas document", () => {
       [312, -240],
       [-552, 24],
     ]);
+  });
+
+  it("shapes each Save like its image and stacks each under the shortest column", () => {
+    const look = {
+      hideDetails: true,
+      lockAspect: true,
+      aspects: new Map([
+        ["wide", 1.5],
+        ["tall", 0.5],
+        ["square", 1],
+      ]),
+    };
+    const ids = ["wide", "tall", "square", "plain", "next"];
+    const placed = placeSaves(ids, { x: 0, y: 0 }, look);
+    expect(placed.map((item) => [item.width, item.height])).toEqual([
+      [240, 160],
+      [240, 480],
+      [240, 240],
+      [240, 158],
+      [240, 158],
+    ]);
+    for (const item of placed) {
+      expect(item).toMatchObject({ hideDetails: true, lockAspect: true });
+    }
+    const [, , , plain, next] = placed;
+    expect(next?.x).toBe(plain?.x);
+    expect(next?.y).toBe((plain?.y ?? 0) + 158 + 48);
+  });
+
+  it("keeps the caption under a shaped Save while details show", () => {
+    const look = {
+      hideDetails: false,
+      lockAspect: false,
+      aspects: new Map([["wide", 2]]),
+    };
+    const [card] = placeSaves(["wide"], { x: 0, y: 0 }, look);
+    expect(card).toMatchObject({ width: 240, height: 120 + 58 });
+    expect(card).not.toHaveProperty("hideDetails");
+    expect(card).not.toHaveProperty("lockAspect");
+  });
+
+  it("puts a Save back at its image's shape, as cropped, under the same caption", () => {
+    const box = { x: 10, y: 20, width: 300, height: 400 };
+    expect(originalFrame(box, 1.5, undefined, 40)).toEqual({
+      ...box,
+      height: 200 + 40,
+    });
+    const halfWide = { x: 0, y: 0, width: 0.5, height: 1 };
+    expect(originalFrame(box, 1.5, halfWide, 0)).toEqual({
+      ...box,
+      height: 400,
+    });
   });
 
   it("places a folder's Saves to the right of existing work without covering it", () => {
@@ -365,6 +426,59 @@ describe("canvas document", () => {
     ).toEqual([]);
   });
 
+  it("keeps an Excerpt card on a board once, through duplicate and paste", () => {
+    const excerpt: CanvasItem = {
+      kind: "excerpt",
+      id: "quote",
+      excerptId: "01JD0000000000000000000000",
+      x: 0,
+      y: 0,
+      width: 280,
+      height: 200,
+    };
+    const note: CanvasItem = {
+      kind: "note",
+      id: "beside",
+      x: 320,
+      y: 0,
+      width: 192,
+      height: 192,
+      text: "Why it matters",
+      color: "yellow",
+    };
+    const snapshot = { items: [excerpt, note], connectors: [] };
+
+    expect(
+      duplicateOf(snapshot, new Set(["quote", "beside"])).items.map(
+        (item) => item.kind,
+      ),
+    ).toEqual(["note"]);
+    expect(
+      pasteOf(
+        snapshot,
+        { x: 0, y: 0 },
+        new Set(["excerpt:01JD0000000000000000000000"]),
+      ).items.map((item) => item.kind),
+    ).toEqual(["note"]);
+    expect(
+      pasteOf(snapshot, { x: 0, y: 0 }, new Set()).items.map(
+        (item) => item.kind,
+      ),
+    ).toEqual(["excerpt", "note"]);
+    expect(toItem(toNode(excerpt))).toEqual(excerpt);
+  });
+
+  it("places new Excerpt cards in a row centred on the point", () => {
+    const placed = placeExcerpts(
+      ["01JD0000000000000000000000", "01JD0000000000000000000001"],
+      { x: 0, y: 0 },
+    );
+    expect(placed.map((item) => [item.kind, item.x, item.y])).toEqual([
+      ["excerpt", -312, -96],
+      ["excerpt", 16, -96],
+    ]);
+  });
+
   it("sizes pasted text to its lines", () => {
     expect(textAt({ x: 0, y: 0 }, "one\ntwo\nthree")).toMatchObject({
       kind: "text",
@@ -505,8 +619,22 @@ describe("canvas document", () => {
     ];
     const nodes = extra.map(toNode);
     expect(nodes[0]?.zIndex).toBe(-1);
-    const content = contentOf(nodes, [], { x: 0, y: 0, zoom: 1 });
+    const content = contentOf(nodes, [], { x: 0, y: 0, zoom: 1 }, true);
     expect(CanvasContentSchema.parse(content).items).toEqual(extra);
+  });
+
+  it("keeps a hidden background grid with the Canvas", () => {
+    const content = contentOf([], [], { x: 0, y: 0, zoom: 1 }, false);
+    expect(CanvasContentSchema.parse(content).grid).toBe(false);
+  });
+
+  it("shows the grid on Canvases stored before it could be hidden", () => {
+    const parsed = CanvasContentSchema.parse({
+      viewport: { x: 0, y: 0, zoom: 1 },
+      items: [],
+      connectors: [],
+    });
+    expect(parsed.grid).toBe(true);
   });
 
   it("selects and deselects every member of a group together", () => {

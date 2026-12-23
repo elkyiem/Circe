@@ -63,6 +63,7 @@ const APP_PREF_KEYS = [
   "extension",
   "folderAppearance",
   "folderTemplates",
+  "canvas",
 ] as const satisfies ReadonlyArray<AppPrefKey>;
 
 const _DEFAULT_APP_PREFS: AppPrefs = pickPrefs(DEFAULT_PREFS, APP_PREF_KEYS);
@@ -112,15 +113,41 @@ export function normalizeStoredPrefs(stored: StoredPrefsInput): StoredPrefs {
     : { version: 3, app: {}, pending: null };
 }
 
+/**
+ * A slice stored before Pond watched several folders holds one `{ enabled, path, mode }`
+ * and no `folders`. It goes to the schema whole, which turns it into a list.
+ */
+function mergeAutoImport(
+  base: Prefs["autoImport"],
+  patch: DeepPartial<Prefs["autoImport"]> | undefined,
+): DeepPartial<Prefs["autoImport"]> {
+  if (!patch) return base;
+  const legacy =
+    patch.folders === undefined &&
+    ("path" in patch || "enabled" in patch || "mode" in patch);
+  return legacy ? patch : { ...base, ...patch };
+}
+
+/** Merges field by field, so changing one folder's zoom keeps the order another Mac just gave it. */
+function mergeEntries<T extends object, P extends object>(
+  base: Record<string, T>,
+  patch: Record<string, P | undefined> = {},
+) {
+  const changed = Object.entries(patch).map(
+    ([id, entry]) => [id, { ...base[id], ...entry }] as const,
+  );
+  return { ...base, ...Object.fromEntries(changed) };
+}
+
 function mergeAll(base: Prefs, patch: DeepPartial<Prefs>): Prefs {
   return PrefsSchema.parse({
     shortcuts: { ...base.shortcuts, ...patch.shortcuts },
     viewer: { ...base.viewer, ...patch.viewer },
-    folderViews: { ...base.folderViews, ...patch.folderViews },
+    folderViews: mergeEntries(base.folderViews, patch.folderViews),
     folderAppearance: { ...base.folderAppearance, ...patch.folderAppearance },
     folderTemplates: { ...base.folderTemplates, ...patch.folderTemplates },
     fileRing: { ...base.fileRing, ...patch.fileRing },
-    savedViewViews: { ...base.savedViewViews, ...patch.savedViewViews },
+    savedViewViews: mergeEntries(base.savedViewViews, patch.savedViewViews),
     folderRules: { ...base.folderRules, ...patch.folderRules },
     preferences: { ...base.preferences, ...patch.preferences },
     trash: { ...base.trash, ...patch.trash },
@@ -130,10 +157,11 @@ function mergeAll(base: Prefs, patch: DeepPartial<Prefs>): Prefs {
       channels: { ...base.inbox.channels, ...patch.inbox?.channels },
     },
     inboxDisplay: { ...base.inboxDisplay, ...patch.inboxDisplay },
+    canvas: { ...base.canvas, ...patch.canvas },
     window: { ...base.window, ...patch.window },
     system: { ...base.system, ...patch.system },
     quickCapture: { ...base.quickCapture, ...patch.quickCapture },
-    autoImport: { ...base.autoImport, ...patch.autoImport },
+    autoImport: mergeAutoImport(base.autoImport, patch.autoImport),
     sidebar: {
       ...base.sidebar,
       ...patch.sidebar,
@@ -243,6 +271,12 @@ function readBundleSettings(): BundleSettings | null {
   const read = readBundleJson(paths.settingsFile, paths.backupDir);
   const parsed = BundleSettingsSchema.safeParse(read?.data);
   return parsed.success ? parsed.data : null;
+}
+
+/** Whether `settings.json` is there and parses, without falling back to a backup. */
+export function hasReadableBundlePrefs(): boolean {
+  const read = readBundleJson(resolvePaths().settingsFile);
+  return BundleSettingsSchema.safeParse(read?.data).success;
 }
 
 /**

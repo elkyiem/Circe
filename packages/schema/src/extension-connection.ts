@@ -18,9 +18,12 @@ export const EXTENSION_REQUEST_ACCESS = {
   "files.import": false,
   "fish.list": true,
   "saves.lookup": true,
-  /** The MCP server's navigation and memory writes stay on the host's own socket. */
+  /** The MCP server's operations, navigation and memory writes stay on the host's own socket. */
   "app.navigate": false,
   "memory.remember": false,
+  "operations.list": false,
+  "operations.preview": false,
+  "operations.run": false,
 } satisfies Record<NativeRequest["type"], boolean>;
 
 /** A separate unpacked build leaves an installed Pond extension and native host untouched. */

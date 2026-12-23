@@ -47,7 +47,7 @@ exports.circeTranscriptCases = [
           "Download Videos Automatically",
           "Subtitles",
         ]) {
-          assert.equal(await run(groupOf(title)), "Downloads", title);
+          assert.equal(await run(groupOf(title)), "Video Downloads", title);
         }
         await snapshot(`${mode}-settings-save-transcripts`);
 

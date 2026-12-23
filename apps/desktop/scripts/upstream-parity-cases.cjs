@@ -400,15 +400,8 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
     );
     await waitFor("document.body.innerText.includes('Split Existing Saves')");
     await click(await textControl("button", "Split"));
-    await waitFor(
-      "document.querySelector('[role=alertdialog]') || document.querySelector('[role=dialog]')",
-    );
-    await click(
-      await textControl(
-        "[role=alertdialog] button, [role=dialog] button",
-        "Split",
-      ),
-    );
+    await waitFor("document.querySelector('[role=alertdialog]')");
+    await click(await textControl("[role=alertdialog] button", "Split"));
     await waitSplit(batchTitle);
     await waitFor(
       "window.pond.query('saves.splitAllStatus',{}).then(status => !status.running)",

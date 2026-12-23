@@ -1,4 +1,3 @@
-import { IconCircleQuestion as Help } from "@pond/icons";
 import { Button, Popover } from "@pond/ui";
 import {
   hostSetupCommands,
@@ -7,7 +6,6 @@ import {
 } from "@shared/mcp-hosts";
 import type { McpHostDefinition } from "@shared/mcp-hosts";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { z } from "zod";
 import { errorCopy } from "@/shared/lib/error-copy";
 import {
@@ -16,6 +14,7 @@ import {
   isBrowserRuntime,
   isMacHost,
 } from "@/shared/lib/platform";
+import { notify } from "@/shared/lib/toast";
 import { CopyLine } from "../copy-line";
 import { JsonBlock } from "../json-block";
 import styles from "./styles.module.css";
@@ -26,16 +25,49 @@ const McpSnippetSchema = z.object({
   json: z.string().min(1),
 });
 
-export function HostPopover({ host }: { host: McpHostDefinition }) {
-  const [error, setError] = useState("");
-  const snippet = useQuery({
-    queryKey: ["mcp-snippet", host.id],
+/** The launch line and config block a host needs to start Pond's MCP server. */
+export function mcpSnippetQuery(host: McpHostDefinition["id"]) {
+  return {
+    queryKey: ["mcp-snippet", host],
     queryFn: async () =>
       McpSnippetSchema.parse(
-        await window.pond.query("agent.mcpSnippet", { host: host.id }),
+        await window.pond.query("agent.mcpSnippet", { host }),
       ),
     retry: false,
+  };
+}
+
+/** In a visiting browser the install flow opens on the computer that runs the host. */
+export function addToHostLabel(host: McpHostDefinition): string {
+  if (!isBrowserRuntime()) return host.addLabel;
+  return `Add on ${isMacHost() ? "Mac Host" : "Host"}`;
+}
+
+/** Opens the host's own install flow, and says so with a toast when it can't. */
+export async function addPondToHost(host: McpHostDefinition): Promise<void> {
+  if (!isMcpInstallHost(host.id)) return;
+  let description: string;
+  try {
+    const result = await window.pond.query("agent.openMcpInstall", {
+      id: host.id,
+    });
+    if (result.ok) return;
+    description = result.error;
+  } catch (error) {
+    description = errorCopy(
+      error,
+      "Pond couldn't open the install link. Copy the config instead.",
+    );
+  }
+  notify({
+    id: `mcp-install-${host.id}`,
+    title: `Couldn't Add Pond to ${host.name}`,
+    description,
   });
+}
+
+export function HostPopover({ host }: { host: McpHostDefinition }) {
+  const snippet = useQuery(mcpSnippetQuery(host.id));
   const commands = snippet.data
     ? hostSetupCommands(host.id, snippet.data.command, snippet.data.args)
     : [];
@@ -46,42 +78,18 @@ export function HostPopover({ host }: { host: McpHostDefinition }) {
   const browser = isBrowserRuntime();
   const configPath = mcpHostConfigPath(host, hostNavigatorPlatform());
 
-  async function addToClient() {
-    if (!installable) return;
-    setError("");
-    try {
-      const result = await window.pond.query("agent.openMcpInstall", {
-        id: installable,
-      });
-      if (!result.ok) {
-        setError(
-          result.error ??
-            "Could not open that install link. Copy the config instead.",
-        );
-      }
-    } catch (error) {
-      setError(
-        errorCopy(
-          error,
-          "Could not open that install link. Copy the config instead.",
-        ),
-      );
-    }
-  }
-
   return (
     <Popover.Root>
       <Popover.Trigger
         render={
           <Button
-            icon
-            size="xs"
-            variant="ghost"
-            aria-label={`Set up ${host.name}`}
+            size="sm"
+            variant="secondary"
+            aria-label={`Set Up ${host.name}`}
           />
         }
       >
-        <Help size={12} />
+        Set Up
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="left" align="start" sideOffset={8}>
@@ -93,10 +101,8 @@ export function HostPopover({ host }: { host: McpHostDefinition }) {
                 : "The agent can search and read saves."}
             </p>
             {installable ? (
-              <Button size="sm" onClick={() => void addToClient()}>
-                {browser
-                  ? `Add on ${isMacHost() ? "Mac Host" : "Host"}`
-                  : host.addLabel}
+              <Button size="sm" onClick={() => void addPondToHost(host)}>
+                {addToHostLabel(host)}
               </Button>
             ) : null}
             {commands.map((command) => (
@@ -117,11 +123,6 @@ export function HostPopover({ host }: { host: McpHostDefinition }) {
               </>
             ) : null}
             <p className={styles.lead}>{host.hint}</p>
-            {error ? (
-              <p className={styles.error} role="alert">
-                {error}
-              </p>
-            ) : null}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

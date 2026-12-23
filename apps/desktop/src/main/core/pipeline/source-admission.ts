@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { SOURCES } from "@pond/schema/db";
 import type {
   Source,
   SourceGateReason,
@@ -40,13 +41,87 @@ export interface SourceAdmission {
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const AUTH_STOP_MS = DAY_MS;
-/** Automatic gate writes leave a sign-in stop alone until its backoff ends; a reconnect, a retry, or an explicit source action lifts it sooner. */
-const KEEPS_AUTH_STOP = `NOT (
-  source_gates.state = 'open'
+/** Automatic gate writes leave a pause the user chose alone until they resume it, and a sign-in stop until its backoff ends; a reconnect, a retry, or an explicit source action lifts that one sooner. */
+export const KEEPS_EXPLICIT_STOP = `NOT (
+  source_gates.state = 'paused'
+  AND source_gates.reason = 'manual'
+  OR source_gates.state = 'open'
   AND source_gates.reason = 'auth_required'
   AND COALESCE(source_gates.retry_at, 0) > excluded.updated_at
 )`;
 const taskLease = new AsyncLocalStorage<string>();
+/** The part of each budget a walk Pond continues on its own may use; the rest stays free for what you do yourself. */
+const CONTINUED_WALK_SHARE = 0.8;
+/** A continued walk waits for this many requests, so it doesn't open the site to read one page. */
+const CONTINUED_WALK_REQUESTS = 10;
+/** One run that reads an Account's lists. */
+interface ListWalk {
+  /** Pond continued it on its own, so it leaves part of the budget free. */
+  continued: boolean;
+  running: boolean;
+  /** HTTP status of its last request, null when nothing came back, and undefined before the first. */
+  answer: number | null | undefined;
+}
+
+const listWalk = new AsyncLocalStorage<ListWalk>();
+
+export function createListWalk(continued: boolean): ListWalk {
+  return { continued, running: true, answer: undefined };
+}
+
+export async function runListWalk<T>(
+  walk: ListWalk,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await listWalk.run(walk, run);
+  } finally {
+    /** Timers the walk leaves behind keep this context, so it ends with the walk. */
+    walk.running = false;
+  }
+}
+
+/** The walk this code is part of. A queued Save started from inside one isn't. */
+function currentListWalk(): ListWalk | null {
+  const walk = listWalk.getStore();
+  return walk?.running && !taskLease.getStore() ? walk : null;
+}
+
+/** Called with each answer a Source gives. */
+export function noteWalkAnswer(status: number): void {
+  const walk = currentListWalk();
+  if (walk) walk.answer = status;
+}
+
+/**
+ * A list's end counts only when the Source answered. When a request fails, some walks go on with what the page
+ * already shows and take that for the end, which would mark an unread list as finished.
+ */
+export function withKnownEnd<
+  T extends
+    | { ok: true; reachedEnd: boolean; entries: ReadonlyArray<object> }
+    | { ok: false },
+>(result: T): T | { ok: false; reason: "timeout" } {
+  const walk = currentListWalk();
+  if (!result.ok || !result.reachedEnd || walk?.answer === undefined) {
+    return result;
+  }
+  const dropped = walk.answer === null;
+  const refused = walk.answer !== null && walk.answer >= 400;
+  /** A continued walk keeps its place instead of the first posts, which were read before. */
+  if (dropped && result.entries.length > 0 && !walk.continued) {
+    return { ...result, reachedEnd: false };
+  }
+  return dropped || (refused && result.entries.length === 0)
+    ? { ok: false, reason: "timeout" }
+    : result;
+}
+
+/** Whether the Source turned down the last request this walk sent. */
+export function walkTurnedAway(): boolean {
+  const answer = currentListWalk()?.answer;
+  return answer === 401 || answer === 403;
+}
 
 export function withSourceTaskLease<T>(leaseToken: string, run: () => T): T {
   return taskLease.run(leaseToken, run);
@@ -61,6 +136,7 @@ export function inspectSourceAdmission(
   source: Source,
   at: number,
   leaseToken?: string,
+  share = 1,
 ): SourceAdmission {
   const gate = GateRowSchema.nullable().parse(
     sqlite
@@ -109,7 +185,9 @@ export function inspectSourceAdmission(
     };
   }
 
-  const profile = syncConfigFor(source).rate;
+  const { rate } = syncConfigFor(source);
+  const maxPerHour = Math.floor(rate.maxPerHour * share);
+  const maxPerDay = Math.floor(rate.maxPerDay * share);
   const rows = z.array(LedgerRowSchema).parse(
     sqlite
       .prepare(
@@ -133,8 +211,8 @@ export function inspectSourceAdmission(
     }
   }
   const budgetRelease = Math.max(
-    hourCount >= profile.maxPerHour ? hourRelease : 0,
-    dayCount >= profile.maxPerDay ? dayRelease : 0,
+    hourCount >= maxPerHour ? hourRelease : 0,
+    dayCount >= maxPerDay ? dayRelease : 0,
   );
   if (budgetRelease > at) {
     return {
@@ -152,7 +230,7 @@ export function inspectSourceAdmission(
     needsProbe: gate?.state === "open" || gate?.state === "half_open",
     permits: Math.max(
       0,
-      Math.min(profile.maxPerHour - hourCount, profile.maxPerDay - dayCount),
+      Math.min(maxPerHour - hourCount, maxPerDay - dayCount),
     ),
   };
 }
@@ -193,13 +271,17 @@ export async function recordSourceRequest(
 ): Promise<SourceAdmission> {
   const db = await getDb();
   const at = Date.now();
-  return db.$raw
+  const lease = taskLease.getStore();
+  const walk = currentListWalk();
+  const share = walk?.continued ? CONTINUED_WALK_SHARE : 1;
+  const admission = db.$raw
     .transaction(() => {
       const admission = inspectSourceAdmission(
         db.$raw,
         source,
         at,
-        taskLease.getStore(),
+        lease,
+        share,
       );
       if (!admission.admitted) return admission;
       db.$raw
@@ -215,6 +297,38 @@ export async function recordSourceRequest(
       return admission;
     })
     .immediate();
+  if (walk && admission.admitted) walk.answer = null;
+  return admission;
+}
+
+/** When the Source next has room for a continued walk, as its request history stands now. */
+export async function continuedWalkRoomAt(source: Source): Promise<number> {
+  const db = await getDb();
+  const at = Date.now();
+  const { rate } = syncConfigFor(source);
+  const sent = z.array(z.number()).parse(
+    db.$raw
+      .prepare(
+        `SELECT requested_at FROM source_request_ledger
+        WHERE source = ? AND requested_at >= ?
+        ORDER BY requested_at ASC`,
+      )
+      .pluck()
+      .all(source, at - DAY_MS),
+  );
+  let roomAt = at;
+  for (const [windowMs, max] of [
+    [HOUR_MS, rate.maxPerHour],
+    [DAY_MS, rate.maxPerDay],
+  ] as const) {
+    const allowed =
+      Math.floor(max * CONTINUED_WALK_SHARE) - CONTINUED_WALK_REQUESTS;
+    const recent = sent.filter((sentAt) => sentAt >= at - windowMs);
+    /** Once this request leaves the window, only `allowed` are left in it. */
+    const last = recent.at(-allowed - 1);
+    if (last !== undefined) roomAt = Math.max(roomAt, last + windowMs + 1);
+  }
+  return roomAt;
 }
 
 export async function transitionSourceGate(input: {
@@ -223,7 +337,7 @@ export async function transitionSourceGate(input: {
   reason: SourceGateReason | null;
   retryAt: number | null;
   resetFailures?: boolean;
-  overrideAuthStop?: boolean;
+  overrideStop?: boolean;
 }): Promise<void> {
   const db = await getDb();
   const at = Date.now();
@@ -246,7 +360,7 @@ export async function transitionSourceGate(input: {
         END,
         version = source_gates.version + 1,
         updated_at = excluded.updated_at
-      WHERE ? OR ${KEEPS_AUTH_STOP}`,
+      WHERE ? OR ${KEEPS_EXPLICIT_STOP}`,
     )
     .run(
       input.source,
@@ -256,7 +370,7 @@ export async function transitionSourceGate(input: {
       at,
       input.resetFailures ? 1 : 0,
       input.resetFailures ? 1 : 0,
-      input.overrideAuthStop ? 1 : 0,
+      input.overrideStop ? 1 : 0,
     );
 }
 
@@ -283,7 +397,7 @@ function openAuthStopSync(
         failure_window_started_at = NULL,
         version = source_gates.version + 1,
         updated_at = excluded.updated_at
-      WHERE ${KEEPS_AUTH_STOP}`,
+      WHERE ${KEEPS_EXPLICIT_STOP}`,
     )
     .run(source, retryAt, at);
   sqlite
@@ -342,6 +456,45 @@ export function liftAuthStopSync(
         AND deferred_reason = 'auth_required'`,
     )
     .run(at, at, source);
+}
+
+/** Sources the user paused in the open Library. */
+export function manuallyPausedSourcesSync(
+  sqlite: Database.Database,
+): Array<Source> {
+  return z
+    .array(z.object({ source: z.enum(SOURCES) }))
+    .parse(
+      sqlite
+        .prepare(
+          `SELECT source FROM source_gates
+          WHERE state = 'paused' AND reason = 'manual'`,
+        )
+        .all(),
+    )
+    .map((row) => row.source);
+}
+
+/** A pause parks work with no date to retry at, so resuming has to wake it. */
+export function wakePausedTasksSync(
+  sqlite: Database.Database,
+  at: number,
+  source: Source | null = null,
+): void {
+  sqlite
+    .prepare(
+      `UPDATE tasks
+      SET
+        status = 'pending',
+        deferred_reason = NULL,
+        next_run_at = @at,
+        updated_at = @at
+      WHERE
+        status = 'deferred'
+        AND deferred_reason = 'source_paused'
+        AND (@source IS NULL OR source = @source)`,
+    )
+    .run({ at, source });
 }
 
 export async function stopSourceForSignIn(source: Source): Promise<boolean> {

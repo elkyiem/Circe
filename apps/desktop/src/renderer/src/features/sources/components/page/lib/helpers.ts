@@ -1,17 +1,35 @@
-import {
-  watchHandleLabel,
-  watchKindLabel,
-  watchSourceLabel,
-} from "@pond/schema/watches";
+import type { WatchKind } from "@pond/schema/db";
+import { watchHandleLabel } from "@pond/schema/watches";
+import { messages } from "@shared/i18n";
+import { watchSourceName } from "@shared/watch-source";
 import { cardModel } from "@/features/sources/components/sync-monitor/lib/helpers";
 import type { CardModel } from "@/features/sources/components/sync-monitor/lib/helpers";
 import type { AccountRow } from "@/features/sources/hooks/use-accounts";
-import { watchedFolderName } from "@/features/sources/hooks/use-watched-folder";
+import { watchedFolderTitle } from "@/features/sources/hooks/use-watched-folder";
 import type { WatchedFolderStatus } from "@/features/sources/hooks/use-watched-folder";
 import type { WatchRow } from "@/features/sources/hooks/use-watches";
+import { continuesLabel } from "@/features/sources/lib/continuation";
 import { getSourceDef } from "@/features/sources/lib/registry";
 import { sourceStatusId, sourceStatusLabel } from "./filters";
 import type { FilterableSource, SourceStatusId } from "./filters";
+
+const t = messages("sources");
+
+const WATCH_TYPE_LABELS = {
+  user: t("kindAccountLabel"),
+  channel: t("kindChannelLabel"),
+  group: t("kindGroupLabel"),
+  playlist: t("kindPlaylistLabel"),
+  board: t("kindBoardLabel"),
+  cluster: t("kindClusterLabel"),
+  feed: t("kindFeedLabel"),
+  list: t("kindListLabel"),
+} satisfies Record<WatchKind, string>;
+
+/** What a watch follows, as the Type column and the inspector name it. */
+export function watchTypeLabel(kind: WatchKind | undefined): string {
+  return kind ? WATCH_TYPE_LABELS[kind] : t("kindAccountLabel");
+}
 
 export type SourceEntry =
   | { kind: "account"; row: AccountRow }
@@ -46,23 +64,19 @@ function sourceRowName(entry: RemoteSourceEntry): string {
 }
 
 function typeLabel(entry: RemoteSourceEntry): string {
-  if (entry.kind === "account") return "Account";
-  const kind = watchKindLabel(entry.row.kind);
-  return kind.charAt(0).toUpperCase() + kind.slice(1);
+  if (entry.kind === "account") return t("kindAccountLabel");
+  return watchTypeLabel(entry.row.kind);
 }
 
-export function toFolderTableRow(
-  status: WatchedFolderStatus,
-): SourceTableRow | null {
-  if (!status.path) return null;
+export function toFolderTableRow(status: WatchedFolderStatus): SourceTableRow {
   const imported = status.history.filter((item) => item.ok);
   const lastMs = imported[0]?.at ?? status.history[0]?.at ?? null;
   const statusId: SourceStatusId = status.enabled ? "active" : "paused";
   return {
-    id: `folder:${status.path}`,
+    id: `folder:${status.id}`,
     kind: "folder",
     source: null,
-    name: watchedFolderName(status.path),
+    name: watchedFolderTitle(status),
     handle: null,
     avatarUrl: null,
     items: imported.length,
@@ -70,8 +84,8 @@ export function toFolderTableRow(
     lastSyncedMs: lastMs ?? Number.NEGATIVE_INFINITY,
     statusId,
     statusLabel: sourceStatusLabel(statusId),
-    sourceLabel: "Local",
-    kindLabel: "Folder",
+    sourceLabel: t("localLabel"),
+    kindLabel: t("kindFolderLabel"),
     model: cardModel(undefined),
     entry: { kind: "folder", row: status },
   };
@@ -83,6 +97,8 @@ export function toSourceTableRow(
 ): SourceTableRow {
   const statusId = sourceStatusId(model.tone, model.connected);
   const lastSyncedAt = entry.row.sync?.lastSyncedAt ?? null;
+  const continuation =
+    entry.kind === "account" ? entry.row.sync.continuation : null;
   const lastSyncedMs = lastSyncedAt
     ? new Date(lastSyncedAt).getTime()
     : Number.NEGATIVE_INFINITY;
@@ -97,10 +113,13 @@ export function toSourceTableRow(
     lastSyncedAt,
     lastSyncedMs,
     statusId,
-    statusLabel: sourceStatusLabel(statusId),
+    statusLabel:
+      statusId === "active" && continuation
+        ? continuesLabel(continuation.at)
+        : sourceStatusLabel(statusId),
     sourceLabel:
       entry.kind === "watch"
-        ? watchSourceLabel(entry.row.source)
+        ? watchSourceName(entry.row.source)
         : getSourceDef(entry.row.source).label,
     kindLabel: typeLabel(entry),
     model,

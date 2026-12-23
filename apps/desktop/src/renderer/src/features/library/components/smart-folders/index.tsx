@@ -9,6 +9,7 @@ import type { SavedView } from "@pond/schema/db";
 import { EMPTY_QUERY } from "@pond/schema/filters/types";
 import type { Query } from "@pond/schema/filters/types";
 import { Menu, Sidebar } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import { useSelector } from "@tanstack/react-store";
 import { useMemo, useState } from "react";
 import {
@@ -26,10 +27,12 @@ import {
 } from "@/features/library/state/saved-views";
 import { useActiveViewId } from "@/features/library/state/view-store";
 import { savesStore } from "@/features/saves/pool";
+import { useNlFacets } from "@/features/search";
 import {
   SidebarSectionMenu,
   useRevealSidebarSection,
 } from "@/features/settings";
+import { sourceRuleChoices } from "@/features/sources";
 import { useTagGroups, useTags } from "@/features/tags";
 import { newRule } from "@/shared/components/conditions-editor";
 import { ruleChoices } from "@/shared/components/conditions-editor/choices";
@@ -42,6 +45,8 @@ import { smartFolderRows, smartFolderSortableIds } from "./reorder";
 import { RuleDialog } from "./rule-dialog";
 import type { EditorRequest } from "./types";
 import { useSmartFolderDrag } from "./use-smart-folder-drag";
+
+const t = messages("library");
 
 async function countMatches(query: Query): Promise<number> {
   const result = await window.pond.query("saves.queryCount", { query });
@@ -159,16 +164,18 @@ export function SmartFoldersSection({ active = true }: { active?: boolean }) {
         <SidebarSectionMenu
           section="smartFolders"
           search
-          searchLabel="Search Smart Folder operations"
+          searchLabel={t("smartFoldersSearchHint")}
           buildItems={items}
         >
           <Sidebar.GroupHeader>
             <Sidebar.CollapsibleGroupLabel>
-              Smart Folders
+              {t("smartFoldersLabel")}
             </Sidebar.CollapsibleGroupLabel>
             {organization.selected.length > 1 ? (
               <Sidebar.Count aria-live="polite">
-                {organization.selected.length} selected
+                {t("folderSelectedCount", {
+                  number: organization.selected.length,
+                })}
               </Sidebar.Count>
             ) : null}
             <Menu.Root>
@@ -176,7 +183,7 @@ export function SmartFoldersSection({ active = true }: { active?: boolean }) {
                 icon
                 size="sm"
                 variant="ghost"
-                aria-label="New Smart Folder, Group, or Saved View"
+                aria-label={t("smartFoldersNewMenuLabel")}
               >
                 <IconPlus />
               </Menu.Trigger>
@@ -212,7 +219,7 @@ export function SmartFoldersSection({ active = true }: { active?: boolean }) {
             <Sidebar.CollapsibleGroupContent
               ref={treeRoot}
               role="tree"
-              aria-label="Smart Folders"
+              aria-label={t("smartFoldersLabel")}
               aria-multiselectable
               inert={!open}
               aria-hidden={!open}
@@ -253,7 +260,7 @@ export function SmartFoldersSection({ active = true }: { active?: boolean }) {
             <Sidebar.Icon>
               <IconPlus />
             </Sidebar.Icon>
-            <Sidebar.ItemLabel>New Smart Folder</Sidebar.ItemLabel>
+            <Sidebar.ItemLabel>{t("smartFolderNewLabel")}</Sidebar.ItemLabel>
           </Sidebar.Item>
         ) : null}
       </Sidebar.CollapsibleGroup>
@@ -274,6 +281,17 @@ function SmartFolderEditor({
   const folders = useFolders();
   const tags = useTags();
   const tagGroups = useTagGroups();
+  const { sources } = useNlFacets();
+  const choices = useMemo(
+    () =>
+      ruleChoices({
+        folders,
+        tags,
+        tagGroups,
+        sources: sourceRuleChoices(sources),
+      }),
+    [folders, sources, tagGroups, tags],
+  );
   const view = request.mode === "edit" ? request.view : null;
   const parentId =
     request.mode === "edit" ? request.view.parentId : request.parentId;
@@ -303,7 +321,7 @@ function SmartFolderEditor({
       query={initialQuery}
       inheritedQuery={inheritedQuery}
       parentName={parent?.name}
-      choices={ruleChoices({ folders, tags, tagGroups })}
+      choices={choices}
       count={countMatches}
       onClose={onClose}
       onSave={async (name, query) => {

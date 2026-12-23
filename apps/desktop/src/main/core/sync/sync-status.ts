@@ -1,5 +1,10 @@
 import type { Source } from "@pond/schema/db";
+import { sourceLabel } from "@pond/schema/sources";
 import log from "electron-log/main.js";
+import { isSourcePausedByUser } from "../pipeline/rate-governor";
+
+/** "continue" reads the rest of a list whose walk a request limit or page cap ended. */
+export type SyncTrigger = "manual" | "cron" | "launch" | "continue";
 
 export interface SyncStatusUpdate {
   accountId: string;
@@ -51,6 +56,8 @@ export interface InFlight {
   startedAt: number;
   watchdog: ReturnType<typeof setTimeout>;
   source: Source;
+  /** The person stopped it, rather than a pause or Pond closing. */
+  cancelled?: boolean;
 }
 
 export const inFlight = new Map<string, InFlight>();
@@ -65,9 +72,36 @@ export function cancelAllSyncs(): void {
   }
 }
 
-export function cancelSync(accountId: string): void {
+/** Stops a source's running fetches, which would otherwise wait on the pause and report a rate limit. */
+export function cancelSourceSyncs(source: Source): void {
+  for (const [accountId, entry] of inFlight) {
+    if (entry.source === source) cancelSync(accountId);
+  }
+}
+
+/** Whether a fetch must wait because the user paused its source. Only a fetch they asked for says so. */
+export function skipsPausedSource(
+  accountId: string,
+  source: Source,
+  trigger: SyncTrigger = "manual",
+): boolean {
+  if (!isSourcePausedByUser(source)) return false;
+  log.info(`[pond sync] ${source} is paused, skipping ${accountId}`);
+  if (trigger === "manual") {
+    emit({
+      accountId,
+      source,
+      state: "paused",
+      message: `${sourceLabel(source)} is paused. Resume it in Downloads.`,
+    });
+  }
+  return true;
+}
+
+export function cancelSync(accountId: string, byPerson = false): void {
   const entry = inFlight.get(accountId);
   if (!entry) return;
+  if (byPerson) entry.cancelled = true;
   entry.controller.abort();
   emit({
     accountId,

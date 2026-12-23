@@ -1,8 +1,9 @@
 /** Background work bound to the open Library. Launch starts it once; a Library switch stops it and starts it again. */
 import log from "electron-log/main.js";
 import { registerSyncActionListener } from "./core/executor";
+import { UNBOUND_LIBRARY_ID } from "./lib/library-id";
 import { labelWork } from "./lib/main-thread-work";
-import { libraryRoot } from "./paths";
+import { libraryId, libraryRoot } from "./paths";
 
 let generation = 0;
 let stopDisplacementWatch: (() => void) | null = null;
@@ -79,16 +80,34 @@ export async function startLibraryBackgroundWork(): Promise<void> {
       );
     };
 
+  /**
+   * Makes the Saves a phone asked for in the Library folder, such as one in iCloud Drive that
+   * the phone writes to directly. A Library synced through a bucket gets them after each sync too.
+   */
+  const phoneRequests = step("library:requests", async () => {
+    const [{ processRequests }, { requestHandlers }] = await Promise.all([
+      import("./core/library-sync/requests"),
+      import("./core/library-sync/request-handlers"),
+    ]);
+    await processRequests(libraryRoot(), requestHandlers);
+  });
+
   /** Starts before the full scan, so a record that changes while it walks is read again. */
   await import("./core/scan").then((module) => {
     if (!live()) return;
     stopLibraryWatch?.();
-    stopLibraryWatch = module.watchLibraryChanges(libraryRoot());
+    stopLibraryWatch = module.watchLibraryChanges(libraryRoot(), () => {
+      void phoneRequests();
+    });
   });
+  void phoneRequests();
 
   void scanModule
     .reconcileLibrary()
-    .catch((cause: unknown) => log.warn("[pond] scan failed", cause))
+    .catch((cause: unknown) => {
+      /** Opening another Library stops this scan on purpose. */
+      if (live()) log.warn("[pond] scan failed", cause);
+    })
     .finally(() => {
       if (!live()) {
         return;
@@ -151,6 +170,15 @@ export async function startLibraryBackgroundWork(): Promise<void> {
         await module.retryFailedArtifacts();
       }),
     );
+  void import("./core/library-sync/runtime")
+    .then(({ librarySync }) => {
+      const id = libraryId();
+      if (!live() || id === UNBOUND_LIBRARY_ID) return;
+      return librarySync.start(libraryRoot(), id);
+    })
+    .catch((cause: unknown) =>
+      log.warn("[pond] library sync failed to start", cause),
+    );
   void import("./core/rules/service")
     .then((module) => (live() ? module.startRules() : undefined))
     .catch((cause: unknown) => log.warn("[pond] rules failed to start", cause));
@@ -165,6 +193,9 @@ export async function startLibraryBackgroundWork(): Promise<void> {
 export function stopLibraryBackgroundWork(): void {
   generation += 1;
   void import("./core/rules/service").then((module) => module.stopRules());
+  void import("./core/library-sync/runtime").then(({ librarySync }) =>
+    librarySync.stop(),
+  );
   stopMediaWarmer?.();
   stopFingerprintWorker?.();
   stopDocumentTextWorker?.();

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { BrowserWindow, WebContents } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
+import { noteWalkAnswer } from "../../pipeline/source-admission";
 
 export function looksLikeAuthWall(currentUrl: string): boolean {
   try {
@@ -66,36 +67,45 @@ export function looksLikeChallenge(currentUrl: string): null | {
   }
 }
 
+type LoadFailed = (
+  event: Electron.Event,
+  code: number,
+  desc: string,
+  failedUrl: string,
+  isMainFrame: boolean,
+) => void;
+
+/** The part of a window that loading a page needs, so a test can stand in for it. */
+interface NavigationWindow {
+  webContents: Pick<WebContents, "loadURL" | "stop"> & {
+    once(event: "did-finish-load", listener: () => void): void;
+    on(event: "did-fail-load", listener: LoadFailed): void;
+    off(event: "did-finish-load", listener: () => void): void;
+    off(event: "did-fail-load", listener: LoadFailed): void;
+  };
+}
+
+/**
+ * Loads `url` and says whether it finished in time. An abort rejects at once and drops the timeout,
+ * which would otherwise stop whatever page the window shows next.
+ */
 export async function navigateWithTimeout(
-  win: BrowserWindow,
+  win: NavigationWindow,
   url: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<boolean> {
+  signal?.throwIfAborted();
   const wc = win.webContents;
-  const finished = new Promise<boolean>((resolve) => {
-    const onDone = () => {
-      cleanup();
-      resolve(true);
-    };
-    const onFail = (
-      _e: Electron.Event,
-      code: number,
-      desc: string,
-      failedUrl: string,
-      isMainFrame: boolean,
-    ) => {
-      if (!isMainFrame || code === -3) return;
-      log.info("[pond scrape] nav load failed", { code, desc, failedUrl });
-      cleanup();
-      resolve(false);
-    };
-    const cleanup = () => {
-      wc.off("did-finish-load", onDone);
-      wc.off("did-fail-load", onFail);
-    };
-    wc.once("did-finish-load", onDone);
-    wc.on("did-fail-load", onFail);
-  });
+  const { promise: finished, resolve } = Promise.withResolvers<boolean>();
+  const onDone = () => resolve(true);
+  const onFail: LoadFailed = (_e, code, desc, failedUrl, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;
+    log.info("[pond scrape] nav load failed", { code, desc, failedUrl });
+    resolve(false);
+  };
+  wc.once("did-finish-load", onDone);
+  wc.on("did-fail-load", onFail);
 
   /** loadURL can hang on stalled hosts; race the whole nav against a timeout and stop on miss. */
   const navPromise = (async () => {
@@ -116,8 +126,11 @@ export async function navigateWithTimeout(
   const TIMEOUT = Symbol("nav-timeout");
   const result = await Promise.race([
     navPromise,
-    sleep(timeoutMs).then(() => TIMEOUT),
-  ]);
+    sleep(timeoutMs, TIMEOUT, { signal }),
+  ]).finally(() => {
+    wc.off("did-finish-load", onDone);
+    wc.off("did-fail-load", onFail);
+  });
   if (result === TIMEOUT) {
     try {
       wc.stop();
@@ -126,6 +139,7 @@ export async function navigateWithTimeout(
     }
     return false;
   }
+  if (result === true) noteWalkAnswer(200);
   return result === true;
 }
 

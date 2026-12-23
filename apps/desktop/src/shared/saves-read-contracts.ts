@@ -16,6 +16,7 @@ export interface SavesReadQueryInputs {
   "saves.sidebarCounts": { recentIds?: Array<string> };
   "saves.queryPage": LibraryQueryRequest;
   "saves.queryIds": LibraryQueryRequest;
+  "saves.queryRelated": LibraryQueryRequest;
   "saves.queryCount": { query: Query };
   "saves.splitPosts": EmptyInput;
   "saves.get": SavesIdInput;
@@ -23,6 +24,8 @@ export interface SavesReadQueryInputs {
   "saves.listPage": {
     limit?: number;
     cursor?: { savedAt: number; id: string } | null;
+    /** Leaves out Saves in Trash and those still downloading or failed. */
+    completeOnly?: boolean;
   };
   "saves.searchFts": {
     q: string;
@@ -51,9 +54,10 @@ export interface SavesReadQueryInputs {
   };
   "saves.getMany": SavesIdsInput;
   "saves.rawJson": SavesIdInput;
+  "saves.transcript": SavesIdInput;
   "saves.filePath": SavesFileInput;
   "saves.getEmbedding": SavesIdInput;
-  "saves.documentExcerpt": SavesIdInput;
+  "saves.embeddingInput": SavesIdInput;
   "saves.publicImageUrl": SavesIdInput;
   "saves.fontStatus": SavesIdInput;
   "saves.embeddings": EmptyInput;
@@ -64,6 +68,8 @@ export interface SavesReadQueryResults {
   "saves.sidebarCounts": LibrarySidebarCounts;
   "saves.queryPage": LibraryQueryPage;
   "saves.queryIds": { ids: Array<string>; revision: number; libraryId: string };
+  /** Saves close in meaning to the search that its words don't find, closest first. Not `ready` while the model loads. */
+  "saves.queryRelated": { ids: Array<string>; ready: boolean };
   "saves.queryCount": { count: number };
   "saves.splitPosts": Array<SplitPostSummary>;
   "saves.get": WireSave | null;
@@ -102,13 +108,19 @@ export interface SavesReadQueryResults {
   "saves.query": { ids: Array<string> };
   "saves.getMany": Array<WireSave>;
   "saves.rawJson": { id: string; rawJson: RawJson | null };
+  "saves.transcript": { transcript: string | null };
   "saves.filePath": { ok: true; path: string } | { ok: false; reason: string };
   "saves.getEmbedding": {
     id: string;
     embedding: Array<number> | null;
     embeddingModel: string | null;
   };
-  "saves.documentExcerpt": { id: string; text: string | null };
+  "saves.embeddingInput": {
+    id: string;
+    title: string | null;
+    text: string;
+    input: string | null;
+  };
   "saves.publicImageUrl": OkResult<{ url: string | null }>;
   "saves.fontStatus": { activated: boolean; path?: string };
   "saves.embeddings": Array<{

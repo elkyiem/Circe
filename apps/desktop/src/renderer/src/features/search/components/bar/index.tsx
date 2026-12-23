@@ -5,6 +5,7 @@ import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
+import { messages } from "@shared/i18n";
 import log from "electron-log/renderer";
 import {
   $createTextNode,
@@ -34,13 +35,15 @@ import {
 import { buildSearchScopeItems } from "./search-scope-menu";
 import styles from "./styles.module.css";
 
+const searchText = messages("search");
+
 export interface SearchComposerProps {
   placeholder?: string;
   children?: ReactNode;
 }
 
 export function SearchComposer({
-  placeholder = "Search…",
+  placeholder = searchText("placeholder"),
   children,
 }: SearchComposerProps = {}) {
   const initialConfig = useMemo(
@@ -154,7 +157,7 @@ function SearchField({ placeholder }: { placeholder: string }) {
                 <ContentEditable
                   className={styles.input}
                   spellCheck={false}
-                  ariaLabel="Search"
+                  ariaLabel={searchText("searchLabel")}
                   data-library-search=""
                   onKeyDown={stopAppHotkeysFromEditable}
                 />

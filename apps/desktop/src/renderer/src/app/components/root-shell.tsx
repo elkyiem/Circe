@@ -33,8 +33,13 @@ import { ViewerPreload } from "@/features/saves/effects/viewer-preload";
 import { openSave, useOpenSaveId } from "@/features/saves/lib/save-nav";
 import { SourceFlowHost } from "@/features/sources/components/flow";
 import { getAppHistory } from "@/shared/lib/app-router";
-import { settingsHref } from "@/shared/lib/open-settings";
+import {
+  lazyWithPreload,
+  preloadWhenIdle,
+} from "@/shared/lib/lazy-with-preload";
+import { openSettingsPath } from "@/shared/lib/open-settings";
 import { useRouteMeta } from "@/shared/lib/route-meta";
+import { useSettingsDialog } from "@/shared/state/settings-dialog";
 
 /** Main-process links still name a Save by path; the renderer opens it over the current route. */
 const SAVE_PATH = /^\/save\/([^/]+)$/;
@@ -60,6 +65,24 @@ function DownloadDialogSlot() {
   return (
     <Suspense fallback={null}>
       <DownloadDialogHost />
+    </Suspense>
+  );
+}
+
+const SettingsDialog = lazyWithPreload(() =>
+  import("@/features/settings/dialog").then((module) => module.SettingsDialog),
+);
+
+/** Settings loads once the app is idle and mounts the first time it opens, then stays mounted so it can animate closed. */
+function SettingsDialogSlot() {
+  const { open } = useSettingsDialog();
+  const [loaded, setLoaded] = useState(open);
+  if (open && !loaded) setLoaded(true);
+  useEffect(() => preloadWhenIdle(SettingsDialog.preload), []);
+  if (!loaded) return null;
+  return (
+    <Suspense fallback={null}>
+      <SettingsDialog />
     </Suspense>
   );
 }
@@ -105,6 +128,7 @@ function AppHosts() {
       <SnoozeDialogHost />
       <ThumbnailViewerHost />
       <CommandMenuHost />
+      <SettingsDialogSlot />
     </>
   );
 }
@@ -118,7 +142,8 @@ function useMainProcessNavigation() {
         openSave(decodeURIComponent(saveId));
         return;
       }
-      getAppHistory()?.push(pathname === "/settings" ? settingsHref() : path);
+      if (openSettingsPath(path)) return;
+      getAppHistory()?.push(path);
     });
   }, []);
 }

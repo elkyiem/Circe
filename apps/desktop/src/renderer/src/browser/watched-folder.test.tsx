@@ -28,22 +28,30 @@ it("sends the operation-scoped handle instead of the displayed Mac path", async 
   const requests: Array<[string, string | undefined]> = [];
   const client = createBrowserWatchedFolder(async (path, body) => {
     requests.push([path, body]);
-    return { ok: true, path: entry.path };
+    return { ok: true, id: "incoming", path: entry.path };
   });
-  const selected = client.query("autoImport.pickFolder", {});
+  const selected = client.query("autoImport.pickFolder", { id: "incoming" });
   finishHostLocation({ entry });
-  await expect(selected).resolves.toEqual({ ok: true, path: entry.path });
+  await expect(selected).resolves.toEqual({
+    ok: true,
+    id: "incoming",
+    path: entry.path,
+  });
   expect(requests).toEqual([
     [
       "watched-folder",
       JSON.stringify({
         name: "autoImport.pickFolder",
-        params: { folder: entry.handle },
+        params: { folder: entry.handle, id: "incoming" },
       }),
     ],
   ]);
   await expect(
-    client.query("autoImport.set", { path: entry.path, enabled: true }),
+    client.query("autoImport.set", {
+      id: "incoming",
+      path: entry.path,
+      enabled: true,
+    }),
   ).rejects.toThrow();
   expect(requests).toHaveLength(1);
 });

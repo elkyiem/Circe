@@ -1,19 +1,35 @@
 import { OPS, queueGenerations, SOURCES, saves, tasks } from "@pond/schema/db";
-import type { NewTask, Source } from "@pond/schema/db";
+import type { NewTask, Op, Source } from "@pond/schema/db";
 import type Database from "better-sqlite3";
 import { and, eq, inArray, isNull, lte, ne, notExists, or } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { ulid } from "ulid";
 import { z } from "zod";
+import { TASK_PRIORITY_RANK } from "../../database/task-frontier";
 import { getDb } from "../../db";
+import type { Db } from "../../db";
 import { persistSave } from "../persist-save";
-import { isInteractiveTask, TaskPayloadSchema } from "./priority";
+import {
+  INTERACTIVE_PRIORITY,
+  isInteractiveTask,
+  TaskPayloadSchema,
+} from "./priority";
+import type { TaskPayload } from "./priority";
 import { completeQueueGenerationIfSettled } from "./queue-generations";
 import { POLL_INTERVAL_MS, TaskLeaseExpiredError } from "./reconciler-config";
 import type { DueTask } from "./reconciler-config";
-import { claimSourceProbe, inspectSourceAdmission } from "./source-admission";
+import {
+  claimSourceProbe,
+  inspectSourceAdmission,
+  manuallyPausedSourcesSync,
+} from "./source-admission";
 import type { SourceAdmission } from "./source-admission";
-import { isSourceTask } from "./source-tasks";
+import {
+  freshHarvestCutoff,
+  isSourceTask,
+  LOCAL_TASK_SQL,
+  sendsSourceRequest,
+} from "./source-tasks";
 import { maxAttemptsFor, planOps } from "./specs";
 import { handleFailure } from "./task-settlement";
 import { createWebHostSlots, webHostFor } from "./web-host-slots";
@@ -29,6 +45,13 @@ const ClaimCandidateSchema = z.object({
   generationId: z.string().nullable(),
   saveSource: z.enum(SOURCES),
   url: z.string(),
+});
+
+const RankedCandidateSchema = ClaimCandidateSchema.extend({
+  attempts: z.number(),
+  nextRunAt: z.number(),
+  createdAt: z.number(),
+  priorityRank: z.number(),
 });
 
 const RunningHostTaskSchema = z.object({
@@ -48,6 +71,8 @@ export interface ClaimDueTasksOptions {
   availableByOp: Readonly<Partial<Record<DueTask["op"], number>>>;
   availableInteractive: number;
   availableBackground: number;
+  /** How many more tasks of a Source may ask its site for something right now. */
+  requestRoom?: (source: Source) => number;
   /** Saves that still have a worker, so none of their tasks is claimed yet. */
   busySaveIds?: ReadonlyArray<string>;
 }
@@ -58,108 +83,15 @@ export async function claimDueTasks(
   const db = await getDb();
   const at = Date.now();
   const leaseExpiresAt = at + TASK_LEASE_MS;
+  const localIds = new Set<string>();
   const claimedIds = db.$raw
     .transaction(() => {
-      const candidates = z.array(ClaimCandidateSchema).parse(
-        db.$raw
-          .prepare(
-            `SELECT * FROM (
-            SELECT
-              tasks.id,
-              tasks.save_id AS saveId,
-              tasks.source,
-              tasks.op,
-              tasks.payload,
-              tasks.cancellation_fence AS cancellationFence,
-              tasks.generation_id AS generationId,
-              saves.source AS saveSource,
-              saves.url AS url,
-              tasks.attempts,
-              tasks.next_run_at AS nextRunAt,
-              tasks.created_at AS createdAt,
-              CASE json_extract(tasks.payload, '$.priority')
-                WHEN 'interactive' THEN 0
-                ELSE 1
-              END AS priorityRank,
-              /* Never-attempted work first: retry backoff would otherwise let a
-                 few repeatedly failing tasks win every claim and starve the
-                 rest of the queue. */
-              ROW_NUMBER() OVER (
-                PARTITION BY tasks.source, tasks.op
-                ORDER BY
-                  CASE json_extract(tasks.payload, '$.priority')
-                    WHEN 'interactive' THEN 0
-                    ELSE 1
-                  END,
-                  tasks.attempts ASC,
-                  tasks.next_run_at ASC,
-                  tasks.created_at ASC
-              ) AS laneRank
-            FROM tasks
-            INNER JOIN saves ON saves.id = tasks.save_id
-            LEFT JOIN queue_generations
-              ON queue_generations.id = tasks.generation_id
-            WHERE
-              tasks.status IN ('pending', 'deferred')
-              AND tasks.next_run_at <= ?
-              AND (
-                saves.status = 'ingesting'
-                OR (
-                  saves.status = 'failed'
-                  AND queue_generations.kind = 'retry'
-                  AND queue_generations.status = 'active'
-                )
-              )
-              AND saves.deleted_at IS NULL
-              AND tasks.save_id NOT IN (SELECT value FROM json_each(?))
-              AND (
-                tasks.generation_id IS NULL
-                OR queue_generations.status = 'active'
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM tasks AS peers
-                WHERE peers.save_id = tasks.save_id
-                  AND peers.status NOT IN ('done', 'cancelled')
-                  AND CASE peers.op
-                    WHEN 'harvest_metadata' THEN 0
-                    WHEN 'capture_tweet' THEN 1
-                    WHEN 'fetch_avatar' THEN 2
-                    WHEN 'render_text_cover' THEN 3
-                    WHEN 'fetch_blobs' THEN 4
-                    WHEN 'archive_page' THEN 5
-                    WHEN 'capture_page' THEN 5
-                    WHEN 'fetch_video_ytdlp' THEN 6
-                    WHEN 'ensure_poster' THEN 7
-                    WHEN 'finalize' THEN 8
-                  END < CASE tasks.op
-                    WHEN 'harvest_metadata' THEN 0
-                    WHEN 'capture_tweet' THEN 1
-                    WHEN 'fetch_avatar' THEN 2
-                    WHEN 'render_text_cover' THEN 3
-                    WHEN 'fetch_blobs' THEN 4
-                    WHEN 'archive_page' THEN 5
-                    WHEN 'capture_page' THEN 5
-                    WHEN 'fetch_video_ytdlp' THEN 6
-                    WHEN 'ensure_poster' THEN 7
-                    WHEN 'finalize' THEN 8
-                  END
-              )
-            )
-            /* A source that can't send yet would otherwise fill the whole
-               window with its backlog, and sources with budget left would
-               wait behind it. */
-            WHERE laneRank <= ?
-            ORDER BY priorityRank, attempts ASC, nextRunAt ASC, createdAt ASC
-            LIMIT ?`,
-          )
-          .all(
-            at,
-            JSON.stringify(options.busySaveIds ?? []),
-            CLAIM_LANE_LIMIT,
-            CLAIM_CANDIDATE_LIMIT,
-          ),
+      const candidates = claimCandidates(db.$raw, options, at);
+      /* Taking turns comes before the limit, or a few long lanes could fill the whole window. */
+      const ordered = fairCandidates(candidates).slice(
+        0,
+        CLAIM_CANDIDATE_LIMIT,
       );
-      const ordered = fairCandidates(candidates);
       const hostSlots = createWebHostSlots(runningWebHostTasks(db.$raw));
       const available = { ...options.availableByOp };
       /* Nothing in this pass writes the request ledger, so one read per source
@@ -209,7 +141,9 @@ export async function claimDueTasks(
           continue;
         }
         const leaseToken = ulid();
-        if (isSourceTask(op)) {
+        const requests =
+          isSourceTask(op) && candidateSendsRequest(db, candidate, at);
+        if (requests) {
           const admission = admissionFor(candidate.source);
           if (!admission.admitted) {
             db.$raw
@@ -225,9 +159,9 @@ export async function claimDueTasks(
               .run(admission.reason, admission.nextRunAt, at, candidate.id);
             continue;
           }
-          if ((sourceClaims.get(candidate.source) ?? 0) >= admission.permits) {
-            continue;
-          }
+          const claims = sourceClaims.get(candidate.source) ?? 0;
+          const room = options.requestRoom?.(candidate.source) ?? Infinity;
+          if (claims >= Math.min(admission.permits, room)) continue;
         }
         const result = db.$raw
           .prepare(
@@ -259,7 +193,7 @@ export async function claimDueTasks(
             candidate.cancellationFence,
           );
         if (result.changes !== 1) continue;
-        if (isSourceTask(op)) {
+        if (requests) {
           const admission = admissionFor(candidate.source);
           if (admission.needsProbe) admissions.delete(candidate.source);
           if (
@@ -291,11 +225,13 @@ export async function claimDueTasks(
             continue;
           }
         }
-        if (isSourceTask(op)) {
+        if (requests) {
           sourceClaims.set(
             candidate.source,
             (sourceClaims.get(candidate.source) ?? 0) + 1,
           );
+        } else if (isSourceTask(op)) {
+          localIds.add(candidate.id);
         }
         available[op] = room - 1;
         hostSlots.occupy(candidate);
@@ -328,11 +264,131 @@ export async function claimDueTasks(
   const byId = new Map(rows.map((row) => [row.id, row]));
   return claimedIds.flatMap((id) => {
     const row = byId.get(id);
-    return row ? [row] : [];
+    if (!row) return [];
+    return [localIds.has(id) ? { ...row, local: true } : row];
   });
 }
 
-type ClaimCandidate = z.infer<typeof ClaimCandidateSchema>;
+/** Reads the Capture only for the few candidates a claim weighs, since one can be large. */
+function candidateSendsRequest(
+  db: Db,
+  candidate: ClaimCandidate,
+  at: number,
+): boolean {
+  const save = db
+    .select({ rawJson: saves.rawJson })
+    .from(saves)
+    .where(eq(saves.id, candidate.saveId))
+    .get();
+  return sendsSourceRequest(
+    {
+      op: candidate.op,
+      attempts: candidate.attempts,
+      payload: candidatePayload(candidate),
+      saveSource: candidate.saveSource,
+      rawJson: save?.rawJson ?? null,
+    },
+    at,
+  );
+}
+
+interface ClaimCandidate extends z.infer<typeof RankedCandidateSchema> {
+  /** Found behind a full lane because it sends no request. It takes turns as a lane of its own. */
+  behindRequests: boolean;
+}
+
+/**
+ * Reads each source and op from `tasks_next_idx`, which already holds only the first unfinished
+ * task of each Save in claim order. Never-attempted work comes first: retry backoff would
+ * otherwise let a few repeatedly failing tasks win every claim and starve the rest of the queue.
+ * The lane limit keeps a source that can't send yet from filling the window with its backlog.
+ */
+const laneSql = (condition = "") => `
+  SELECT
+    tasks.id,
+    tasks.save_id AS saveId,
+    tasks.source,
+    tasks.op,
+    tasks.payload,
+    tasks.cancellation_fence AS cancellationFence,
+    tasks.generation_id AS generationId,
+    saves.source AS saveSource,
+    saves.url AS url,
+    tasks.attempts,
+    tasks.next_run_at AS nextRunAt,
+    tasks.created_at AS createdAt,
+    ${TASK_PRIORITY_RANK} AS priorityRank
+  FROM tasks INDEXED BY tasks_next_idx
+  CROSS JOIN saves ON saves.id = tasks.save_id
+  LEFT JOIN queue_generations ON queue_generations.id = tasks.generation_id
+  WHERE tasks.is_next = 1
+    AND tasks.status IN ('pending', 'deferred')
+    AND tasks.source = @source
+    AND tasks.op = @op
+    AND tasks.next_run_at <= @at
+    AND (
+      saves.status = 'ingesting'
+      OR (
+        saves.status = 'failed'
+        AND queue_generations.kind = 'retry'
+        AND queue_generations.status = 'active'
+      )
+    )
+    AND saves.deleted_at IS NULL
+    AND tasks.save_id NOT IN (SELECT value FROM json_each(@busy))
+    AND (
+      tasks.generation_id IS NULL
+      OR queue_generations.status = 'active'
+    )
+    ${condition && `AND ${condition}`}
+  ORDER BY ${TASK_PRIORITY_RANK}, tasks.attempts, tasks.next_run_at, tasks.created_at
+  LIMIT ${CLAIM_LANE_LIMIT}`;
+
+function claimCandidates(
+  sqlite: Database.Database,
+  options: Pick<ClaimDueTasksOptions, "availableByOp" | "busySaveIds">,
+  at: number,
+): Array<ClaimCandidate> {
+  const lane = sqlite.prepare(laneSql());
+  const localLane = {
+    harvest_metadata: sqlite.prepare(laneSql(LOCAL_TASK_SQL.harvest_metadata)),
+    capture_tweet: sqlite.prepare(laneSql(LOCAL_TASK_SQL.capture_tweet)),
+  };
+  const busy = JSON.stringify(options.busySaveIds ?? []);
+  const freshAfter = freshHarvestCutoff(at);
+  const ops = OPS.filter((op) => (options.availableByOp[op] ?? 0) > 0);
+  const read = (source: Source, op: Op): Array<ClaimCandidate> => {
+    const rows = z
+      .array(RankedCandidateSchema)
+      .parse(lane.all({ source, op, at, busy }));
+    const first = rows.map((row) => ({ ...row, behindRequests: false }));
+    /* Requests past their Source's room keep their place, so a full lane of them would hide every task that needs none. */
+    if (rows.length < CLAIM_LANE_LIMIT) return first;
+    if (op !== "harvest_metadata" && op !== "capture_tweet") return first;
+    const parameters =
+      op === "harvest_metadata"
+        ? { source, op, at, busy, freshAfter }
+        : { source, op, at, busy };
+    const seen = new Set(rows.map((row) => row.id));
+    const local = z
+      .array(RankedCandidateSchema)
+      .parse(localLane[op].all(parameters))
+      .filter((row) => !seen.has(row.id))
+      .map((row) => ({ ...row, behindRequests: true }));
+    return [...first, ...local];
+  };
+  /** A paused source starts nothing, media included, and its work keeps its place in the queue. */
+  const paused = new Set(manuallyPausedSourcesSync(sqlite));
+  return SOURCES.filter((source) => !paused.has(source))
+    .flatMap((source) => ops.flatMap((op) => read(source, op)))
+    .toSorted(
+      (a, b) =>
+        a.priorityRank - b.priorityRank ||
+        a.attempts - b.attempts ||
+        a.nextRunAt - b.nextRunAt ||
+        a.createdAt - b.createdAt,
+    );
+}
 
 function runningWebHostTasks(sqlite: Database.Database): Array<WebHostTask> {
   return z.array(RunningHostTaskSchema).parse(
@@ -417,7 +473,7 @@ function roundRobinLanes(
 ): Array<ClaimCandidate> {
   const lanes = new Map<string, Array<ClaimCandidate>>();
   for (const candidate of candidates) {
-    const key = `${candidate.source}:${candidate.op}`;
+    const key = `${candidate.source}:${candidate.op}:${candidate.behindRequests}`;
     const lane = lanes.get(key);
     if (lane) lane.push(candidate);
     else lanes.set(key, [candidate]);
@@ -437,14 +493,15 @@ function roundRobinLanes(
 }
 
 function isCandidateInteractive(candidate: ClaimCandidate): boolean {
-  if (!candidate.payload) return false;
+  return candidatePayload(candidate).priority === INTERACTIVE_PRIORITY;
+}
+
+function candidatePayload({ payload }: ClaimCandidate): TaskPayload {
+  if (!payload) return {};
   try {
-    return (
-      TaskPayloadSchema.parse(JSON.parse(candidate.payload)).priority ===
-      "interactive"
-    );
+    return TaskPayloadSchema.parse(JSON.parse(payload));
   } catch {
-    return false;
+    return {};
   }
 }
 

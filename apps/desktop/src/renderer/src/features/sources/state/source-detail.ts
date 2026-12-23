@@ -78,11 +78,11 @@ export const sourceDetail = {
   openAccount: (id: string, page?: SourceDetailsPage): void => {
     open("account", id, page);
   },
-  openWatch: (id: string): void => {
-    open("watch", id);
+  openWatch: (id: string, page?: SourceDetailsPage): void => {
+    open("watch", id, page);
   },
-  openFolder: (path: string): void => {
-    open("folder", path);
+  openFolder: (id: string): void => {
+    open("folder", id);
   },
   close: (): void => {
     const router = getAppRouter();

@@ -4,11 +4,11 @@ import type {
   AgentMessage,
   ImageDownloadSettings,
   MediaType,
-  Prefs,
   Source,
   SourceOverrides,
   VideoDownloadSettings,
   WatchedAccount,
+  WatchedFolder,
 } from "@pond/schema/db";
 import type { SyncRunEvent } from "@pond/schema/events";
 import { z } from "zod";
@@ -20,7 +20,6 @@ import type {
   AssistantSource,
 } from "./assistant";
 import type { LibraryMarkSource } from "./library-mark";
-import type { LocalApiStatus } from "./local-api-contracts";
 import type { McpClientStatus } from "./mcp-hosts";
 import type { ProviderModelsResult } from "./provider-models";
 import type {
@@ -126,7 +125,7 @@ interface RetrievalHit extends RetrievalSave {
   mediaType: MediaType | null;
   savedAt: Date;
   score: number;
-  channels: Array<"fts" | "text" | "media" | "recent">;
+  channels: Array<"fts" | "excerpt" | "text" | "media" | "recent">;
 }
 interface SyncRun {
   id: number;
@@ -275,17 +274,26 @@ export interface SystemQueryResults {
   "apiTokens.revoke": { ok: boolean };
   "settings.getOnboarded": { onboarded: boolean };
   "settings.setOnboarded": OkResult;
-  "autoImport.status": Prefs["autoImport"] & {
-    history: Array<{
-      at: number;
-      name: string;
-      mode: "copy" | "move";
-      ok: boolean;
-      id?: string;
-    }>;
+  "autoImport.status": {
+    folders: Array<
+      WatchedFolder & {
+        history: Array<{
+          at: number;
+          name: string;
+          mode: "copy" | "move";
+          ok: boolean;
+          id?: string;
+          folderId?: string;
+        }>;
+      }
+    >;
   };
-  "autoImport.set": OkResult;
-  "autoImport.pickFolder": ReasonResult<"cancelled", { path: string }>;
+  "autoImport.set": ReasonResult<"missing">;
+  "autoImport.remove": ReasonResult<"missing">;
+  "autoImport.pickFolder": ReasonResult<
+    "cancelled" | "missing" | "watched" | "inside" | "contains" | "library",
+    { id: string; path: string }
+  >;
   "autoImport.reveal": ReasonResult<"missing">;
   "library.info": {
     path: string;
@@ -353,7 +361,10 @@ export interface SystemQueryResults {
     appliedAt: string;
   };
   "api.restart": OkResult<{ port?: number }>;
-  "api.status": LocalApiStatus;
+  /** Whether the Local API is listening, or why it couldn't start. */
+  "api.status":
+    | { running: true; port: number; host: string }
+    | { running: false; error: string | null };
   "updates.applyPrefs": OkResult;
   "updates.currentNotice": UpdateNotice | null;
   "updates.lastInstall": UpdateOutcome | null;

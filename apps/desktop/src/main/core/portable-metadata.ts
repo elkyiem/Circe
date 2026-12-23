@@ -1,16 +1,26 @@
 import { existsSync } from "node:fs";
-import { writeOrganizationBundle } from "./organization-bundle";
+import { join } from "node:path";
+import { restoreOrganizationBundle } from "./organization-bundle";
+import { writeTagsBundle } from "./tags-bundle";
 export async function flushPortableMetadata(): Promise<void> {
   const { getDb } = await import("../db");
   const { libraryRoot, saveFile } = await import("../paths");
-  const { saves } = await import("@pond/schema/db");
+  const { saves, tagGroups, tags } = await import("@pond/schema/db");
   const { and, asc, gt, isNull } = await import("drizzle-orm");
   const { readFile } = await import("node:fs/promises");
   const { StoredInfoDocSchema } = await import("../lib/library-format");
   const { writeSaveInfo } = await import("../lib/library");
   const db = await getDb();
   const root = libraryRoot();
-  writeOrganizationBundle(db, root);
+  restoreOrganizationBundle(db, root);
+  /** Tag commits write `tags.json` synchronously; only seed when missing so backup never clobbers an unapplied synced file. */
+  if (
+    !existsSync(join(root, "tags.json")) &&
+    (db.select({ id: tags.id }).from(tags).limit(1).all().length > 0 ||
+      db.select({ id: tagGroups.id }).from(tagGroups).limit(1).all().length > 0)
+  ) {
+    writeTagsBundle(db, root);
+  }
   let cursor = "";
   while (true) {
     if (libraryRoot() !== root) {

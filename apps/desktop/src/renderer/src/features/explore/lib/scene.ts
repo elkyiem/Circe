@@ -170,7 +170,22 @@ export interface ExploreScene {
   groupAt(px: number, py: number): number;
   resize(width: number, height: number, dpr: number): void;
   stats(): ExploreStats;
+  /**
+   * Ends the scene like `destroy`, but keeps its GL context and the textures it uploaded for the next scene on the same
+   * canvas, given as `from`: cards still on the new map keep their pictures rather than starting again as swatches.
+   */
+  handOff(): SceneHandOff;
   destroy(): void;
+}
+
+/** What a scene leaves the next one on its canvas: its GL context, its textures and which Save each belongs to. */
+export interface SceneHandOff {
+  gl: Gl | null;
+  atlas: Atlas;
+  ids: ReadonlyArray<string>;
+  /** Each card's aspect as its decoded picture showed it, which the textures are drawn at. */
+  aspect: Float32Array;
+  frame: number;
 }
 
 /** What one staged pass drew: cards with a picture, cards that want one, and those still below the tier they want. */
@@ -195,6 +210,8 @@ export function createExploreScene(
     accent = [0, 0.47, 0.84],
     radius,
     decoders = 16,
+    from,
+    thumbnails = createThumbnailLoader,
   }: {
     /** RGB 0–255 for cards with no colour yet. */
     placeholder: readonly [number, number, number];
@@ -203,9 +220,22 @@ export function createExploreScene(
     /** The Library's card corner radius in CSS px. */
     radius: number;
     decoders?: number;
+    /** The last scene on this canvas, whose textures the cards still on the map keep. */
+    from?: SceneHandOff;
+    /** Where cards get their pictures: Saves' own thumbnails, unless a test draws its own. */
+    thumbnails?: typeof createThumbnailLoader;
   },
 ): ExploreScene {
   const cards = createCardSet(layout, placeholder);
+  /** Each card the last scene drew, by its number there, and its number here or -1. */
+  const kept = from?.gl ? renumbering(from.ids, cards.ids) : null;
+  if (from && kept) {
+    /** A textured card keeps the shape its picture gave it, since no upload will come to set it again. */
+    for (const [card, to] of kept.entries()) {
+      if (to >= 0 && TIERS.some((_, tier) => from.atlas.has(card, tier)))
+        setAspect(cards, to, from.aspect[card] ?? 0);
+    }
+  }
   /** Each card's height out of the map, -1 to 1. */
   const heights = Float32Array.from({ length: cards.count }, (_, card) =>
     cardHeight(card),
@@ -241,7 +271,8 @@ export function createExploreScene(
       pageSize: PAGE_SIZE,
       maxPages,
     });
-  let atlas: Atlas = newAtlas();
+  if (from && kept) from.atlas.renumber(kept, cards.count);
+  let atlas: Atlas = from && kept ? from.atlas : newAtlas();
   /** 1 for each card the lasso caught. */
   const caught = new Uint8Array(cards.count);
   /** Every card as a swatch in world units, the source of the GPU's all-cards buffer. */
@@ -250,10 +281,10 @@ export function createExploreScene(
   /** Cards whose shape changed since the all-cards buffer was last written. */
   let dirtyLo = cards.count;
   let dirtyHi = 0;
-  let gl: Gl | null = openGl();
+  let gl: Gl | null = openGl(from?.gl ?? undefined);
   const uploads: Array<Upload> = [];
   const uploadQueued = new Set<number>();
-  const loader = createThumbnailLoader({
+  const loader = thumbnails({
     ids: cards.ids,
     aspects: cards.aspect,
     maxInFlight: decoders,
@@ -291,7 +322,8 @@ export function createExploreScene(
   let hoverRise = 0;
   let lastFrame = -1;
   const shift: Bulge = { dx: 0, dy: 0, scale: 1, lift: 0 };
-  let frame = 0;
+  /** Carried over with the atlas, which marks slots with the frame that last drew them. */
+  let frame = from?.gl ? from.frame : 0;
   let scheduled = 0;
   let destroyed = false;
   const steps = new Set<(now: number) => boolean>();
@@ -318,8 +350,7 @@ export function createExploreScene(
     settled: false,
   };
 
-  function openGl(): Gl {
-    const next = createGl(canvas);
+  function openGl(next: Gl = createGl(canvas)): Gl {
     next.setCards(all);
     dirtyLo = cards.count;
     dirtyHi = 0;
@@ -392,40 +423,47 @@ export function createExploreScene(
     scheduled = requestAnimationFrame(render);
   }
 
+  /**
+   * The frame's remaining texture-upload bytes, reset at the top of every render. Queued decodes and cache hits the
+   * draw pass uploads in place share it, so a burst of either never costs one long frame.
+   */
+  let uploadBudget = UPLOAD_BYTES_PER_FRAME;
+
+  /** Places the lease's image in the atlas and uploads it; true when the card can now draw the tier. */
+  function placeUpload(
+    card: number,
+    tier: number,
+    lease: BitmapLease,
+  ): boolean {
+    if (!gl || atlas.has(card, tier)) return false;
+    const image = lease.image;
+    const placed = atlas.place(card, tier, image.width, image.height, frame);
+    if (!placed) return false;
+    gl.ensurePage(placed.slot.page);
+    gl.upload(placed.slot.page, placed.slot.x, placed.slot.y, image);
+    const bytes = image.width * image.height * 4;
+    uploadBudget -= bytes;
+    stats.uploadBytes += bytes;
+    /** The decoded image is the truth about the card's shape; the cell stays where it is. */
+    const aspect = image.width / image.height;
+    if (Math.abs(aspect - (cards.aspect[card] ?? 0)) > 0.02 * aspect) {
+      setAspect(cards, card, aspect);
+      write(all, card, card);
+      dirtyLo = Math.min(dirtyLo, card);
+      dirtyHi = Math.max(dirtyHi, card + 1);
+    }
+    return true;
+  }
+
   function upload(): void {
     if (!gl) return;
-    let budget = UPLOAD_BYTES_PER_FRAME;
-    while (uploads.length > 0 && budget > 0) {
+    while (uploads.length > 0 && uploadBudget > 0) {
       const next = uploads.shift();
       if (!next) break;
       const { card, tier, image: lease } = next;
       uploadQueued.delete(card * 8 + tier);
       try {
-        const image = lease.image;
-        if (!atlas.has(card, tier)) {
-          const placed = atlas.place(
-            card,
-            tier,
-            image.width,
-            image.height,
-            frame,
-          );
-          if (placed) {
-            gl.ensurePage(placed.slot.page);
-            gl.upload(placed.slot.page, placed.slot.x, placed.slot.y, image);
-            const bytes = image.width * image.height * 4;
-            budget -= bytes;
-            stats.uploadBytes += bytes;
-            /** The decoded image is the truth about the card's shape; the cell stays where it is. */
-            const aspect = image.width / image.height;
-            if (Math.abs(aspect - (cards.aspect[card] ?? 0)) > 0.02 * aspect) {
-              setAspect(cards, card, aspect);
-              write(all, card, card);
-              dirtyLo = Math.min(dirtyLo, card);
-              dirtyHi = Math.max(dirtyHi, card + 1);
-            }
-          }
-        }
+        placeUpload(card, tier, lease);
       } finally {
         lease.release();
       }
@@ -643,7 +681,32 @@ export function createExploreScene(
       lensed(card);
       const tier = tierFor(longest * shift.scale, dpr);
       const drawable = tier >= 0 && loader.drawable(card);
-      const slot = drawable ? atlas.draw(card, tier, frame) : null;
+      let slot = drawable ? atlas.draw(card, tier, frame) : null;
+      if (
+        drawable &&
+        (!slot || slot.tier < tier) &&
+        !uploadQueued.has(card * 8 + tier)
+      ) {
+        /**
+         * A bitmap the cache already holds uploads in place, so a warm card is textured in the frame that first wants
+         * it rather than flashing its swatch for one. The atlas's clock never evicts a slot drawn this frame or the
+         * last, and every textured write above came from `atlas.draw` this frame, so placing here can't pull a texture
+         * the frame is about to read. Misses and over-budget hits fall through to the want queue as before.
+         */
+        const hit = loader.leaseCached(card, tier);
+        if (hit) {
+          try {
+            if (
+              hit.image.width * hit.image.height * 4 <= uploadBudget &&
+              placeUpload(card, tier, hit)
+            ) {
+              slot = atlas.draw(card, tier, frame);
+            }
+          } finally {
+            hit.release();
+          }
+        }
+      }
       if (slot) {
         /** Half a texel in from the image's edge, so linear filtering never reads a neighbouring slot. */
         const u0 = (slot.x + 0.5) / PAGE_SIZE;
@@ -714,6 +777,7 @@ export function createExploreScene(
     if (stepLens(now)) animating = true;
     const began = performance.now();
     frame++;
+    uploadBudget = UPLOAD_BYTES_PER_FRAME;
     upload();
 
     /** Every card's longest side is CARD, so one zoom gives every card the same tier and corner. */
@@ -1101,6 +1165,12 @@ export function createExploreScene(
         settled: loader.idle() && uploads.length === 0 && scheduled === 0,
       };
     },
+    handOff() {
+      const kept = gl;
+      gl = null;
+      scene.destroy();
+      return { gl: kept, atlas, ids: cards.ids, aspect: cards.aspect, frame };
+    },
     destroy() {
       destroyed = true;
       if (scheduled) cancelAnimationFrame(scheduled);
@@ -1118,4 +1188,13 @@ export function createExploreScene(
   };
   scene.resize(width, height, dpr);
   return scene;
+}
+
+/** For each Save the last map drew, by its card number there, its card number on this map, or -1 once it has left. */
+function renumbering(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+): Int32Array {
+  const now = new Map(after.map((id, card) => [id, card]));
+  return Int32Array.from(before, (id) => now.get(id) ?? -1);
 }

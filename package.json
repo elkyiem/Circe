@@ -2,7 +2,7 @@
   "name": "@pond/repo",
   "private": true,
   "type": "module",
-  "version": "2.11.0",
+  "version": "2.12.5",
   "description": "A local-first archive for everything you save across Twitter/X, Instagram, Pinterest, Are.na, Cosmos, TikTok, YouTube, and any web article.",
   "license": "MIT",
   "author": {
@@ -17,7 +17,7 @@
     "type": "git",
     "url": "git+https://github.com/raphaelsalaja/pond.git"
   },
-  "packageManager": "pnpm@11.27.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "turbo run build perf:check:repo",
     "dev": "node scripts/run-dev-singleton.mjs -- pnpm exec turbo run dev",
@@ -73,6 +73,6 @@
   },
   "engines": {
     "node": "24.x",
-    "pnpm": "11.x"
+    "pnpm": "12.x"
   }
 }

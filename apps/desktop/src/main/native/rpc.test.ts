@@ -4,9 +4,10 @@ import { nativeRequestSchema } from "@pond/schema/native";
 import { describe, expect, it, vi } from "vitest";
 import type { AppNavigation } from "../../shared/app-navigation";
 import { UnsupportedError } from "../core/pipeline/extractors/errors";
+import { PondError } from "../lib/pond-error";
 import type { LibraryInfo } from "../ops/library";
 import { dispatchNative, lastNativeContactAt } from "./rpc";
-import type { EnqueueResult, NativePorts } from "./rpc";
+import type { EnqueueResult, NativePorts, OperationPorts } from "./rpc";
 
 const receipt: CaptureReceipt = {
   id: "draft-1",
@@ -399,6 +400,96 @@ describe("app.navigate", () => {
     await dispatchNative(
       { type: "app.navigate", target: { kind: "save", id: "s1" } },
       ports({ navigate: async () => {} }),
+    );
+    expect(lastNativeContactAt()).toBe(before);
+  });
+});
+
+describe("extension contact", () => {
+  it("records when a browser extension last reached Pond", async () => {
+    vi.useFakeTimers({ now: 1000 });
+    try {
+      await dispatchNative({ type: "hello" }, ports());
+      expect(lastNativeContactAt()).toBe(1000);
+      vi.setSystemTime(5000);
+      await dispatchNative({ type: "extension.settings" }, ports());
+      expect(lastNativeContactAt()).toBe(5000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't count the share extension importing files", async () => {
+    const before = lastNativeContactAt();
+    await dispatchNative(
+      { type: "files.import", paths: ["/inbox/a/b.png"] },
+      ports({ importSharedFiles: async () => ({ ids: ["s1"] }) }),
+    );
+    expect(lastNativeContactAt()).toBe(before);
+  });
+});
+
+function operations(overrides: Partial<OperationPorts> = {}): OperationPorts {
+  return {
+    list: async () => [{ name: "tags.rename" }],
+    preview: async () => ({ token: "t1" }),
+    run: async () => ({ changed: 1 }),
+    ...overrides,
+  };
+}
+
+async function stalePreview(): Promise<never> {
+  throw new PondError("stale_preview", "The preview expired.");
+}
+
+describe("operations over the native socket", () => {
+  it("answers a run with the operation's result", async () => {
+    await expect(
+      dispatchNative(
+        { type: "operations.run", request: { operation: "tags.rename" } },
+        ports({ operations: operations() }),
+      ),
+    ).resolves.toEqual({ ok: true, data: { ok: true, data: { changed: 1 } } });
+  });
+
+  it("reports a stale preview as the operation's own failure", async () => {
+    await expect(
+      dispatchNative(
+        { type: "operations.run", request: { operation: "tags.rename" } },
+        ports({ operations: operations({ run: stalePreview }) }),
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      data: {
+        ok: false,
+        reason: "stale_preview",
+        error: "The preview expired.",
+      },
+    });
+  });
+
+  it("rejects a request without an operation name", async () => {
+    const preview = vi.fn();
+    await expect(
+      dispatchNative(
+        { type: "operations.preview", request: { operation: "" } },
+        ports({ operations: operations({ preview }) }),
+      ),
+    ).resolves.toEqual({ ok: false, error: "invalid" });
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it("says when this Pond can't run operations", async () => {
+    await expect(
+      dispatchNative({ type: "operations.list" }, ports()),
+    ).resolves.toEqual({ ok: false, error: "operations_unavailable" });
+  });
+
+  it("doesn't count as a browser extension reaching Pond", async () => {
+    const before = lastNativeContactAt();
+    await dispatchNative(
+      { type: "operations.list" },
+      ports({ operations: operations() }),
     );
     expect(lastNativeContactAt()).toBe(before);
   });

@@ -40,7 +40,7 @@ exports.circePageTextCases = [
       "saves.get",
       "saves.searchFts",
       "saves.queryPage",
-      "saves.documentExcerpt",
+      "saves.embeddingInput",
       "saves.bulkEdit",
     ],
     async verify({ query, nonce }) {
@@ -108,9 +108,9 @@ exports.circePageTextCases = [
         assert.deepEqual(nav.ids, []);
 
         // Semantic search embeds the start of the same text.
-        const excerpt = await query("saves.documentExcerpt", { id: added.id });
-        assert.match(excerpt.text ?? "", new RegExp(`^Harbour log ${nonce}`));
-        assert.ok(!(excerpt.text ?? "").includes(chrome));
+        const excerpt = await query("saves.embeddingInput", { id: added.id });
+        assert.ok(excerpt.text.includes(`Harbour log ${nonce}`), excerpt.text);
+        assert.ok(!excerpt.text.includes(chrome));
 
         return {
           archived: true,

@@ -5,8 +5,9 @@ import {
 } from "@/features/library/state/library-chrome";
 import { useShellLayout } from "@/features/library/state/shell-layout";
 import { observeSettledSize } from "@/shared/lib/settled-resize";
+import { useInterfaceZoom } from "@/shared/state/interface-zoom";
 
-const MAIN_PADDING_INLINE = 20;
+const MAIN_PADDING_INLINE = 24;
 const GRID_PADDING = MAIN_PADDING_INLINE * 2;
 
 interface PaneWidths {
@@ -33,22 +34,49 @@ export function predictGridWidth(
   measuredWidth: number,
   measuredOccupiedWidth: number,
   currentOccupiedWidth: number,
+  paneWidthScale = 1,
 ): number {
   return Math.max(
     0,
-    measuredWidth + measuredOccupiedWidth - currentOccupiedWidth,
+    measuredWidth +
+      measuredOccupiedWidth -
+      currentOccupiedWidth * paneWidthScale,
+  );
+}
+
+export function gridContentWidth(viewport: HTMLElement): number {
+  const { paddingLeft, paddingRight } = getComputedStyle(viewport);
+  return Math.max(
+    0,
+    viewport.clientWidth -
+      (Number.parseFloat(paddingLeft) || 0) -
+      (Number.parseFloat(paddingRight) || 0),
   );
 }
 
 const RAIL_WIDTH = 64;
 
 /** Before the first measurement, leave room for the panes the shell already shows. */
-function fallbackWidth(occupiedWidth: number): number {
+function fallbackWidth(occupiedWidth: number, paneWidthScale: number): number {
   if (!globalThis.window) return 0;
   return Math.max(
     0,
-    window.innerWidth - RAIL_WIDTH - occupiedWidth - GRID_PADDING,
+    window.innerWidth -
+      RAIL_WIDTH * Math.max(1, paneWidthScale) -
+      occupiedWidth * paneWidthScale -
+      GRID_PADDING,
   );
+}
+
+export function estimatedMeasurement(
+  occupiedWidth: number,
+  paneWidthScale: number,
+): GridMeasurement {
+  return {
+    measured: false,
+    occupiedWidth: occupiedWidth * paneWidthScale,
+    width: fallbackWidth(occupiedWidth, paneWidthScale),
+  };
 }
 
 function measuredOccupiedPaneWidth(viewport: HTMLElement): number {
@@ -75,11 +103,10 @@ function useGridWidth() {
     detailsOpen: rightOpen,
     detailsWidth,
   });
-  const [measurement, setMeasurement] = useState<GridMeasurement>(() => ({
-    measured: false,
-    occupiedWidth,
-    width: fallbackWidth(occupiedWidth),
-  }));
+  const paneWidthScale = 1 / useInterfaceZoom();
+  const [measurement, setMeasurement] = useState<GridMeasurement>(() =>
+    estimatedMeasurement(occupiedWidth, paneWidthScale),
+  );
 
   useLayoutEffect(() => {
     const viewport = document.querySelector<HTMLElement>(
@@ -90,7 +117,7 @@ function useGridWidth() {
     return observeSettledSize(
       viewport,
       () => {
-        const next = Math.max(0, viewport.clientWidth - GRID_PADDING);
+        const next = gridContentWidth(viewport);
         const nextOccupiedWidth = measuredOccupiedPaneWidth(viewport);
         setMeasurement((current) =>
           current.measured &&
@@ -110,6 +137,7 @@ function useGridWidth() {
       measurement.width,
       measurement.occupiedWidth,
       occupiedWidth,
+      paneWidthScale,
     ),
   };
 }

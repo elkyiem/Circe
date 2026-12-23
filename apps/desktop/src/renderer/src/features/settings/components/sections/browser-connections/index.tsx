@@ -186,7 +186,7 @@ export function BrowserConnections() {
                 <Input.Root size="md">
                   <Input.Field
                     className={styles.code}
-                    aria-label="Connection code"
+                    aria-label="Connection Code"
                     readOnly
                     value={`${code.code.slice(0, 3)} ${code.code.slice(3)}`}
                     onFocus={(event) => event.currentTarget.select()}

@@ -8,8 +8,9 @@ import {
   Settings,
 } from "@pond/ui";
 import { DataTable } from "@pond/ui/data-table";
+import { messages } from "@shared/i18n";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { useTagCreation } from "@/features/tags/hooks/use-tag-creation";
 import { MatchesEmpty } from "@/shared/components/matches-empty";
 import { gentleSpring } from "@/shared/lib/motion";
@@ -23,20 +24,13 @@ import { TagsTableContext } from "./lib/context";
 import type { TagsRowData } from "./lib/types";
 import styles from "./styles.module.css";
 
+const searchText = messages("search");
+
 export function TagsSection() {
-  const {
-    q,
-    setQ,
-    data,
-    expandedIds,
-    onToggleExpand,
-    namesFromIds,
-    groupOptions,
-    total,
-  } = useTagsData();
+  const { q, setQ, data, expandedIds, onToggleExpand, groupOptions, total } =
+    useTagsData();
 
   const { creating, startCreate, cancelCreate, saveCreate } = useTagCreation();
-  const clearRef = useRef<() => void>(() => {});
   const ctxValue = useMemo(
     () => ({
       groups: groupOptions,
@@ -102,7 +96,7 @@ export function TagsSection() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 spellCheck={false}
-                placeholder="Search…"
+                placeholder={searchText("placeholder")}
               />
             </Input.Root>
             <div className={styles.spacer} />
@@ -197,7 +191,7 @@ export function TagsSection() {
         </div>
       </Settings.Page>
 
-      <TagsBulkActionBar namesFromIds={namesFromIds} clearRef={clearRef} />
+      <TagsBulkActionBar rows={data} />
     </DataTable.Provider>
   );
 }

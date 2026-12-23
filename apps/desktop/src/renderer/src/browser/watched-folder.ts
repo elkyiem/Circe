@@ -14,6 +14,7 @@ import { pickHostLocation } from "./host-locations";
 const names = new Set([
   "autoImport.pickFolder",
   "autoImport.set",
+  "autoImport.remove",
   "autoImport.reveal",
 ]);
 
@@ -53,11 +54,17 @@ export function createBrowserWatchedFolder(
           "Choose a folder to watch on the Mac host",
         );
         if (!folder) return { ok: false, reason: "cancelled" };
-        return send({ name, params: { folder: folder.entry.handle } });
+        return send(
+          WebWatchedFolderRequestSchema.parse({
+            name,
+            params: { ...params, folder: folder.entry.handle },
+          }),
+        );
       }
-      if (name === "autoImport.set")
-        return send(WebWatchedFolderRequestSchema.parse({ name, params }));
-      const result = await send({ name: "autoImport.reveal", params: {} });
+      const result = await send(
+        WebWatchedFolderRequestSchema.parse({ name, params }),
+      );
+      if (name !== "autoImport.reveal") return result;
       const reply = z
         .object({
           ok: z.boolean(),

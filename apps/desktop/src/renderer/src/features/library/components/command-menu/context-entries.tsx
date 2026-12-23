@@ -6,6 +6,7 @@ import {
   IconUpload,
 } from "@pond/icons";
 import type { Folder } from "@pond/schema/db";
+import { messages } from "@shared/i18n";
 import { useSelector } from "@tanstack/react-store";
 import { useMemo } from "react";
 import {
@@ -31,20 +32,25 @@ import {
 import { savesStore } from "@/features/saves/pool";
 import type { Save } from "@/features/saves/types";
 import { tagClipboard } from "@/features/tags";
+import { withFolderCreate } from "./folder-create";
 import { offerEntries } from "./offer-entries";
 import { usePageEntries } from "./page-entries";
 import { specEntries } from "./spec-entries";
 import type { MenuEntry } from "./types";
 import { useOnCollection } from "./use-on-collection";
 
+const t = messages("commandMenu");
+/** The Save menu's own labels, so suggestions match them in every language. */
+const saveMenu = messages("saveMenu");
+
 /** Shown before a query; typing searches every action in the Save menu. */
 const SUGGESTED = new Set([
-  "Add Tags",
-  "Add to Folders",
-  "Rename",
-  "Rename Saves",
-  "Restore from Trash",
-  "Move to Trash",
+  saveMenu("addTagsLabel"),
+  saveMenu("addToFoldersLabel"),
+  saveMenu("renameLabel"),
+  saveMenu("renameSavesLabel"),
+  saveMenu("restoreFromTrashLabel"),
+  saveMenu("moveToTrashLabel"),
 ]);
 
 function sameSaves(a: ReadonlyArray<Save>, b: ReadonlyArray<Save>): boolean {
@@ -75,7 +81,10 @@ function saveEntries(
   if (saves.length === 0) {
     return [];
   }
-  const group = opened ? "Current Save" : `${saves.length} Selected`;
+  const group = opened
+    ? t("currentSaveHeading")
+    : t("selectedHeading", { count: saves.length });
+  const ids = saves.map((save) => save.id);
   const items = buildSaveMenu(saves, {
     clipboardEmpty: tagClipboard.get().length === 0,
     opened,
@@ -83,7 +92,9 @@ function saveEntries(
   return offerEntries({
     group,
     key: "focus",
-    entries: specEntries(items, group, "focus"),
+    entries: specEntries(items, group, "focus").map((entry) =>
+      withFolderCreate(entry, ids),
+    ),
     suggested: SUGGESTED,
     searching,
   });
@@ -94,13 +105,13 @@ function folderEntries(
   rows: ReadonlyArray<Folder>,
   includeSubfolders: boolean,
 ): Array<MenuEntry> {
-  const group = "Current Folder";
+  const group = t("currentFolderHeading");
   const hasChildren = rows.some((row) => row.parentId === folder.id);
   const entries: Array<MenuEntry> = [
     {
       id: "folder:new-subfolder",
       group,
-      label: "New Subfolder",
+      label: t("newSubfolderLabel"),
       icon: <IconFolder aria-hidden />,
       run: () => {
         void newFolder(folder.id);
@@ -111,7 +122,7 @@ function folderEntries(
     entries.push({
       id: "folder:include-subfolders",
       group,
-      label: "Include Subfolders",
+      label: t("includeSubfoldersLabel"),
       icon: <IconFolderTree aria-hidden />,
       checked: includeSubfolders,
       run: () => setIncludeSubfolders(!includeSubfolders),
@@ -121,7 +132,7 @@ function folderEntries(
     {
       id: "folder:copy-link",
       group,
-      label: "Copy Folder Link",
+      label: t("copyFolderLinkLabel"),
       keywords: "pond url share",
       icon: <IconLink2 aria-hidden />,
       run: () => copyFolderLink(folder.id),
@@ -129,7 +140,7 @@ function folderEntries(
     {
       id: "folder:export",
       group,
-      label: "Export Files",
+      label: t("exportFilesLabel"),
       keywords: "folder download copy",
       icon: <IconUpload aria-hidden />,
       run: () =>
@@ -142,7 +153,7 @@ function folderEntries(
     {
       id: "folder:remove",
       group,
-      label: "Remove Folder",
+      label: t("removeFolderLabel"),
       keywords: "delete",
       icon: <IconTrashXmark aria-hidden />,
       run: () =>
@@ -183,7 +194,11 @@ export function useContextEntries(
       }
     } else if (nav.kind === "trash") {
       entries.push(
-        ...specEntries(buildTrashMenuItems(trashCount > 0), "Trash", "trash"),
+        ...specEntries(
+          buildTrashMenuItems(trashCount > 0),
+          t("trashHeading"),
+          "trash",
+        ),
       );
     }
     return entries;

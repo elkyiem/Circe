@@ -560,12 +560,13 @@ describe("browser host boundary", () => {
         },
         body: JSON.stringify({ name: "autoImport.set", params }),
       });
-    expect((await send({ enabled: true, path: "/Users/private" })).status).toBe(
-      422,
+    expect((await send({ id: "a", path: "/Users/private" })).status).toBe(422);
+    expect((await send({ enabled: true })).status).toBe(422);
+    expect((await send({ id: "a", enabled: true }, "old-library")).status).toBe(
+      409,
     );
-    expect((await send({ enabled: true }, "old-library")).status).toBe(409);
     expect(controls).toEqual([]);
-    expect((await send({ enabled: false, path: "" })).status).toBe(200);
+    expect((await send({ id: "a", enabled: false })).status).toBe(200);
     expect(controls).toEqual(["test-library"]);
   });
   it("cannot bypass a host folder selection through ordinary preferences", async () => {

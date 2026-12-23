@@ -38,6 +38,7 @@ import { SyncStatusBridge } from "../features/sources/effects/sync-status-bridge
 import { routeTree } from "../routeTree.gen";
 import { ToastHost } from "../shared/components/toast-host";
 import { setAppRouter } from "../shared/lib/app-router";
+import { resumeAfterInterfaceLocale } from "../shared/lib/interface-locale";
 import { libraryScopedKey } from "../shared/lib/library-scope";
 import { BootScreen } from "./components/boot-screen";
 import { ErrorBoundary } from "./components/error-boundary";
@@ -49,6 +50,7 @@ import { WhatsNewDialog } from "./components/whats-new-dialog";
 import { AgentLibraryBridge } from "./effects/agent-library-bridge";
 import { DecodedImageRelease } from "./effects/decoded-image-release";
 import { FishOpenBridge } from "./effects/fish-open-bridge";
+import { InterfaceLocaleBridge } from "./effects/interface-locale-bridge";
 import { LibraryIdentityBridge } from "./effects/library-identity-bridge";
 import { MachinePace } from "./effects/machine-pace";
 import { MenuRecentsBridge } from "./effects/menu-recents-bridge";
@@ -115,6 +117,8 @@ function initialPath(): string {
     if (legacy) history.replaceState(history.state, "", legacy);
     return `${location.pathname}${location.search}${location.hash}`;
   }
+  const resume = resumeAfterInterfaceLocale();
+  if (resume) return resume;
   const startup = readStored(STARTUP_PAGE_KEY) ?? "continue";
   if (startup === "settings") return "/settings/general";
   const startupRoute = STARTUP_ROUTES.get(startup);
@@ -229,6 +233,7 @@ function LibraryApp() {
           <Tooltip.Provider>
             <Dialog.PortalProvider>
               <MachinePace />
+              <InterfaceLocaleBridge />
               <ThemeApplier />
               <UiSounds />
               <MenuRecentsBridge />

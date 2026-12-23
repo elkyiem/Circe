@@ -76,6 +76,7 @@ beforeEach(() => {
       }),
       "saves.getMany": () => coldRows,
       "saves.mentionedBy": () => ({ ids: [] }),
+      "excerpts.list": () => [],
     },
   });
   const save = normalise(
@@ -474,6 +475,70 @@ it("clears a sensitive flag from the Sensitivity property", async () => {
   });
 });
 
+it("marks text an agent wrote and clears it", async () => {
+  const current = pool.get("a");
+  if (!current) throw new Error("Missing Save fixture");
+  bridge.use({ tx: async () => undefined });
+  pool.upsert({
+    ...current,
+    caption: "A red bicycle.",
+    captionModel: "agent:test-model",
+    ocrText: "SALE",
+    ocrModel: "local-model",
+  });
+  await act(async () => root.render(<SaveInspector saveId="a" />));
+  const section = (text: string) =>
+    [...host.querySelectorAll("section")].findLast((node) =>
+      node.textContent?.includes(text),
+    );
+  expect(section("A red bicycle.")?.textContent).toContain("Added by Agent");
+  expect(section("SALE")?.textContent).not.toContain("Added by Agent");
+  expect(host.querySelector('[aria-label="Clear Detected Text"]')).toBeNull();
+
+  const clear = host.querySelector<HTMLElement>('[aria-label="Clear Caption"]');
+  if (!clear) throw new Error("Missing Clear Caption");
+  await act(async () => clear.click());
+
+  expect(bridge.spy("tx")).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: "a",
+      before: { caption: "A red bicycle.", captionModel: "agent:test-model" },
+      patch: { caption: null, captionModel: null },
+    }),
+  );
+  expect(host.textContent).not.toContain("A red bicycle.");
+  expect(host.textContent).toContain("SALE");
+});
+
+it("shows and clears an agent's transcript that the Library list left out", async () => {
+  const current = pool.get("a");
+  if (!current) throw new Error("Missing Save fixture");
+  bridge.use({
+    tx: async () => undefined,
+    query: { "saves.transcript": () => ({ transcript: "See you tomorrow." }) },
+  });
+  const stamp = { transcript: null, transcriptModel: "agent:test-model" };
+  pool.upsert({ ...current, ...stamp });
+  await act(async () => root.render(<SaveInspector saveId="a" />));
+  expect(host.textContent).toContain("See you tomorrow.");
+  expect(host.textContent).toContain("Added by Agent");
+
+  const clear = host.querySelector<HTMLElement>(
+    '[aria-label="Clear Transcript"]',
+  );
+  if (!clear) throw new Error("Missing Clear Transcript");
+  await act(async () => clear.click());
+
+  /** The stored text goes along, so the change is checked against it and Undo can restore it. */
+  expect(bridge.spy("tx")).toHaveBeenCalledWith(
+    expect.objectContaining({
+      before: { ...stamp, transcript: "See you tomorrow." },
+      patch: { transcript: null, transcriptModel: null },
+    }),
+  );
+  expect(host.textContent).not.toContain("See you tomorrow.");
+});
+
 it("assigns a mixed folder immediately from the inspector menu", async () => {
   await act(async () =>
     root.render(
@@ -771,6 +836,7 @@ it("loads Related Saves only when its tab opens and opens a selected Save", asyn
         "saves.related",
         "saves.getMany",
         "saves.mentionedBy",
+        "excerpts.list",
       ].includes(name),
     ),
   ).toBe(true);
@@ -865,4 +931,68 @@ it("lists the Notes that mention the Save and follows a Note that drops its link
     vi.useRealTimers();
   }
   expect(host.querySelector('[aria-label="Mentioned In"]')).toBeNull();
+});
+
+it("lists the passages kept from the Save, with how each stands, and drops one that is deleted", async () => {
+  const kept = {
+    id: "01JD0000000000000000000000",
+    version: 1,
+    kind: "text" as const,
+    source: "a",
+    asset: "note.md",
+    sourceTitle: "Screenshot",
+    sourceSha256: "0".repeat(64),
+    capturedAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    actor: "user" as const,
+    comments: [],
+    selector: {
+      quote: { exact: "The effect held.", prefix: "", suffix: "" },
+      position: { start: 0, end: 16 },
+      heading: null,
+    },
+    body: "The effect held.",
+  };
+  let views = [
+    {
+      excerpt: kept,
+      state: "changed" as const,
+      match: null,
+      sourceTitle: "Screenshot",
+    },
+  ];
+  bridge.use({ query: { "excerpts.list": () => views } });
+
+  await act(async () => root.render(<SaveInspector saveId="a" />));
+  expect(window.pond.query).toHaveBeenCalledWith("excerpts.list", {
+    sourceId: "a",
+    limit: 1000,
+    offset: 0,
+  });
+  const list = host.querySelector('[aria-label="Excerpts"]');
+  expect(list?.textContent).toBe("The effect held.Source Changed");
+
+  vi.useFakeTimers();
+  try {
+    views = [];
+    const deleted: WireSyncAction = {
+      id: 2,
+      batchId: null,
+      modelName: "excerpt",
+      modelId: kept.id,
+      action: "U",
+      data: null,
+      prevData: null,
+      actor: "user",
+      actorReason: null,
+      createdAt: 0,
+    };
+    await act(async () => {
+      bridge.emit("onSyncAction", deleted);
+      await vi.advanceTimersByTimeAsync(500);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(host.querySelector('[aria-label="Excerpts"]')).toBeNull();
 });

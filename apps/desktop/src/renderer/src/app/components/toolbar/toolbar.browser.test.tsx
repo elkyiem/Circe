@@ -165,7 +165,6 @@ describe("breadcrumb toolbar", () => {
     ["/recents", "Recently Used"],
     ["/downloads", "Downloads"],
     ["/trash", "Trash"],
-    ["/settings", "Settings"],
   ] as const)("shows %s as a root location", async (path, label) => {
     await mount(path);
     expect(host.querySelector('[aria-current="page"]')?.textContent).toBe(
@@ -198,6 +197,12 @@ describe("breadcrumb toolbar", () => {
     await act(async () => libraryViewContext.set(["one", "two"], "library"));
     expect(host.querySelector('[aria-current="page"]')?.textContent).toBe(
       "Search results (2)",
+    );
+    await act(async () =>
+      libraryViewContext.set(["one", "two"], "library", 702),
+    );
+    expect(host.querySelector('[aria-current="page"]')?.textContent).toBe(
+      "Search results (702)",
     );
   });
 

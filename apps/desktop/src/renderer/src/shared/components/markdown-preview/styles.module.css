@@ -11,7 +11,7 @@
   word-break: break-word;
   text-wrap: pretty;
 
-  > * + * {
+  > :where(:not(:first-child)) {
     margin-top: var(--md-gap);
   }
 }
@@ -137,4 +137,12 @@
     font-weight: var(--ds-weight-strong);
     background: var(--ds-background-secondary);
   }
+}
+
+.image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: var(--ds-space-sm);
+  border-radius: var(--ds-radius-sm);
 }

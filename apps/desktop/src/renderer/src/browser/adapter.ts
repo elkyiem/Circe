@@ -4,12 +4,20 @@ import { isHTMLTag } from "@pond/ui/dom";
 import { agentStreamRequest } from "@shared/assistant";
 import { HostInferenceSchema } from "@shared/enrichment-contracts";
 import type { EnrichmentStatus } from "@shared/enrichment-contracts";
+import { setLocale } from "@shared/i18n";
+import { resolveLocale } from "@shared/i18n/locales";
+import type { Locale } from "@shared/i18n/locales";
+import type { NoteLockStatus } from "@shared/locked-note";
 import type { QueryClient, QueryResult } from "@shared/query-contracts";
 import type { EagleImportProgress } from "@shared/saves-import-contracts";
 import type { UpdateNotice } from "@shared/update-notice";
 import { WebQueryNameSchema } from "@shared/web-contracts";
 import { WebHistorySchema } from "@shared/web-mutations";
-import { parseWebValue } from "@shared/web-serialization";
+import {
+  bytesToBase64,
+  isUint8Array,
+  parseWebValue,
+} from "@shared/web-serialization";
 import type { WebValue } from "@shared/web-serialization";
 import type {
   WireJson,
@@ -33,6 +41,7 @@ import { createBrowserFiles } from "./files";
 import { createBrowserInference } from "./inference";
 import { followBrowserInterfaceZoom } from "./interface-zoom";
 import { createBrowserLibrary, LibraryClientParamsSchema } from "./library";
+import { BROWSER_LOCALE_KEY } from "./locale";
 import { createBrowserPreferences } from "./preferences";
 import { createBrowserPreviews } from "./previews";
 import { installBrowserReplay } from "./replay";
@@ -223,6 +232,12 @@ export async function installBrowserAdapter(
           ),
         ).prefs,
   });
+  /** The host's language choice, with "System" meaning the visiting device's own languages. */
+  const readLocale = (): Locale =>
+    resolveLocale(preferences.read().system.language, navigator.languages);
+  const interfaceLocale = readLocale();
+  setLocale(interfaceLocale);
+  localStorage.setItem(BROWSER_LOCALE_KEY, interfaceLocale);
   const syncListeners = new Set<(event: WireSyncAction) => void>();
   const stopZoom = followBrowserInterfaceZoom(preferences);
   window.addEventListener("pagehide", stopZoom, { once: true });
@@ -297,6 +312,8 @@ export async function installBrowserAdapter(
       );
     /** A visiting browser cannot detect native MCP clients on its device. */
     else if (name === "agent.mcpClients") result = { clients: [] };
+    /** Touch ID is the host's own sensor; a visiting browser unlocks Notes with the Lock Password. */
+    else if (name === "saves.noteLockTouchId") result = "unavailable";
     else if (name === "settings.setPrefs") {
       const patch = z
         .record(z.string(), z.record(z.string(), z.json()))
@@ -306,7 +323,11 @@ export async function installBrowserAdapter(
       if (!WebQueryNameSchema.safeParse(name).success) return unsupported();
       result = await webRequest(
         "query",
-        JSON.stringify({ name, params: args[0] ?? {} }),
+        JSON.stringify(
+          { name, params: args[0] ?? {} },
+          (_key, value: WebValue) =>
+            isUint8Array(value) ? bytesToBase64(value) : value,
+        ),
       );
     }
     if (name === "library.info" || name === "library.identity.update") {
@@ -338,6 +359,12 @@ export async function installBrowserAdapter(
   const api: PondApi = {
     /** The visiting device's own language formats dates and numbers, as the desktop uses its system locale. */
     systemLocale: navigator.language || undefined,
+    interfaceLocale,
+    onInterfaceLocaleChange: (callback) =>
+      preferences.subscribe(() => {
+        const next = readLocale();
+        if (next !== interfaceLocale) callback(next);
+      }),
     /** React Scan is a desktop developer menu; the browser has no such menu to toggle it. */
     onReactScanToggle: () => () => {},
     /** Trackpad haptics come from the Mac's Force Touch hardware; a browser cannot drive them. */
@@ -532,6 +559,7 @@ export async function installBrowserAdapter(
     machinePace: async () => ({ thermal: "unknown", onBattery: false }),
     onMachinePace: noNativeEvents,
     onArchiveNavigate: noNativeEvents,
+    onNoteLock: (callback) => onEvent("note-lock", callback),
     onEnrichmentStatus: (callback) => onEvent("enrichment", callback),
     onFish: (callback) => onEvent("fish", callback),
     onFishOpen: (callback) => onEvent("fish-open", callback),
@@ -647,6 +675,7 @@ async function command<Name extends CommandName>(
 interface BrowserHostEvents {
   enrichment: EnrichmentStatus;
   "library-identity": string;
+  "note-lock": NoteLockStatus;
   fish: Parameters<Parameters<PondApi["onFish"]>[0]>[0];
   "fish-open": Parameters<Parameters<PondApi["onFishOpen"]>[0]>[0];
   "import-progress": EagleImportProgress;

@@ -2,9 +2,12 @@ import { app, dialog } from "electron";
 import type { BrowserWindow } from "electron";
 import log from "electron-log/main.js";
 import { IPC } from "../shared/constants";
-import { linkMatchesLibrary } from "../shared/library-links";
+import { messages } from "../shared/i18n";
+import { excerptLinkTarget, linkMatchesLibrary } from "../shared/library-links";
 import { handleSaveLink, parseSaveLink } from "./deep-link-save";
 import { libraryId } from "./paths";
+
+const t = messages("dialogs");
 
 let pendingDeepLink: string | null = null;
 
@@ -46,11 +49,10 @@ export function handleDeepLink(
       if (!linkMatchesLibrary(parsed, libraryId())) {
         void dialog.showMessageBox({
           type: "info",
-          title: "Open the linked library",
-          message: "This link belongs to another Pond library.",
-          detail:
-            "Open its library from Recent Libraries, then open this link again. The current library has not changed.",
-          buttons: ["OK"],
+          title: t("linkedLibraryCaption"),
+          message: t("linkedLibraryMessage"),
+          detail: t("linkedLibraryDetail"),
+          buttons: [t("okButtonLabel")],
         });
         return;
       }
@@ -63,6 +65,9 @@ export function handleDeepLink(
     } else if (parsed.hostname === "item") {
       const id = parsed.pathname.replace(/^\//, "");
       if (id) route = `/save/${encodeURIComponent(id)}`;
+    } else if (parsed.hostname === "excerpt") {
+      const id = excerptLinkTarget(url)?.id;
+      if (id) route = `/excerpt/${id}`;
     } else if (parsed.hostname === "folder") {
       const id = parsed.pathname.replace(/^\//, "");
       if (id) route = `/folders/${encodeURIComponent(id)}`;

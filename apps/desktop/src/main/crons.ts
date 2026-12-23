@@ -11,6 +11,7 @@ import { maybeUpdateYtDlp, recoverYtDlp } from "./core/refresh/yt-dlp-updater";
 import { stopExpiredShareLinksNow } from "./core/share-links";
 import { isSyncBlockedByStorageGuard } from "./core/storage-watcher";
 import { syncAllSources } from "./core/sync";
+import { continueListWalks } from "./core/sync/continue-walks";
 import { sweepThumbnailCache } from "./core/thumbnail-cache";
 import {
   electronWebCacheSessions,
@@ -121,6 +122,11 @@ export function registerYtDlpUpdateCron() {
   });
 }
 
+/** Compares each unfinished walk's own time with the clock, so one that came due while the computer slept starts once it wakes. */
+export function registerListContinuationCron() {
+  schedule({ name: "list-continuation", every: 60_000, fn: continueListWalks });
+}
+
 let lastSyncCronRunAt = 0;
 const SYNC_CRON_JITTER_MS = 10 * 60_000;
 const CRON_BATCH_LIMIT = 150;
@@ -140,7 +146,7 @@ export function registerSyncCron() {
         const prefs = await getPrefs();
         const cron = prefs.sync.cron;
         const rule = JSON.stringify({
-          enabled: cron.enabled,
+          enabled: cron.enabled && prefs.system.fetchOnThisDevice,
           calendar: cron.calendar,
           recurrence: cron.recurrence,
         });
@@ -148,7 +154,7 @@ export function registerSyncCron() {
           calendarSince = Date.now();
         }
         calendarRule = rule;
-        if (!cron.enabled) return;
+        if (!cron.enabled || !prefs.system.fetchOnThisDevice) return;
         if (isSyncBlockedByStorageGuard()) {
           log.info("[pond sync-cron] storage guard active, skipping");
           return;
@@ -170,8 +176,9 @@ export function registerSyncCron() {
               setTimeout(resolve, jitter);
             });
           }
-          const latest = (await getPrefs()).sync.cron;
-          if (JSON.stringify(latest) !== JSON.stringify(cron)) return;
+          const latest = await getPrefs();
+          if (!latest.system.fetchOnThisDevice) return;
+          if (JSON.stringify(latest.sync.cron) !== JSON.stringify(cron)) return;
           if (!net.isOnline() || isSyncBlockedByStorageGuard()) return;
           lastSyncCronRunAt = Date.now();
           log.info("[pond sync-cron] starting background sync", {

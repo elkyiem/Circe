@@ -15,7 +15,7 @@ import { renameSyncWithRetry } from "./rename-retry";
 
 export const UNBOUND_LIBRARY_ID = "unbound";
 
-export const LIBRARY_METADATA_RECOVERY =
+const LIBRARY_METADATA_RECOVERY =
   "Restore it from a backup or choose another Library.";
 
 export class LibraryMetadataError extends Error {

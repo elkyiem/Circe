@@ -1,5 +1,8 @@
 import { IconMagnifier } from "@pond/icons";
 import { Button, Empty, EmptyPreview, Input, Settings } from "@pond/ui";
+import { messages } from "@shared/i18n";
+import { shortcutGroupTitle } from "@shared/shortcuts";
+import type { ShortcutGroup } from "@shared/shortcuts";
 import log from "electron-log/renderer";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -16,6 +19,19 @@ import type { ShortcutId } from "@/shared/lib/shortcuts";
 import { savePrefsSection, usePrefs } from "@/shared/state/prefs";
 import styles from "./styles.module.css";
 
+const t = messages("shortcuts");
+
+/** What the row being recorded says after a refused or failed change. */
+type Notice =
+  | { kind: "error"; id: ShortcutId; message: string }
+  | {
+      kind: "swap";
+      id: ShortcutId;
+      message: string;
+      /** Only the two exchanged bindings, merged into the overrides current at click time. */
+      exchange: Record<string, string>;
+    };
+
 export function ShortcutSettings({
   only,
   disabled = false,
@@ -28,7 +44,7 @@ export function ShortcutSettings({
   const [preferences, , loaded] = usePrefs("shortcuts");
   const [search, setSearch] = useState("");
   const [recording, setRecording] = useState<ShortcutId | null>(null);
-  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [nativeErrors, setNativeErrors] = useState<Array<string>>([]);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
@@ -48,11 +64,11 @@ export function ShortcutSettings({
     };
   }, []);
 
-  const patch = async (delta: Partial<typeof preferences>) => {
+  const patch = async (id: ShortcutId, delta: Partial<typeof preferences>) => {
     if (pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
-    setError("");
+    setNotice(null);
     try {
       await savePrefsSection("shortcuts", delta);
       setRecording(null);
@@ -60,17 +76,14 @@ export function ShortcutSettings({
         .query("settings.globalShortcutStatus", {})
         .then((status) => setNativeErrors(status.errors))
         .catch(() => {
-          setNativeErrors([
-            "Couldn't check global shortcut availability. Reopen Hotkeys to retry.",
-          ]);
+          setNativeErrors([t("settingsStatusFailedMessage")]);
         });
     } catch (error_) {
-      setError(
-        errorCopy(
-          error_,
-          "Couldn't change this shortcut. Your previous shortcut is unchanged.",
-        ),
-      );
+      setNotice({
+        kind: "error",
+        id,
+        message: errorCopy(error_, t("settingsChangeFailedMessage")),
+      });
     } finally {
       pendingRef.current = false;
       setPending(false);
@@ -87,11 +100,11 @@ export function ShortcutSettings({
     .filter(
       (id) =>
         (only ? only.includes(id) : isRecordable(bindings[id])) &&
-        `${bindings[id].group} ${bindings[id].label}`
+        `${shortcutGroupTitle(bindings[id].group)} ${bindings[id].label}`
           .toLowerCase()
           .includes(search.toLowerCase()),
     );
-  const groups = new Map<string, Array<ShortcutId>>();
+  const groups = new Map<ShortcutGroup, Array<ShortcutId>>();
   for (const id of matching) {
     const group = bindings[id].group;
     const ids = groups.get(group) ?? [];
@@ -113,21 +126,23 @@ export function ShortcutSettings({
           <Input.Root className={styles.recorder} variant="secondary">
             <Input.Field
               readOnly
-              placeholder="Record Shortcut"
+              placeholder={t("settingsRecordPlaceholder")}
               disabled={!loaded || pending || disabled}
-              aria-label={`Change ${bindings[id].label} shortcut`}
+              aria-label={t("settingsChangeLabel", {
+                shortcut: bindings[id].label,
+              })}
               value={
                 recording === id
-                  ? "Press keys"
+                  ? t("settingsRecordingValue")
                   : chordGlyphs(bindings[id].keys ?? "").join(" ")
               }
               onFocus={() => {
                 setRecording(id);
-                setError("");
+                setNotice(null);
               }}
               onClick={() => {
                 setRecording(id);
-                setError("");
+                setNotice(null);
               }}
               onBlur={() => {
                 setRecording((active) => (active === id ? null : active));
@@ -170,17 +185,49 @@ export function ShortcutSettings({
                   .filter(Boolean)
                   .join("+");
                 if (!isValidShortcut(keys)) {
-                  setError("Choose a supported key combination.");
+                  setNotice({
+                    kind: "error",
+                    id,
+                    message: t("settingsUnsupportedMessage"),
+                  });
                   return;
                 }
                 const conflict = shortcutConflict(id, keys, current);
                 if (conflict) {
-                  setError(
-                    `Already used by ${conflict}. Choose another shortcut.`,
+                  const other = bindings[conflict].label;
+                  const previous = bindings[id].keys;
+                  const exchange = previous
+                    ? { [id]: keys, [conflict]: previous }
+                    : {};
+                  const swapped = {
+                    ...current,
+                    overrides: { ...current.overrides, ...exchange },
+                  };
+                  /** A chord several commands share by design would leave a third owner colliding after the exchange. */
+                  setNotice(
+                    previous &&
+                      !shortcutConflict(id, keys, swapped) &&
+                      !shortcutConflict(conflict, previous, swapped)
+                      ? {
+                          kind: "swap",
+                          id,
+                          message: t("settingsSwapMessage", {
+                            shortcut: other,
+                            keys: chordGlyphs(previous).join(" "),
+                          }),
+                          exchange,
+                        }
+                      : {
+                          kind: "error",
+                          id,
+                          message: t("settingsConflictMessage", {
+                            shortcut: other,
+                          }),
+                        },
                   );
                   return;
                 }
-                void patch({
+                void patch(id, {
                   overrides: {
                     ...current.overrides,
                     [id]: keys,
@@ -193,18 +240,46 @@ export function ShortcutSettings({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`${defaults[id].keys ? "Reset" : "Clear"} ${bindings[id].label} shortcut`}
+              aria-label={t(
+                defaults[id].keys
+                  ? "settingsResetShortcutLabel"
+                  : "settingsClearShortcutLabel",
+                { shortcut: bindings[id].label },
+              )}
               disabled={pending || disabled}
               onClick={() => {
                 const overrides = { ...current.overrides };
                 delete overrides[id];
-                void patch({ overrides });
+                void patch(id, { overrides });
               }}
             >
-              {defaults[id].keys ? "Reset" : "Clear"}
+              {defaults[id].keys
+                ? t("settingsResetLabel")
+                : t("settingsClearLabel")}
             </Button>
           ) : null}
         </Settings.ItemControl>
+        {notice?.id === id ? (
+          <div className={styles.notice}>
+            <p className={styles.error} role="alert">
+              {notice.message}
+            </p>
+            {notice.kind === "swap" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={pending || disabled}
+                onClick={() =>
+                  void patch(id, {
+                    overrides: { ...current.overrides, ...notice.exchange },
+                  })
+                }
+              >
+                {t("settingsSwapLabel")}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </Settings.Item>
     ));
 
@@ -216,8 +291,8 @@ export function ShortcutSettings({
             <IconMagnifier size={12} />
           </Input.Icon>
           <Input.Field
-            aria-label="Search shortcuts"
-            placeholder="Search…"
+            aria-label={t("settingsSearchLabel")}
+            placeholder={t("settingsSearchPlaceholder")}
             value={search}
             onValueChange={setSearch}
           />
@@ -234,7 +309,10 @@ export function ShortcutSettings({
             <Settings.Section key={group}>
               {!only && (
                 <Settings.SectionTitle>
-                  {group} ({ids.length})
+                  {t("settingsGroupTitle", {
+                    group: shortcutGroupTitle(group),
+                    count: ids.length,
+                  })}
                 </Settings.SectionTitle>
               )}
               {renderList ? (
@@ -259,14 +337,11 @@ export function ShortcutSettings({
               </EmptyPreview.Row>
             </EmptyPreview.Root>
           </Empty.Media>
-          <Empty.Title>{`No Shortcuts for “${search.trim()}”`}</Empty.Title>
+          <Empty.Title>
+            {t("settingsEmptyTitle", { search: search.trim() })}
+          </Empty.Title>
         </Empty.Root>
       )}
-      {error ? (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }

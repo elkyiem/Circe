@@ -9,8 +9,12 @@ import {
 } from "../../core/pipeline/queue-generations";
 import { readQueueSummary } from "../../core/pipeline/queue-summary";
 import { pauseSource, resumeSource } from "../../core/pipeline/rate-governor";
-import { cancelGeneration } from "../../core/pipeline/reconciler-client";
+import {
+  cancelGeneration,
+  kickReconciler,
+} from "../../core/pipeline/reconciler-client";
 import { summarizeSourceGates } from "../../core/pipeline/source-gate-summary";
+import { cancelSourceSyncs } from "../../core/sync/sync-status";
 import { getDb } from "../../db";
 import { query } from "./params";
 import type { QueryHandlerMap } from "./params";
@@ -27,6 +31,11 @@ const UsageRowSchema = z.object({
   source: z.enum(SOURCES),
   hourly: z.number(),
   daily: z.number(),
+});
+
+const BacklogRowSchema = z.object({
+  source: z.enum(SOURCES),
+  waiting: z.number(),
 });
 
 const StringId = z.string().trim().min(1);
@@ -83,7 +92,19 @@ export const queueQueries = {
         )
         .all(at - 60 * 60_000, at - 24 * 60 * 60_000),
     );
-    return summarizeSourceGates(gates, usage);
+    const backlog = z.array(BacklogRowSchema).parse(
+      db.$raw
+        .prepare(
+          `SELECT source, COUNT(*) AS waiting
+          FROM tasks INDEXED BY tasks_next_idx
+          WHERE is_next = 1
+            AND status IN ('pending', 'deferred')
+            AND op = 'harvest_metadata'
+          GROUP BY source`,
+        )
+        .all(),
+    );
+    return summarizeSourceGates(gates, usage, backlog);
   }),
 
   "queue.generations": query(z.object({}), () => listQueueGenerations()),
@@ -149,15 +170,17 @@ export const queueQueries = {
   ),
   "queue.source.resume": query(
     z.object({ source: z.enum(SOURCES) }),
-    ({ source }) => {
-      resumeSource(source);
+    async ({ source }) => {
+      await resumeSource(source);
+      kickReconciler();
       return { ok: true };
     },
   ),
   "queue.source.pause": query(
     z.object({ source: z.enum(SOURCES) }),
-    ({ source }) => {
-      pauseSource(source);
+    async ({ source }) => {
+      await pauseSource(source);
+      cancelSourceSyncs(source);
       return { ok: true };
     },
   ),

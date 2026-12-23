@@ -5,11 +5,13 @@
     "build": {
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/changelog/**",
         "css-composes-hmr.ts",
         "electron.vite.config.ts",
         "resources/**",
         "scripts/prepare-icon-previews.mjs",
         "scripts/prepare-dock-icons.mjs",
+        "start-chunk.ts",
         "tsconfig.node.json",
         "tsconfig.web.json"
       ],
@@ -20,6 +22,9 @@
         "build/app-icons/**"
       ],
       "dependsOn": ["$TURBO_EXTENDS$", "@pond/share-page#build"]
+    },
+    "test": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/changelog/**"]
     },
     "dist": {
       "dependsOn": ["build", "@pond/extension#build"],

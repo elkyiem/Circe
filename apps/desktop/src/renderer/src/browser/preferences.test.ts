@@ -124,3 +124,62 @@ it.each(["MacIntel", "iPad", "Linux x86_64"])(
     expect(preferences.read().viewer.wheelBehavior).toBe("scroll");
   },
 );
+
+it("shows the host's Custom Order in a browser that keeps its own folder views", async () => {
+  let stored: string | null = null;
+  let host = PrefsSchema.parse(DEFAULT_PREFS);
+  const sent: Array<string> = [];
+  const preferences = createBrowserPreferences({
+    platform: "MacIntel",
+    initial: host,
+    readDevice: () => stored,
+    writeDevice: (value) => {
+      stored = value;
+    },
+    saveHost: async (patch) => {
+      sent.push(...Object.keys(patch.folderViews ?? {}));
+      host = PrefsSchema.parse({
+        ...host,
+        folderViews: { ...host.folderViews, ...patch.folderViews },
+      });
+      return host;
+    },
+  });
+  const view = {
+    layout: "list" as const,
+    sortKey: "savedAt",
+    sortDir: "desc" as const,
+    zoom: 130,
+    includeSubfolders: true,
+    randomSeed: "pond",
+  };
+  /** Starting an order sends it to the host, while a view setting stays on the device. */
+  await preferences.write({
+    folderViews: {
+      folder: { ...view, sortKey: "manual", positions: { a: "a0", b: "a1" } },
+    },
+  });
+  expect(sent).toEqual(["folder"]);
+  await preferences.write({
+    folderViews: { folder: { sortKey: "title" } },
+  });
+  /** Only the changed field was sent, so the rest of the view stays. */
+  expect(preferences.read().folderViews.folder).toMatchObject({
+    layout: "list",
+    sortKey: "title",
+  });
+  expect(sent).toEqual(["folder"]);
+
+  /** A move made on the Mac replaces the order here without touching this device's sort. */
+  const moved = { a: "a2", b: "a1" };
+  preferences.receiveHost(
+    PrefsSchema.parse({
+      ...host,
+      folderViews: { folder: { ...view, positions: moved } },
+    }),
+  );
+  expect(preferences.read().folderViews.folder).toMatchObject({
+    sortKey: "title",
+    positions: moved,
+  });
+});

@@ -1,16 +1,13 @@
 import {
   IconArrowDown,
   IconArrowUp,
-  IconCalendarDate,
-  IconCalendarPlus,
-  IconDice,
   IconMediaLibrary,
   IconPalette,
   IconQuickAccess,
-  IconSortAlphaAscending,
   IconSortArrows,
 } from "@pond/icons";
 import type { Folder } from "@pond/schema/db";
+import { messages } from "@shared/i18n";
 import { createElement } from "react";
 import { openExplore } from "@/features/explore";
 import {
@@ -33,20 +30,21 @@ import {
   folderColorMenuItems,
   folderIconMenuItems,
 } from "@/features/library/lib/folder-appearance-menu";
+import { folderSortMenuItems } from "@/features/library/lib/folder-sort-menu";
 import { buildMoveFolderItems } from "@/features/library/lib/move-folders-menu";
 import { saveFolderPresentation } from "@/features/library/state/folder-presentation";
 import { openFolderTemplateDialog } from "@/features/library/state/folder-template-dialog";
 import { folders } from "@/features/library/state/folders";
 import { getLibraryNav } from "@/features/library/state/library-chrome";
 import { openOrganizationRenameDialog } from "@/features/library/state/organization-rename-dialog";
-import {
-  setIncludeSubfolders,
-  setSort,
-} from "@/features/library/state/view-store";
+import { setIncludeSubfolders } from "@/features/library/state/view-store";
 import { errorCopy } from "@/shared/lib/error-copy";
 import type { FolderIconId } from "@/shared/lib/folder-icons";
 import { notify } from "@/shared/lib/toast";
 import { selectLibraryNav } from "./navigation";
+
+const t = messages("library");
+const menus = messages("libraryMenus");
 
 interface FolderRowMenuInput {
   collapsed: boolean;
@@ -54,7 +52,6 @@ interface FolderRowMenuInput {
   exportIds: Array<string>;
   folder: Folder;
   folderIcon?: FolderIconId;
-  folderSortDir: "asc" | "desc";
   folderSortKey: string;
   hasChildren: boolean;
   includeSubfolders: boolean;
@@ -97,13 +94,13 @@ export function buildQuickAccessFolderMenuItems(input: {
 }) {
   const index = input.folderIds.indexOf(input.folder.id);
   return [
-    { label: "Open Folder", onClick: input.onOpen },
+    { label: t("folderOpenLabel"), onClick: input.onOpen },
     {
-      label: "Copy Folder Link",
+      label: t("folderCopyLinkLabel"),
       onClick: () => copyFolderLink(input.folder.id),
     },
     {
-      label: "Remove from Quick Access",
+      label: t("quickAccessRemoveLabel"),
       onClick: () =>
         void saveFolderPresentation(input.folder.id, {
           quickAccess: false,
@@ -112,12 +109,12 @@ export function buildQuickAccessFolderMenuItems(input: {
     },
     { type: "separator" as const },
     {
-      label: "Move Up",
+      label: t("quickAccessMoveUpLabel"),
       disabled: index <= 0,
       onClick: () => void moveQuickAccess(input.folder.id, input.folderIds, -1),
     },
     {
-      label: "Move Down",
+      label: t("quickAccessMoveDownLabel"),
       disabled: index < 0 || index >= input.folderIds.length - 1,
       onClick: () => void moveQuickAccess(input.folder.id, input.folderIds, 1),
     },
@@ -155,8 +152,8 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
         .catch((cause: unknown) =>
           notify({
             id: "folder-duplicate",
-            title: "Couldn't duplicate folder",
-            description: errorCopy(cause, "Try again."),
+            title: t("folderDuplicateFailedMessage"),
+            description: errorCopy(cause, t("tryAgainMessage")),
           }),
         );
     },
@@ -190,7 +187,7 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
         }).catch(() =>
           notify({
             id: "folder-subfolders",
-            title: "Couldn't save subfolder setting",
+            title: t("folderSubfoldersFailedMessage"),
           }),
         );
       }
@@ -215,7 +212,7 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
     },
   });
   const customizeIndex = items.findIndex(
-    (item) => "label" in item && item.label === "Customize Folder",
+    (item) => "label" in item && item.label === menus("folderCustomizeLabel"),
   );
   const quickIndex = input.quickAccessFolderIds.indexOf(folder.id);
   items.splice(
@@ -223,7 +220,7 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
     0,
     {
       type: "submenu",
-      label: "Icon",
+      label: t("folderIconLabel"),
       icon: createElement(IconMediaLibrary),
       items: folderIconMenuItems({
         folderId: folder.id,
@@ -233,42 +230,23 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
     },
     {
       type: "submenu",
-      label: "Color",
+      label: t("folderColorLabel"),
       icon: createElement(IconPalette),
       items: folderColorMenuItems({ folder, glyphs: true }),
     },
     {
       type: "submenu",
-      label: "Sort By",
+      label: t("folderSortByLabel"),
       icon: createElement(IconSortArrows),
-      items: (
-        [
-          ["savedAt", "Date Saved", IconCalendarDate],
-          ["createdAt", "Date Added", IconCalendarPlus],
-          ["title", "Title", IconSortAlphaAscending],
-          ["type", "Type", IconMediaLibrary],
-          ["random", "Random", IconDice],
-        ] as const
-      ).map(([key, label, Icon]) => ({
-        type: "checkbox",
-        label,
-        icon: createElement(Icon),
-        checked: input.folderSortKey === key,
-        onCheckedChange: () => {
-          if (input.viewing) {
-            setSort({ key, dir: input.folderSortDir });
-          } else {
-            void saveFolderPresentation(folder.id, {
-              sortKey: key,
-              sortDir: input.folderSortDir,
-            });
-          }
-        },
-      })),
+      items: folderSortMenuItems({
+        folderId: folder.id,
+        sortKey: input.folderSortKey,
+        glyphs: true,
+      }),
     },
     {
       type: "checkbox",
-      label: "Quick Access",
+      label: t("quickAccessLabel"),
       icon: createElement(IconQuickAccess),
       checked: input.quickAccess ?? false,
       onCheckedChange: (quickAccess) => {
@@ -280,20 +258,20 @@ export function buildFolderRowMenuItems(input: FolderRowMenuInput) {
         }).catch(() =>
           notify({
             id: "folder-quick-access",
-            title: "Couldn't update Quick Access",
+            title: t("quickAccessUpdateFailedMessage"),
           }),
         );
       },
     },
     {
-      label: "Move Up in Quick Access",
+      label: t("quickAccessMoveUpInLabel"),
       icon: createElement(IconArrowUp),
       hidden: !input.quickAccess || quickIndex <= 0,
       onClick: () =>
         void moveQuickAccess(folder.id, input.quickAccessFolderIds, -1),
     },
     {
-      label: "Move Down in Quick Access",
+      label: t("quickAccessMoveDownInLabel"),
       icon: createElement(IconArrowDown),
       hidden:
         !input.quickAccess ||

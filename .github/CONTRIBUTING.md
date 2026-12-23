@@ -2,7 +2,7 @@
 
 ## General
 
-- **Node** 24 and **pnpm** 11.27.0 (see `.nvmrc` and `package.json`).
+- **Node** 24 and **pnpm** 12.29.0 (see `.nvmrc` and `package.json`).
 - **Style**: [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) handles formatting; `pnpm lint` runs [Oxlint](https://oxc.rs/docs/guide/usage/linter) with [`@cloudflare/oxlint-config`](https://github.com/cloudflare/oxlint-config) and the [Landmines](https://github.com/interfere-inc/landmines) recommended test rules, and checks formatting.
 - **Commits**: [Conventional Commits](https://www.conventionalcommits.org/) enforced by commitlint + husky.
 - **Checks**: run `pnpm check` and `pnpm build` before opening a PR. CI also verifies generated files, and it runs the build, tests, and desktop smoke test on Ubuntu x64 and ARM, Windows, and macOS.
@@ -18,7 +18,7 @@ Turborepo owns the build, typecheck, test, generation-check, and repository veri
 
 Run `pnpm generate` only when you intend to update tracked generated files. Run `pnpm generate:check` to verify them without writing. CI runs both the non-mutating checks and a generated diff gate.
 
-CI caches Turborepo task results, so lint, typecheck, and test tasks whose inputs haven't changed replay instead of running. Jobs that build and launch the app skip that cache. CI, release, and package workflows share task results through Vercel Remote Cache: configure a Turborepo CLI OIDC policy for the repository and set the `TURBO_TEAM` GitHub Actions variable. Without the variable, and for fork pull requests, CI falls back to the GitHub Actions cache. Task hashes include `RUNNER_OS` and `RUNNER_ARCH`, so one platform never replays another's result. The Cache Cleanup workflow deletes a pull request's caches when it closes and superseded caches on `main`, which keeps the GitHub Actions cache under its 10 GB limit.
+CI caches Turborepo task results, so lint, typecheck, and test tasks whose inputs haven't changed replay instead of running. Jobs that build and launch the app skip that cache. CI, release, and package workflows share task results through Vercel Remote Cache: configure a Turborepo CLI OIDC policy for the repository and set the `TURBO_TEAM` GitHub Actions variable. Without the variable, and for fork pull requests, CI falls back to the GitHub Actions cache. Task hashes include `RUNNER_OS` and `RUNNER_ARCH`, so one platform never replays another's result. The Cache Cleanup workflow deletes a pull request's caches when it closes, except for fork pull requests, and superseded caches on `main`, which keeps the GitHub Actions cache under its 10 GB limit.
 
 CI installs set `POND_SKIP_DOCK_ICONS=1`, so the desktop postinstall skips the Dock icons that `pnpm build` writes again.
 
@@ -26,7 +26,7 @@ Use `pnpm knip` when removing unused code or dependencies. Check worker, HTML, g
 
 `pnpm --filter @pond/desktop test:native` runs the native database, download recovery, download settings, scan, and memory index checks with Electron’s ABI. CI runs this separately from the Node test suite.
 
-After building the desktop, `pnpm --filter @pond/desktop exec electron scripts/smoke-desktop.cjs` verifies visible startup and preload queries using a temporary isolated library. It requires a desktop session. `pnpm --filter @pond/desktop smoke:memory` launches the same way, records per-process memory with the window open, after seeding synthetic Saves, and after closing the window, then fails when a ceiling in `apps/desktop/scripts/memory-budgets.json` is exceeded. `pnpm --filter @pond/desktop bench:libraries` prints memory and CPU for generated Libraries of 100, 5,000 and 50,000 Saves; see [Performance benchmark](RELEASING.md#performance-benchmark). `pnpm --filter @pond/desktop smoke:mcp` checks that two `--mcp` processes and the plain Node `mcp-server` entry answer tool calls without opening the app's Chromium profile. `pnpm --filter @pond/desktop smoke:exit` checks that Pond exits when Chromium's shutdown hangs or the first window's renderer dies. `pnpm --filter @pond/desktop exec electron scripts/smoke-agent-stream.cjs` verifies reply streaming, completion, and cancellation through the real isolated preload bridge with offline fixtures and no provider credentials. `pnpm --filter @pond/desktop exec electron scripts/smoke-agent-operations.cjs` checks capability registration, persisted review, replay prevention, and Undo using a temporary isolated Library.
+After building the desktop, `pnpm --filter @pond/desktop exec electron scripts/smoke-desktop.cjs` verifies visible startup and preload queries using a temporary isolated library. It requires a desktop session. `pnpm --filter @pond/desktop smoke:memory` launches the same way, records per-process memory with the window open, after seeding synthetic Saves, and after closing the window, then fails when a ceiling in `apps/desktop/scripts/memory-budgets.json` is exceeded. `pnpm --filter @pond/desktop bench:libraries` prints memory and CPU for generated Libraries of 100, 5,000 and 50,000 Saves; see [Performance benchmark](RELEASING.md#performance-benchmark). `pnpm --filter @pond/desktop bench:speed` times launch, scrolling, sorting, searching, opening Saves and moving between pages on a generated Library; `--app=<dir>` points it at another build to compare two commits. `pnpm --filter @pond/desktop smoke:mcp` checks that two `--mcp` processes and the plain Node `mcp-server` entry answer tool calls without opening the app's Chromium profile. `pnpm --filter @pond/desktop smoke:exit` checks that Pond exits when Chromium's shutdown hangs or the first window's renderer dies. `pnpm --filter @pond/desktop exec electron scripts/smoke-agent-stream.cjs` verifies reply streaming, completion, and cancellation through the real isolated preload bridge with offline fixtures and no provider credentials. `pnpm --filter @pond/desktop exec electron scripts/smoke-agent-operations.cjs` checks capability registration, persisted review, replay prevention, and Undo using a temporary isolated Library.
 
 The desktop package also retains focused manual checks outside `pnpm check`. Run `pnpm --filter @pond/desktop smoke:folder-tags` for folder rules, Undo, import recovery, and transfers. Run `pnpm --filter @pond/desktop smoke:library-trust` for backup manifests and detection of password-protected folders in imported Eagle metadata. These checks require a built desktop and a desktop session. Run `pnpm --filter @pond/desktop smoke:sensitive-content` to download the pinned on-device model, verify its checksum, and exercise one inference without Electron. Run `pnpm --filter @pond/desktop smoke:source-drift` to check, without signing in, that Cosmos, Instagram, Threads, Pinterest, TikTok, and YouTube still serve the fields Pond's harvesters read. It needs network access.
 
@@ -54,10 +54,9 @@ A scenario exports `async function run(ctx)`; `proof-scenarios/library.cjs` show
 
 ## Windows development
 
-Pond builds and runs on Windows 10 and 11 (x64). In addition to Node 24 and pnpm 11.27.0:
+Pond builds and runs on Windows 10 and 11 (x64). In addition to Node 24 and pnpm 12.29.0:
 
 - Install the **Visual Studio C++ Build Tools** (the "Desktop development with C++" workload, which includes MSVC and the Windows SDK). `pnpm dist:win` compiles the native messaging host, `pond-native-host.exe`, with `cl` and finds it through Visual Studio's `vswhere`. Set `CC` to use a different MSVC-compatible compiler.
-- Install Python 3, which `node-gyp` uses if a native module has to be rebuilt.
 - Enable long paths before cloning, because the repository has paths deeper than the 260-character Windows limit: `git config --global core.longpaths true` (or `git clone -c core.longpaths=true`). Also turn on long path support in Windows if installs fail with path-length errors.
 - Some tests create symbolic links. Without Developer Mode or the symlink privilege they skip those cases instead of failing.
 
@@ -81,7 +80,7 @@ Keep platform-specific code behind `process.platform` checks and add tests that 
 
 ## Linux development
 
-Pond builds and runs on 64-bit Linux (x64 and ARM, such as Asahi Linux on Apple Silicon) with a desktop session. In addition to Node 24 and pnpm 11.27.0:
+Pond builds and runs on 64-bit Linux (x64 and ARM, such as Asahi Linux on Apple Silicon) with a desktop session. In addition to Node 24 and pnpm 12.29.0:
 
 - Install a C compiler and `make` (`build-essential` on Debian and Ubuntu, `base-devel` on Arch). `pnpm dist:linux` compiles the native messaging host, `pond-native-host`, with `cc`; set `CC` to use a different compiler. Without a compiler, install still succeeds but the browser extension cannot reach Pond.
 - Install [`fc-cache`](https://wiki.archlinux.org/title/font_configuration) (part of `fontconfig`) so activated fonts appear in other apps without a sign-out.
@@ -146,7 +145,7 @@ The descriptor is the **only** place these cross-runtime facts are defined.
 
 #### Download settings
 
-`downloads` decides which settings the source's page under Settings, Sources
+`downloads` decides which settings the site's page under Settings, Downloads
 shows. Set it from what the harvest stores and how ingest downloads it:
 
 - `video.path` is `"direct"` when the Capture links the video file and the blob
@@ -247,3 +246,38 @@ page: what it imports, how it connects, and any limits.
 > use under each platform's terms of service. See the
 > [README "Your accounts, your responsibility"](../README.md#your-accounts-your-responsibility)
 > note for the user-facing version of this boundary.
+
+## Interface languages
+
+Pond's desktop app speaks English, Simplified Chinese (简体中文), and Korean (한국어). Settings › Preferences › Language picks one, or follows the system's preferred languages. The interface text lives in [`apps/desktop/src/shared/i18n`](../apps/desktop/src/shared/i18n): one English file and one file per language for each area of the app, such as `sources` or `appMenu`.
+
+### Add interface text
+
+Write new interface text in the area's English file, never inline, and read it with the area's translator:
+
+```ts
+import { messages } from "@shared/i18n";
+
+const t = messages("sources");
+
+t("connectTitle"); // "Connect"
+t("connectHint", { source: "Pinterest" }); // "Connect {source} to sync its boards."
+t("savedCount", { count }); // { one: "{count} Save", other: "{count} Saves" }
+t.parts("termsNotice", { link: <a href={url}>{t("termsLabel")}</a> });
+```
+
+- Write whole sentences with `{placeholders}`, so a translation can reorder them. Never join translated pieces into a sentence.
+- A key ending in `Title` or `Label` holds Title Case text. Descriptions and messages are sentence case. Tests check both, and the same copy lint checks every English string.
+- In the main process, call `t()` where a menu is built, not in a module-level constant: the language can change while Pond runs, and Pond rebuilds its menus when it does. A window reloads when the language changes, so renderer code can call `t()` anywhere.
+- Add the translations for shipped languages in the same change. The catalog test fails while an English message has none, because an untranslated message shows in English inside a translated window. If you can't write one, ask in the pull request and a reviewer will.
+
+The app moves into the catalog area by area. So far that's onboarding, Sources and their settings, the Library's menus and filters, the Save menu, the command menu, the application and tray menus, native dialogs, shortcuts, the Settings sidebar and Settings › Preferences. The rest of the app still shows English in every language until its strings move over.
+
+### Translate
+
+1. Read the language's glossary (for Chinese, [`zh-CN/glossary.md`](../apps/desktop/src/shared/i18n/zh-CN/glossary.md); for Korean, [`ko/glossary.md`](../apps/desktop/src/shared/i18n/ko/glossary.md)). Use its terms so one English word always reads the same way, and change the glossary first when a term should change.
+2. Edit the language's file for the area, such as `apps/desktop/src/shared/i18n/zh-CN/sources.ts`. Keep each key and each `{placeholder}` as English has them. TypeScript rejects a key English doesn't have.
+3. Run `pnpm --filter @pond/desktop exec vitest run --project node src/shared/i18n`. It lists any message the language is missing and any translation that drops a placeholder, uses half-width punctuation beside Chinese, or leaves out the space between Chinese and Latin text.
+4. Open a pull request with screenshots of the screens you changed, taken with Pond set to that language. A reviewer who reads the language checks the wording before it merges.
+
+To add a language, add it to `INTERFACE_LANGUAGES` in `packages/schema/src/prefs.ts` and to `LOCALES` and `matchLocale` in `apps/desktop/src/shared/i18n/locales.ts`, copy the `zh-CN` folder as a starting point, register it in `i18n/index.ts`, add it to the Language setting in its own name, and write its glossary.

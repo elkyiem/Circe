@@ -15,6 +15,7 @@ import { z } from "zod";
 import { isBlankDocumentKind } from "../../../shared/blank-documents";
 import { CombineImagesOptionsSchema } from "../../../shared/combine-images-contracts";
 import { classifyLibraryFile } from "../../../shared/file-format";
+import { messages } from "../../../shared/i18n";
 import type { QueryResult } from "../../../shared/query-contracts";
 import type { OkFailure } from "../../../shared/query-contracts-shared";
 import {
@@ -49,6 +50,8 @@ import {
   CreateManualParamsSchema,
   normalizeManualSaveInput,
 } from "./saves-import-input";
+
+const t = messages("dialogs");
 
 const blankDocumentIconCache = new Map<string, Promise<string | null>>();
 const run = promisify(execFile);
@@ -149,10 +152,10 @@ export const savesImportPersistenceQueries = {
       const win = BrowserWindow.getFocusedWindow() ?? undefined;
       const options = {
         properties: ["openFile" as const],
-        message: "Choose a thumbnail",
+        message: t("chooseThumbnailPrompt"),
         filters: [
           {
-            name: "Images",
+            name: t("imagesFilterName"),
             extensions: [
               "jpg",
               "jpeg",
@@ -268,8 +271,10 @@ export const savesImportPersistenceQueries = {
       const win = BrowserWindow.getFocusedWindow() ?? undefined;
       const options = {
         properties: ["openFile" as const],
-        message: "Choose a subtitle file",
-        filters: [{ name: "Subtitles", extensions: ["vtt", "srt"] }],
+        message: t("chooseSubtitlesPrompt"),
+        filters: [
+          { name: t("subtitlesFilterName"), extensions: ["vtt", "srt"] },
+        ],
       };
       const result = win
         ? await dialog.showOpenDialog(win, options)
@@ -304,7 +309,7 @@ export const savesImportPersistenceQueries = {
       const win = BrowserWindow.getFocusedWindow() ?? undefined;
       const options = {
         properties: ["openFile" as const],
-        message: "Choose a replacement file",
+        message: t("chooseReplacementPrompt"),
       };
       const picked = win
         ? await dialog.showOpenDialog(win, options)
@@ -350,7 +355,7 @@ export const savesImportPersistenceQueries = {
         extname(row.title?.trim() || file.path),
       )}.lottie`;
       const picked = await dialog.showSaveDialog({
-        title: "Export dotLottie",
+        title: t("exportDotLottieTitle"),
         defaultPath: defaultName,
         filters: [{ name: "dotLottie", extensions: ["lottie"] }],
       });
@@ -429,8 +434,8 @@ export const savesImportPersistenceQueries = {
         const extension = options.format === "jpeg" ? "jpg" : options.format;
         const owner = BrowserWindow.getFocusedWindow();
         const saveOptions = {
-          title: "Export Combined Image",
-          defaultPath: `Combined Images.${extension}`,
+          title: t("exportCombinedImageTitle"),
+          defaultPath: `${t("combinedImageFileName")}.${extension}`,
           filters: [
             {
               name: options.format.toUpperCase(),

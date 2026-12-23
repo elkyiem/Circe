@@ -32,7 +32,7 @@ The source still says Pond almost everywhere, on purpose. Circé's builds swap t
 
 ## Run it
 
-Circé needs Node.js 24 (see `.nvmrc`) and pnpm 11.27.0.
+Circé needs Node.js 24 (see `.nvmrc`) and pnpm 12.29.0.
 
 ```bash
 pnpm install

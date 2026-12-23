@@ -56,6 +56,7 @@ function prefs(
       mcpExport: true,
       mcpRemember: false,
       mcpTrustedClients: [],
+      mcpEdit: false,
       ...agent,
     },
   };

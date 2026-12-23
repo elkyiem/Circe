@@ -245,11 +245,19 @@ export function requiredCaptureFields(
     : required;
 }
 
-/** yt-dlp has no extractor for these Sources, so their videos come from the links the harvest put in the Capture. */
-const CAPTURED_VIDEO_SOURCES: ReadonlySet<Source> = new Set(["threads"]);
+/** Ingest downloads these Sources' videos from the links the harvest put in the Capture, not through yt-dlp. */
+const CAPTURED_VIDEO_SOURCES: ReadonlySet<Source> = new Set([
+  "threads",
+  "pinterest",
+]);
 
 export function downloadsCapturedVideo(source: Source | null): boolean {
   return source !== null && CAPTURED_VIDEO_SOURCES.has(source);
+}
+
+/** yt-dlp reads a public Pinterest pin, but has no extractor for Threads. */
+export function hasYtDlpExtractor(source: Source | null): boolean {
+  return source !== "threads";
 }
 
 export function resolveYtDlpTarget(
@@ -257,10 +265,22 @@ export function resolveYtDlpTarget(
 ): string | null {
   const upstreamUrl = save.rawJson?.capture?.upstream?.url;
   if (upstreamUrl) return upstreamUrl;
-  if (save.source === "pinterest" || downloadsCapturedVideo(save.source)) {
-    return null;
-  }
+  if (downloadsCapturedVideo(save.source)) return null;
   return save.url;
+}
+
+const DIRECT_VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".mov", ".m4v"]);
+
+/** Whether the media download can fetch the video itself. Any other video needs yt-dlp, which opens the post. */
+export function hasDirectVideoExtension(url: string): boolean {
+  try {
+    const path = new URL(url).pathname.toLowerCase();
+    const dot = path.lastIndexOf(".");
+    if (dot === -1) return false;
+    return DIRECT_VIDEO_EXTENSIONS.has(path.slice(dot));
+  } catch {
+    return false;
+  }
 }
 
 export function countCaptureVideos(rawJson: RawJson | null): number {

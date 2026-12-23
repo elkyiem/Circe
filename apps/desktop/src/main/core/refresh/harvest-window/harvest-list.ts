@@ -12,12 +12,19 @@ import {
   report,
   sourcePausedUntil,
 } from "../../pipeline/rate-governor";
+import { TURN_WAIT_MS } from "../../pipeline/request-pace";
 import { addCollectionEntry } from "../harvest/collection-entries";
+import {
+  formatCollectionResume,
+  parseCollectionResume,
+} from "../harvest/collection-resume";
+import type { PendingCollection } from "../harvest/collection-resume";
 import { buildCosmosListExpression, COSMOS_LIST_URL } from "../harvest/cosmos";
 import {
   buildDribbbleListExpression,
   dribbbleLikesUrl,
 } from "../harvest/dribbble/list";
+import { captureFromPageDom } from "../harvest/from-page";
 import {
   buildGithubStarsExpression,
   githubStarsUrl,
@@ -121,17 +128,8 @@ const OptionalListKinds = z
   .optional()
   .catch(undefined);
 
-const PartialEntrySchema = z
-  .object({
-    sourceId: z.string(),
-    url: z.string(),
-    savedAt: OptionalText,
-    listKinds: OptionalListKinds,
-  })
-  .nullable()
-  .catch(null);
-
-const ListEntrySchema = z
+/** `page` and `meta` hold what a single-post harvest would read; `listEntries` turns them into the Capture. */
+export const ListEntrySchema = z
   .object({
     sourceId: z.string(),
     url: z.string(),
@@ -152,9 +150,20 @@ const ListEntrySchema = z
       .catch(undefined),
     mediaType: z.enum(MEDIA_TYPES).optional().catch(undefined),
     listKinds: OptionalListKinds,
+    meta: z.json().optional().catch(undefined),
+    page: z.json().optional().catch(undefined),
   })
   .nullable()
   .catch(null);
+
+const FailureSchema = z
+  .object({
+    stage: z.enum(["page_load", "page_read", "list_request"]),
+    cause: z.enum(["sign_in", "checkpoint", "refused", "held"]),
+    status: OptionalCount,
+  })
+  .optional()
+  .catch(undefined);
 
 const ListResultSchema = z
   .union([
@@ -165,6 +174,7 @@ const ListResultSchema = z
       seen: OptionalCount,
       resumeCursor: OptionalText,
       complete: z.boolean().optional().catch(undefined),
+      failure: FailureSchema,
     }),
     z.object({
       ok: z.literal(false),
@@ -180,10 +190,36 @@ const ListResultSchema = z
         .catch("unknown"),
       retryAfterSec: OptionalCount,
       error: OptionalText,
+      failure: FailureSchema,
     }),
   ])
   .nullable()
   .catch(null);
+
+/** Sources whose list walk runs the single-post parser on the same object a single post returns. */
+const WHOLE_POST_LISTS: ReadonlySet<Source> = new Set([
+  "instagram",
+  "marked",
+  "unsplash",
+]);
+
+export function listEntries(
+  source: Source,
+  rows: ReadonlyArray<z.infer<typeof ListEntrySchema>>,
+): Array<ListEntry> {
+  return rows.flatMap((row) => {
+    if (!row) return [];
+    const { meta, page, ...entry } = row;
+    const whole = page ?? (meta === undefined ? undefined : row);
+    if (!WHOLE_POST_LISTS.has(source) || whole === undefined) return [entry];
+    const capture = captureFromPageDom(whole, {
+      source,
+      url: entry.url,
+      sourceId: entry.sourceId,
+    });
+    return [capture ? { ...entry, capture } : entry];
+  });
+}
 
 function readStats(raw: string): ListHarvestProgress | null {
   try {
@@ -276,10 +312,18 @@ export async function harvestSourceList(
     const challenge = looksLikeChallenge(landedUrl);
     if (challenge) {
       markAtRisk(source, challenge.kind, `harvest landed on ${challenge.kind}`);
-      return { ok: false, reason: "auth_required" };
+      return {
+        ok: false,
+        reason: "auth_required",
+        failure: { stage: "page_load", cause: "checkpoint" },
+      };
     }
     if (looksLikeAuthWall(landedUrl)) {
-      return { ok: false, reason: "auth_required" };
+      return {
+        ok: false,
+        reason: "auth_required",
+        failure: { stage: "page_load", cause: "sign_in" },
+      };
     }
     const expr = buildListExpressionFor(source, args);
     if (!expr) {
@@ -343,7 +387,7 @@ export async function harvestSourceList(
       await sleep(750);
       /** Read before the entries: a page that lands in between is re-read next run rather than skipped. */
       const resumeCursor = await readHarvestCursor(lease.win);
-      const partial = await readHarvestPartial(lease.win);
+      const partial = await readHarvestPartial(source, lease.win);
       if (partial && partial.length > 0) {
         log.info(
           `[pond list] ${source} recovered ${partial.length} entries after timeout${resumeCursor ? "; resumes next sync" : ""}`,
@@ -378,7 +422,7 @@ export async function harvestSourceList(
     }
     const result: Extract<ListHarvestResult, { ok: true }> = {
       ok: true,
-      entries: parsed.entries.flatMap((e) => (e ? [e] : [])),
+      entries: listEntries(source, parsed.entries),
       reachedEnd: parsed.reachedEnd,
     };
     if (parsed.resumeCursor) {
@@ -386,6 +430,9 @@ export async function harvestSourceList(
     }
     if (parsed.complete) {
       result.complete = true;
+    }
+    if (parsed.failure) {
+      result.failure = parsed.failure;
     }
     if (parsed.seen !== undefined) {
       result.seen = parsed.seen;
@@ -398,7 +445,7 @@ export async function harvestSourceList(
     log.info(
       `[pond list] ${source} read ${result.entries.length} (reachedEnd=${result.reachedEnd})`,
     );
-    report(source, { ok: true });
+    if (!result.failure) report(source, { ok: true });
     return result;
   } catch (error) {
     log.warn("[pond list]", source, "unexpected error", error);
@@ -437,18 +484,19 @@ async function readHarvestCursor(
 }
 
 async function readHarvestPartial(
+  source: Source,
   win: Electron.BrowserWindow,
-): Promise<Array<NonNullable<z.infer<typeof PartialEntrySchema>>> | null> {
+): Promise<Array<ListEntry> | null> {
   try {
     const raw: unknown = await win.webContents.executeJavaScript(
       "JSON.stringify(globalThis.__pondHarvestPartial ?? null)",
       true,
     );
     const rows = z
-      .array(PartialEntrySchema)
+      .array(ListEntrySchema)
       .catch([])
       .parse(JSON.parse(StatsTextSchema.parse(raw)));
-    const entries = rows.flatMap((row) => (row ? [row] : []));
+    const entries = listEntries(source, rows);
     return entries.length > 0 ? entries : null;
   } catch {
     return null;
@@ -743,6 +791,8 @@ export async function harvestSourceCollections(
   args: SourceListArgs,
   opts: { partition: string },
 ): Promise<ListHarvestResult> {
+  const walkEach = (harvestOne: Parameters<typeof harvestEachCollection>[3]) =>
+    harvestEachCollection(source, collections, args.resumeCursor, harvestOne);
   switch (source) {
     case "pinterest": {
       const { harvestPinterestBoards } =
@@ -750,14 +800,14 @@ export async function harvestSourceCollections(
       return harvestPinterestBoards(args, collections, opts.partition);
     }
     case "youtube":
-      return harvestEachCollection(source, collections, (collection) =>
+      return walkEach((collection) =>
         harvestYoutubePlaylist(collection.id, args, opts),
       );
     case "instagram":
-      return harvestEachCollection(source, collections, (collection) =>
+      return walkEach((collection, cursor) =>
         harvestSourceList(
           source,
-          { ...args, collectionId: collection.id },
+          { ...args, collectionId: collection.id, resumeCursor: cursor },
           { partition: opts.partition },
         ),
       );
@@ -777,18 +827,23 @@ export async function harvestSourceCollections(
       const byId = new Map(
         listed.collections.map((collection) => [collection.id, collection]),
       );
-      return harvestEachCollection(source, collections, async (collection) => {
+      return walkEach(async (collection, cursor) => {
         const cosmos = byId.get(collection.id);
         if (!cosmos) return { ok: false, reason: "no_match" };
-        return harvestCosmosCollection(args, opts.partition, cosmos);
+        return harvestCosmosCollection(
+          { ...args, resumeCursor: cursor },
+          opts.partition,
+          cosmos,
+        );
       });
     }
     case "tiktok":
-      return harvestEachCollection(source, collections, (collection) =>
+      return walkEach((collection, cursor) =>
         harvestSourceList(
           source,
           {
             ...args,
+            resumeCursor: cursor,
             collectionId: collection.id,
             collectionName: collection.name,
           },
@@ -800,38 +855,74 @@ export async function harvestSourceCollections(
   }
 }
 
-/** Walks collections one at a time; a missing collection is skipped, while a sign-out or rate limit stops the run. */
-async function harvestEachCollection(
+/**
+ * Walks collections one at a time; a missing collection is skipped and a sign-out stops the run. A rate limit
+ * also stops it, but keeps what was read. `resumeCursor` names the collections the next run still has to read.
+ */
+export async function harvestEachCollection(
   source: Source,
   collections: ReadonlyArray<ImportCollection>,
-  harvestOne: (collection: ImportCollection) => Promise<ListHarvestResult>,
+  resumeCursor: string | undefined,
+  harvestOne: (
+    collection: ImportCollection,
+    cursor: string | undefined,
+  ) => Promise<ListHarvestResult>,
 ): Promise<ListHarvestResult> {
+  const cursors = new Map(
+    parseCollectionResume(resumeCursor).map(({ id, cursor }) => [id, cursor]),
+  );
+  const resumed = collections.filter(({ id }) => cursors.has(id));
+  const queue = resumed.length > 0 ? resumed : collections;
   const entries = new Map<string, ListEntry>();
-  let reachedEnd = true;
+  const pending: Array<PendingCollection> = [];
+  let canContinue = false;
   let failed: Extract<ListHarvestResult, { ok: false }> | null = null;
-  for (const collection of collections) {
-    const result = await harvestOne(collection);
+  let limited = false;
+  for (const collection of queue) {
+    const startedAt = cursors.get(collection.id) ?? "";
+    /** Opening the next collection would hold everything read so far until the Source is free again. */
+    limited ||=
+      entries.size > 0 && sourcePausedUntil(source) - Date.now() > TURN_WAIT_MS;
+    if (limited) {
+      pending.push({ id: collection.id, cursor: startedAt });
+      continue;
+    }
+    const result = await harvestOne(collection, startedAt || undefined);
     if (!result.ok) {
-      if (
-        result.reason === "auth_required" ||
-        result.reason === "rate_limited"
-      ) {
-        return result;
+      if (result.reason === "auth_required") return result;
+      pending.push({ id: collection.id, cursor: startedAt });
+      if (result.reason === "rate_limited") {
+        if (entries.size === 0) return result;
+        limited = true;
+        continue;
       }
       log.warn(
         `[pond list] ${source} collection ${collection.id} failed: ${result.reason}`,
       );
       failed = result;
-      reachedEnd = false;
       continue;
     }
     for (const entry of result.entries) {
       addCollectionEntry(entries, entry.sourceId, entry, collection.id);
     }
-    reachedEnd &&= result.reachedEnd;
+    if (!result.reachedEnd) {
+      pending.push({ id: collection.id, cursor: result.resumeCursor ?? "" });
+      canContinue ||= Boolean(result.resumeCursor);
+    }
   }
-  if (failed && entries.size === 0) return failed;
-  return { ok: true, entries: [...entries.values()], reachedEnd };
+  /** A failed continuation succeeds empty, so the run forgets its place instead of retrying only this. */
+  if (failed && entries.size === 0 && resumed.length === 0) return failed;
+  const walked: Extract<ListHarvestResult, { ok: true }> = {
+    ok: true,
+    entries: [...entries.values()],
+    reachedEnd: pending.length === 0,
+  };
+  /** When every unfinished collection would only fail again, the next run reads them all, so one that's gone can't hold up the rest. */
+  if (limited || canContinue) {
+    walked.resumeCursor = formatCollectionResume(pending);
+  }
+  if (limited) walked.limited = true;
+  return walked;
 }
 
 export async function harvestInstagramLikedList(
@@ -881,7 +972,7 @@ export async function harvestInstagramLikedList(
         .executeJavaScript("globalThis.__pondHarvestAbort = true;", true)
         .catch(() => {});
       await sleep(750);
-      const partial = await readHarvestPartial(lease.win);
+      const partial = await readHarvestPartial("instagram", lease.win);
       return (
         recoveredLikes(partial, "timeout") ?? { ok: false, reason: "timeout" }
       );
@@ -892,7 +983,7 @@ export async function harvestInstagramLikedList(
     }
     if (!parsed.ok) {
       return await settleInstagramLikesFailure(parsed, () =>
-        readHarvestPartial(lease.win),
+        readHarvestPartial("instagram", lease.win),
       );
     }
     report("instagram", { ok: true });
@@ -901,7 +992,7 @@ export async function harvestInstagramLikedList(
     );
     return {
       ok: true,
-      entries: parsed.entries.flatMap((e) => (e ? [e] : [])),
+      entries: listEntries("instagram", parsed.entries),
       reachedEnd: parsed.reachedEnd,
       seen: parsed.seen ?? parsed.entries.length,
     };
@@ -946,7 +1037,7 @@ async function harvestYoutubePlaylist(
     if (!parsed.ok) return parsed;
     return {
       ok: true,
-      entries: parsed.entries.flatMap((e) => (e ? [e] : [])),
+      entries: listEntries("youtube", parsed.entries),
       reachedEnd: parsed.reachedEnd,
     };
   } catch (error) {

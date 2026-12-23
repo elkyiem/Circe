@@ -1,15 +1,12 @@
 import type { Save } from "@pond/schema/db";
+import { CAPTIONS_TRANSCRIPT_MODEL } from "@shared/derived-text";
 import log from "electron-log/main.js";
 import type { TransferOptions } from "../../../lib/download-transfer";
 import { persistSave } from "../../persist-save";
 import { getVideoDownloadPrefs } from "../../prefs";
 import { binariesAvailable } from "../../refresh/binaries";
 import type { fetchSiteCaptions } from "../site-captions-ytdlp";
-import {
-  CAPTIONS_TRANSCRIPT_MODEL,
-  captionsTranscript,
-  planSiteTranscript,
-} from "../site-transcript";
+import { captionsTranscript, planSiteTranscript } from "../site-transcript";
 import type {
   SiteTranscriptSave,
   SiteTranscriptSkip,

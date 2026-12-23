@@ -1,3 +1,4 @@
+import "@/app/effects/save-library-bridge";
 import { $createHeadingNode } from "@lexical/rich-text";
 import { isElement } from "@pond/ui/dom";
 import {
@@ -14,6 +15,8 @@ import {
   COMMAND_PRIORITY_LOW,
   FORMAT_TEXT_COMMAND,
   getNearestEditorFromDOMNode,
+  KEY_ARROW_DOWN_COMMAND,
+  KEY_ARROW_UP_COMMAND,
   KEY_BACKSPACE_COMMAND,
   KEY_DOWN_COMMAND,
   KEY_ENTER_COMMAND,
@@ -41,6 +44,7 @@ import { bridge } from "@/shared/test/pond-bridge";
 import {
   $canonicalBlockKeys,
   $selectCanonicalBlockKeys,
+  $selectedCanonicalBlockKeys,
 } from "./block-selection/blocks";
 import {
   $createCollapsibleContainerNode,
@@ -87,6 +91,12 @@ function editorFromHost(root: HTMLElement) {
     throw new Error("Missing editor");
   }
   return editor;
+}
+
+function hasLiveAnnouncement(message: string): boolean {
+  return [...document.querySelectorAll<HTMLElement>('[role="status"]')].some(
+    (element) => element.textContent === message,
+  );
 }
 
 /**
@@ -257,10 +267,11 @@ describe("text viewer", () => {
           markdown: pool.get(id)?.description ?? "",
           frontmatter: "",
           path: null,
+          revision: null,
         }),
         "saves.writeNote": (input) => {
           written.resolve("markdown" in input ? input.markdown : input.source);
-          return { ok: true };
+          return { ok: true, revision: null };
         },
         "saves.retitleNote": () => ({ ok: true }),
         "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
@@ -354,6 +365,7 @@ describe("text viewer", () => {
           markdown: "Edited in another app",
           frontmatter: "---\ntags: [pond]\n---\n\n",
           path: "note.md",
+          revision: null,
         }),
         "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
       },
@@ -362,6 +374,117 @@ describe("text viewer", () => {
     await vi.waitFor(() =>
       expect(host.textContent).toContain("Edited in another app"),
     );
+  });
+
+  it("shows an external append in an open clean editor", async () => {
+    const file = {
+      kind: "text_file" as const,
+      path: "note.md",
+      size: 1,
+      sha256: "sha-before",
+      mimeType: "text/markdown",
+    };
+    let disk = {
+      markdown: "Before",
+      frontmatter: "",
+      revision: "sha-before",
+    };
+    bridge.use({
+      query: {
+        "saves.readNote": () => ({
+          ok: true,
+          markdown: disk.markdown,
+          frontmatter: disk.frontmatter,
+          path: "note.md",
+          revision: disk.revision,
+        }),
+        "saves.writeNote": () => ({ ok: true, revision: disk.revision }),
+        "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
+      },
+    });
+    const save = noteSave({ description: "Before", files: [file] });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Before"));
+
+    disk = {
+      markdown: "Before\n\nAppended outside",
+      frontmatter: "",
+      revision: "sha-after",
+    };
+    const changed = noteSave({
+      description: "Before\n\nAppended outside",
+      files: [{ ...file, sha256: "sha-after" }],
+    });
+    pool.upsert(changed);
+    await act(async () => root.render(<TextViewer save={changed} />));
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("Appended outside"),
+    );
+  });
+
+  it("puts merged text into the editor without losing what was typed", async () => {
+    const response = Promise.withResolvers<{
+      ok: true;
+      revision: string;
+      merged: string;
+    }>();
+    let sent: string | null = null;
+    bridge.use({
+      query: {
+        "saves.readNote": () => ({
+          ok: true,
+          markdown: "",
+          frontmatter: "",
+          path: null,
+          revision: null,
+        }),
+        "saves.writeNote": (input) => {
+          sent = "markdown" in input ? input.markdown : input.source;
+          return response.promise;
+        },
+        "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
+      },
+    });
+    const save = noteSave();
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    const editor = editorFromHost(host);
+    await act(async () => {
+      editor.update(() => {
+        const text = $createTextNode("Typed here");
+        const paragraph = $createParagraphNode();
+        paragraph.append(text);
+        $getRoot().clear();
+        $getRoot().append(paragraph);
+      });
+    });
+    await vi.waitFor(() => expect(sent).toBe("Typed here"));
+    const changed = noteSave({
+      description: "Typed here",
+      files: [
+        {
+          kind: "text_file",
+          path: "note.md",
+          size: 1,
+          sha256: "sha-merged",
+          mimeType: "text/markdown",
+        },
+      ],
+    });
+    pool.upsert(changed);
+    await act(async () => root.render(<TextViewer save={changed} />));
+    response.resolve({
+      ok: true,
+      revision: "sha-merged",
+      merged: "Typed here\n\nAppended outside",
+    });
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("Appended outside"),
+    );
+    expect(host.textContent).toContain("Typed here");
   });
 
   it("locks a Note against edits and remembers it", async () => {
@@ -920,6 +1043,726 @@ describe("text viewer", () => {
     );
   });
 
+  it("duplicates one block from its grip menu", async () => {
+    const save = noteSave({ description: "First\n\nSecond" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Second"));
+    const editor = editorFromHost(host);
+    const first = host.querySelector<HTMLElement>('[aria-label="Note"] p');
+    if (!first) throw new Error("Missing first block");
+    await openBlockMenu(host, first);
+    await chooseMenuItem("Duplicate");
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).toBe("First\n\nFirst\n\nSecond");
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        "Duplicated 1 block.",
+      );
+    });
+  });
+
+  it("duplicates canonical selected blocks from the group menu", async () => {
+    const save = noteSave({ description: "First\n\nSecond\n\nThird" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() =>
+      $canonicalBlockKeys().filter((key) => {
+        const text = $getNodeByKey(key)?.getTextContent();
+        return text === "First" || text === "Second";
+      }),
+    );
+    expect(keys).toHaveLength(2);
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys(keys);
+      });
+    });
+    const first = host.querySelector<HTMLElement>('[aria-label="Note"] p');
+    if (!first) throw new Error("Missing selected block");
+    await openBlockMenu(host, first);
+    expect(document.body.textContent).toContain("2 blocks");
+    await chooseMenuItem("Duplicate");
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).toBe(
+        "First\n\nSecond\n\nFirst\n\nSecond\n\nThird",
+      );
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        "Duplicated 2 blocks.",
+      );
+    });
+    editor.read(() => {
+      expect($isNodeSelection($getSelection())).toBe(true);
+      const selected = $selectedCanonicalBlockKeys();
+      expect(selected).toHaveLength(2);
+      expect(selected.some((key) => keys.includes(key))).toBe(false);
+    });
+  });
+
+  it("duplicates a selected nested block with Cmd+D and undoes it in one step", async () => {
+    const source = "- one\n  - nested\n    - deep\n- two";
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("nested"));
+    const editor = editorFromHost(host);
+    const nested = editor.read(() =>
+      $canonicalBlockKeys().find(
+        (key) => $getNodeByKey(key)?.getTextContent() === "nested",
+      ),
+    );
+    if (!nested) throw new Error("Missing nested block");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([nested]);
+      });
+    });
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "d",
+          metaKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(markdownFromEditor(editor)).toBe(
+      "- one\n  - nested\n    - deep\n  - nested\n    - deep\n- two",
+    );
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "z",
+          metaKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(markdownFromEditor(editor)).toBe(source);
+    });
+  });
+
+  it("duplicates a physical single block inside a collapsible with Cmd+D", async () => {
+    const save = noteSave({
+      description: ":::collapse\nTitle\n\nInner one\n\nInner two\n:::",
+    });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Inner one"));
+    const editor = editorFromHost(host);
+    const inner = editor.read(() => {
+      const text = $getRoot()
+        .getAllTextNodes()
+        .find((node) => node.getTextContent() === "Inner one");
+      const parent = $isTextNode(text) ? text.getParent() : null;
+      return parent?.getKey();
+    });
+    if (!inner) throw new Error("Missing inner block");
+    await act(async () => {
+      editor.update(() => {
+        const selection = $createNodeSelection();
+        selection.add(inner);
+        $setSelection(selection);
+      });
+    });
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "d",
+          metaKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(markdownFromEditor(editor)).toBe(
+      ":::collapse\nTitle\n\nInner one\n\nInner one\n\nInner two\n:::",
+    );
+  });
+
+  it("moves selected blocks to a new Note only after the new Note is written", async () => {
+    const source = "- one\n  - nested\n- two\n\nAfter";
+    const events: Array<string> = [];
+    bridge.use({
+      tx: async () => {},
+      query: {
+        "saves.readNote": () => ({
+          ok: true,
+          markdown: source,
+          frontmatter: "",
+          path: "note.md",
+          revision: "x",
+        }),
+        "saves.writeNote": (input) => {
+          events.push(
+            `write:${"markdown" in input ? input.markdown : input.source}`,
+          );
+          return { ok: true, revision: "x" };
+        },
+        "saves.extractNote": (input) => {
+          events.push(`extract:${input.markdown}`);
+          return { ok: true, id: "target" };
+        },
+        "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
+      },
+    });
+    const save = noteSave({
+      description: source,
+      files: [
+        {
+          kind: "text_file",
+          path: "note.md",
+          size: 1,
+          sha256: "x",
+          mimeType: "text/markdown",
+        },
+      ],
+    });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("After"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() =>
+      $canonicalBlockKeys().filter((key) => {
+        const text = $getNodeByKey(key)?.getTextContent();
+        return text === "one" || text === "After";
+      }),
+    );
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys(keys);
+      });
+    });
+    const first = host.querySelector<HTMLElement>('[aria-label="Note"] li');
+    if (!first) throw new Error("Missing selected block");
+    await openBlockMenu(host, first);
+    expect(document.body.textContent).toContain("2 blocks");
+    await chooseMenuItem("Extract to New Note");
+    await vi.waitFor(() => {
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        "Moved 2 blocks to a new Note.",
+      );
+    });
+    expect(markdownFromEditor(editor)).toBe("- two");
+    expect(events).toEqual([
+      `write:${source}`,
+      "extract:- one\n  - nested\n\nAfter",
+      "write:- two",
+    ]);
+  });
+
+  it("moves selected blocks to the end of an existing Note only after it has them", async () => {
+    const source = "- one\n  - nested\n- two\n\nAfter";
+    const events: Array<string> = [];
+    bridge.use({
+      tx: async () => {},
+      query: {
+        "saves.readNote": () => ({
+          ok: true,
+          markdown: source,
+          frontmatter: "",
+          path: "note.md",
+          revision: "x",
+        }),
+        "saves.writeNote": (input) => {
+          events.push(
+            `write:${"markdown" in input ? input.markdown : input.source}`,
+          );
+          return { ok: true, revision: "x" };
+        },
+        "saves.queryPage": () => ({
+          ids: ["note", "plans"],
+          total: 2,
+          nextCursor: null,
+          libraryId: "library",
+          revision: 1,
+        }),
+        "saves.appendNote": (input) => {
+          events.push(`append:${input.targetId}:${input.markdown}`);
+          return { ok: true, revision: "y" };
+        },
+        "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
+      },
+    });
+    const save = noteSave({
+      description: source,
+      files: [
+        {
+          kind: "text_file",
+          path: "note.md",
+          size: 1,
+          sha256: "x",
+          mimeType: "text/markdown",
+        },
+      ],
+    });
+    pool.upsert(save);
+    pool.upsert(
+      noteSave({
+        id: "plans",
+        sourceId: "plans",
+        url: "pond:local/plans",
+        title: "Plans",
+      }),
+    );
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("After"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() =>
+      $canonicalBlockKeys().filter((key) => {
+        const text = $getNodeByKey(key)?.getTextContent();
+        return text === "one" || text === "After";
+      }),
+    );
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys(keys);
+      });
+    });
+    const first = host.querySelector<HTMLElement>('[aria-label="Note"] li');
+    if (!first) throw new Error("Missing selected block");
+    await openBlockMenu(host, first);
+    await chooseMenuItem("Append to Existing Note");
+    const target = await vi.waitFor(() => {
+      const options = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Move 2 Blocks to Note"] [role="option"]',
+        ),
+      ];
+      expect(options.map((option) => option.textContent)).toEqual([
+        expect.stringContaining("Plans"),
+      ]);
+      return options[0];
+    });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Search Notes",
+    );
+    await act(async () => target?.click());
+    await vi.waitFor(() => {
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        "Moved 2 blocks to Plans.",
+      );
+    });
+    expect(markdownFromEditor(editor)).toBe("- two");
+    expect(events).toEqual([
+      `write:${source}`,
+      "append:plans:- one\n  - nested\n\nAfter",
+      "write:- two",
+    ]);
+  });
+
+  it("keeps a block in its Note when the new Note can't be written", async () => {
+    bridge.use({
+      tx: async () => {},
+      query: {
+        "saves.readNote": ({ id }) => ({
+          ok: true,
+          markdown: pool.get(id)?.description ?? "",
+          frontmatter: "",
+          path: null,
+          revision: null,
+        }),
+        "saves.writeNote": () => ({ ok: true, revision: null }),
+        "saves.extractNote": () => ({
+          ok: false,
+          error: "Couldn't make the new Note. Nothing was moved.",
+        }),
+        "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),
+      },
+    });
+    const save = noteSave({ description: "First\n\nSecond" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Second"));
+    const editor = editorFromHost(host);
+    const first = host.querySelector<HTMLElement>('[aria-label="Note"] p');
+    if (!first) throw new Error("Missing first block");
+    await openBlockMenu(host, first);
+    await chooseMenuItem("Extract to New Note");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector('[aria-label="Note"][contenteditable="true"]'),
+      ).not.toBeNull();
+    });
+    expect(markdownFromEditor(editor)).toBe("First\n\nSecond");
+  });
+
+  it("offers no extraction in a read-only Note", async () => {
+    const save = noteSave({ source: "pinterest", description: "First" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("First"));
+    expect(host.querySelector('[aria-label="Move Block"]')).toBeNull();
+  });
+
+  it("expands and contracts canonical selected blocks with Shift+Arrow and announces it", async () => {
+    const source = "First\n\nSecond\n\nThird\n\nFourth";
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Fourth"));
+    const editor = editorFromHost(host);
+    const note = host.querySelector<HTMLElement>('[aria-label="Note"]');
+    if (!note) throw new Error("Missing note editor");
+    const keys = editor.read(() => $canonicalBlockKeys());
+    const [first, second, third] = keys;
+    if (!first || !second || !third) throw new Error("Missing fixture blocks");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([second]);
+      });
+    });
+    await act(async () => {
+      note.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    editor.read(() => {
+      expect($selectedCanonicalBlockKeys()).toEqual([second, third]);
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        2,
+      ),
+    );
+    expect(hasLiveAnnouncement("Selected 2 blocks.")).toBe(true);
+
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_ARROW_UP_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    editor.read(() => {
+      expect($selectedCanonicalBlockKeys()).toEqual([second]);
+    });
+
+    await act(async () => {
+      editor.dispatchCommand(
+        KEY_ARROW_UP_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    editor.read(() => {
+      expect($selectedCanonicalBlockKeys()).toEqual([first, second]);
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+  });
+
+  it("keeps Shift+Arrow selection at the first and last document blocks", async () => {
+    const save = noteSave({ description: "First\n\nSecond" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Second"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() => $canonicalBlockKeys());
+    const [first, last] = [keys.at(0), keys.at(-1)];
+    if (!first || !last) throw new Error("Missing fixture blocks");
+
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([first]);
+      });
+      editor.dispatchCommand(
+        KEY_ARROW_UP_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    editor.read(() => {
+      expect($selectedCanonicalBlockKeys()).toEqual([first]);
+    });
+    expect(hasLiveAnnouncement("No block above the selection.")).toBe(true);
+
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([last]);
+      });
+      editor.dispatchCommand(
+        KEY_ARROW_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+    editor.read(() => {
+      expect($selectedCanonicalBlockKeys()).toEqual([last]);
+    });
+    expect(hasLiveAnnouncement("No block below the selection.")).toBe(true);
+  });
+
+  it("expands through visible nested list items without selecting structural wrappers", async () => {
+    const source = "- one\n  - nested\n- two";
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("nested"));
+    const editor = editorFromHost(host);
+    const one = editor.read(() =>
+      $canonicalBlockKeys().find(
+        (key) => $getNodeByKey(key)?.getTextContent() === "one",
+      ),
+    );
+    if (!one) throw new Error("Missing nested-list parent");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([one]);
+      });
+    });
+    for (let index = 0; index < 2; index += 1) {
+      await act(async () => {
+        editor.dispatchCommand(
+          KEY_ARROW_DOWN_COMMAND,
+          new KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            shiftKey: true,
+            cancelable: true,
+          }),
+        );
+      });
+    }
+    editor.read(() => {
+      const selected = $selectedCanonicalBlockKeys();
+      expect(
+        selected.map((key) => $getNodeByKey(key)?.getTextContent()),
+      ).toEqual(["one", "nested", "two"]);
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+  });
+
+  it("expands across atomic containers and custom nodes as whole canonical blocks", async () => {
+    const source = [
+      "Before",
+      "",
+      ":::collapse",
+      "Title",
+      "",
+      "Hidden paragraph",
+      ":::",
+      "",
+      "After",
+      "",
+      '[Moodboard](pond://item/abc123 "embed")',
+      "",
+      "End",
+    ].join("\n");
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Hidden"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() => $canonicalBlockKeys());
+    expect(keys).toHaveLength(5);
+    const first = keys.at(0);
+    if (!first) throw new Error("Missing first block");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([first]);
+      });
+    });
+    for (let index = 0; index < 4; index += 1) {
+      await act(async () => {
+        editor.dispatchCommand(
+          KEY_ARROW_DOWN_COMMAND,
+          new KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            shiftKey: true,
+            cancelable: true,
+          }),
+        );
+      });
+    }
+    editor.read(() => {
+      expect($selectedCanonicalBlockKeys()).toEqual(keys);
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+  });
+
+  it("returns to editing at the active selected block with Enter", async () => {
+    const source = "First\n\nSecond\n\nThird";
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() => $canonicalBlockKeys());
+    const second = keys.at(1);
+    if (!second) throw new Error("Missing second block");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([second]);
+      });
+      editor.dispatchCommand(
+        KEY_ARROW_DOWN_COMMAND,
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          cancelable: true,
+        }),
+      );
+      editor.dispatchCommand(
+        KEY_ENTER_COMMAND,
+        new KeyboardEvent("keydown", { key: "Enter", cancelable: true }),
+      );
+    });
+    editor.read(() => {
+      const selection = $getSelection();
+      expect($isRangeSelection(selection)).toBe(true);
+      if (!$isRangeSelection(selection)) return;
+      expect(selection.isCollapsed()).toBe(true);
+      expect(selection.anchor.getNode().getTextContent()).toBe("Third");
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("[data-note-block-halo]")).toHaveLength(
+        0,
+      ),
+    );
+  });
+
+  it("returns to editing at a closed collapsible title with Enter", async () => {
+    const source = ":::collapse closed\nTitle\n\nHidden paragraph\n:::";
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Title"));
+    const editor = editorFromHost(host);
+    const collapsible = editor.read(() =>
+      $canonicalBlockKeys().find(
+        (key) => $getNodeByKey(key)?.getType() === "collapsible-container",
+      ),
+    );
+    if (!collapsible) throw new Error("Missing collapsible block");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([collapsible]);
+      });
+      editor.dispatchCommand(
+        KEY_ENTER_COMMAND,
+        new KeyboardEvent("keydown", { key: "Enter", cancelable: true }),
+      );
+    });
+    editor.read(() => {
+      const selection = $getSelection();
+      expect($isRangeSelection(selection)).toBe(true);
+      if (!$isRangeSelection(selection)) return;
+      expect(selection.anchor.getNode().getTextContent()).toBe("Title");
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+  });
+
+  it("returns to editing at the first selected block without a keyboard active block", async () => {
+    const save = noteSave({ description: "First\n\nSecond\n\nThird" });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+    const editor = editorFromHost(host);
+    const keys = editor.read(() => $canonicalBlockKeys());
+    const selected = keys.slice(1, 3);
+    expect(selected).toHaveLength(2);
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys(selected);
+      });
+      editor.dispatchCommand(
+        KEY_ENTER_COMMAND,
+        new KeyboardEvent("keydown", { key: "Enter", cancelable: true }),
+      );
+    });
+    editor.read(() => {
+      const selection = $getSelection();
+      expect($isRangeSelection(selection)).toBe(true);
+      if (!$isRangeSelection(selection)) return;
+      expect(selection.anchor.getNode().getTextContent()).toBe("Second");
+    });
+  });
+
+  it("exits a selected media block at the nearest following edit position with Enter", async () => {
+    const source = 'Before\n\n[Moodboard](pond://item/abc123 "embed")\n\nAfter';
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("After"));
+    const editor = editorFromHost(host);
+    const embed = editor.read(() =>
+      $canonicalBlockKeys().find(
+        (key) => $getNodeByKey(key)?.getType() === "save-embed",
+      ),
+    );
+    if (!embed) throw new Error("Missing embed block");
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys([embed]);
+      });
+      editor.dispatchCommand(
+        KEY_ENTER_COMMAND,
+        new KeyboardEvent("keydown", { key: "Enter", cancelable: true }),
+      );
+    });
+    editor.read(() => {
+      const selection = $getSelection();
+      expect($isRangeSelection(selection)).toBe(true);
+      if (!$isRangeSelection(selection)) return;
+      expect(selection.anchor.getNode().getTextContent()).toBe("After");
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+  });
+
+  it("keeps modifier movement chords from converting a multi-block selection", async () => {
+    const source = "First\n\nSecond\n\nThird";
+    const save = noteSave({ description: source });
+    pool.upsert(save);
+    await act(async () => root.render(<TextViewer save={save} />));
+    await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+    const editor = editorFromHost(host);
+    const note = host.querySelector<HTMLElement>('[aria-label="Note"]');
+    if (!note) throw new Error("Missing note editor");
+    const keys = editor.read(() => $canonicalBlockKeys().slice(0, 2));
+    expect(keys).toHaveLength(2);
+    await act(async () => {
+      editor.update(() => {
+        $selectCanonicalBlockKeys(keys);
+      });
+      note.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    editor.read(() => {
+      expect($isNodeSelection($getSelection())).toBe(true);
+      expect($selectedCanonicalBlockKeys()).toEqual(keys);
+    });
+    expect(markdownFromEditor(editor)).toBe(source);
+  });
+
   it("selects a block from its grip and deletes it from the menu", async () => {
     const save = noteSave({ description: "First\n\nSecond" });
     pool.upsert(save);
@@ -1233,10 +2076,11 @@ describe("note preview", () => {
           markdown: pool.get(id)?.description ?? "",
           frontmatter: "",
           path: "note.md",
+          revision: null,
         }),
         "saves.writeNote": (input) => {
           writes.push("markdown" in input ? input.markdown : input.source);
-          return { ok: true };
+          return { ok: true, revision: null };
         },
         "saves.retitleNote": () => ({ ok: true }),
         "saves.ensureTextCover": () => ({ ok: true, captured: 0 }),

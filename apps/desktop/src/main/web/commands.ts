@@ -22,9 +22,9 @@ import {
   startRefreshBackfill,
 } from "../core/refresh/backfill";
 import {
-  cancelSync,
   getAccountSync,
   isSyncing,
+  stopSync,
   syncAccount,
   syncAllSources,
 } from "../core/sync";
@@ -129,7 +129,7 @@ export async function runWebCommand(
       return { ok: true };
     case "syncCancel": {
       const running = isSyncing(input.accountId);
-      cancelSync(input.accountId);
+      await stopSync(input.accountId);
       return { ok: true, running };
     }
     case "syncStatus": {
@@ -144,11 +144,11 @@ export async function runWebCommand(
       };
     }
     case "governorSetPaused":
-      if (input.paused) pauseAll();
-      else resumeAll();
+      if (input.paused) await pauseAll();
+      else await resumeAll();
       return { ok: true, allPaused: isAllPaused() };
     case "governorResumeSource":
-      resumeSource(input.source);
+      await resumeSource(input.source);
       return { ok: true };
     case "refreshSave":
       return refreshSave(input.id);

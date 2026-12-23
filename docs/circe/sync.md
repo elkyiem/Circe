@@ -10,7 +10,7 @@ the old Pond 1.6.3 snapshot.
 
 ## Sync an updated main
 
-Start with a clean working tree on Node 24 and pnpm 11.27.0:
+Start with a clean working tree on Node 24 and pnpm 12.29.0:
 
 ```sh
 git fetch origin --prune

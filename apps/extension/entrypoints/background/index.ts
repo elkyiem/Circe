@@ -1,4 +1,5 @@
 import { CIRCE_EXTENSION_ID } from "@pond/schema/extension-connection";
+import { CHROME_WEB_STORE_URL, FIREFOX_ADDONS_URL } from "@pond/schema/native";
 import { z } from "zod";
 import { readConnection } from "@/utils/connection-store";
 import { onMessage } from "@/utils/messaging";
@@ -11,13 +12,17 @@ import {
 } from "./badge";
 import { onTabSaved, saveFromSite } from "./capture";
 import { registerConnectionMessages } from "./connection";
-import { probeLibrary } from "./library";
+import { libraryTargets, probeLibrary } from "./library";
 import { createMenus, handleCommand, handleMenuClick } from "./menus";
 import { startSavedState } from "./saved-state";
 import { startSessionConnect, startSessionFollow } from "./session";
 import { syncSettings } from "./settings";
 import { applyToolbarAction, createToolbarApply } from "./toolbar";
 import { handleGesture, handleOverlayResult, runTool } from "./tools";
+
+const STORE_URL = import.meta.env.FIREFOX
+  ? FIREFOX_ADDONS_URL
+  : CHROME_WEB_STORE_URL;
 
 const pondPathSchema = z
   .string()
@@ -76,6 +81,7 @@ export default defineBackground(() => {
 
   onMessage("gesture", ({ data, sender }) => handleGesture(data, sender.tab));
   onMessage("probe", () => probeLibrary());
+  onMessage("libraryTargets", () => libraryTargets());
 
   onMessage("openPond", async ({ data }) => {
     const path = pondPathSchema.safeParse(data);
@@ -101,6 +107,10 @@ export default defineBackground(() => {
       console.error("[pond] openPond failed", error);
       return false;
     }
+  });
+
+  onMessage("openStore", async () => {
+    await browser.tabs.create({ url: STORE_URL });
   });
 
   startSessionConnect(() => flashBadge(undefined, "saved"));

@@ -1,6 +1,7 @@
 import { Sidebar } from "@pond/ui";
 import { isNode } from "@pond/ui/dom";
-import { Suspense, useEffect, useLayoutEffect } from "react";
+import { messages } from "@shared/i18n";
+import { useLayoutEffect } from "react";
 import type { MouseEvent } from "react";
 import {
   CANVASES_PATH,
@@ -47,10 +48,6 @@ import {
 import { TagsSidebar } from "@/features/tags";
 import { useRouteLocation } from "@/shared/hooks/use-route-location";
 import { getAppHistory } from "@/shared/lib/app-router";
-import {
-  lazyWithPreload,
-  preloadWhenIdle,
-} from "@/shared/lib/lazy-with-preload";
 import { EXPLORE_PATH } from "@/shared/lib/open-explore";
 import { usePrefs } from "@/shared/state/prefs";
 import { LibraryDestinations } from "./destinations";
@@ -62,18 +59,14 @@ import type { RailItem, RailSection } from "./rail";
 import { LibraryHeader, SidebarMenu } from "./sidebar-menu";
 import styles from "./styles.module.css";
 
+const t = messages("library");
+
 /** Dialogs rendered from sidebar rows portal out of the sidebar, but React still bubbles their right-clicks here. */
 function keepPortaledContextMenus(event: MouseEvent<HTMLDivElement>) {
   if (isNode(event.target) && !event.currentTarget.contains(event.target)) {
     event.stopPropagation();
   }
 }
-
-const SettingsSidebar = lazyWithPreload(() =>
-  import("@/features/settings/sidebar").then(
-    (module) => module.SettingsSidebar,
-  ),
-);
 
 type RoutePanel = Extract<
   SidebarPanel,
@@ -127,13 +120,8 @@ function useSidebarNav() {
   const canvasIntro = pathname === CANVASES_PATH;
   const activeFishId = fishIdFromPath(pathname);
   const sourceDetail = parseSourceDetailPath(pathname, detailPage);
-  const settings = pathname.startsWith("/settings");
   const exploring = pathname === EXPLORE_PATH;
-  const destination: LibraryNav | null = settings
-    ? null
-    : sourceDetail
-      ? SOURCES_NAV
-      : nav;
+  const destination: LibraryNav | null = sourceDetail ? SOURCES_NAV : nav;
   const editingFish = useFishEditingId();
   const editingCanvas = useCanvasEditingId();
   const editingView = useEditingSavedViewId();
@@ -153,7 +141,7 @@ function useSidebarNav() {
     if (editingCanvas) return "canvases";
     if (editingView || editingFolder) return "library";
     if (activeFishId) return "fish";
-    if (activeCanvasId || canvasIntro) return "canvases";
+    if (activeCanvasId) return "canvases";
     return route;
   }
 
@@ -162,22 +150,23 @@ function useSidebarNav() {
   const rail = visible.find((item) => item === picked) ?? null;
   const section: SidebarPanel =
     rail ?? (picked === route && route ? route : "library");
-  const panel = settings ? "settings" : section;
+  const panel = section;
   const railPage =
     destination && isRailPage(destination.kind) ? destination.kind : null;
-  const railValue: RailItem | null =
-    panel === "settings"
-      ? null
-      : exploring
-        ? "explore"
-        : panel === "library"
-          ? (railPage ?? "library")
-          : panel;
+  /** The empty Canvases intro is rail-only, so it lights Canvases in the rail without taking the Sidebar's panel: the grid it leaves for keeps its own. */
+  const railValue: RailItem | null = exploring
+    ? "explore"
+    : canvasIntro
+      ? "canvases"
+      : panel === "library"
+        ? (railPage ?? "library")
+        : panel;
 
   /** A Canvas or fish route picks its own panel through `follow` when it commits, so the panel never swaps beside the outgoing page while the route loads. */
   function pickSection(next: RailSection) {
     if (next === "canvases") {
-      if (activeCanvasId || canvasIntro) {
+      if (canvasIntro) return;
+      if (activeCanvasId) {
         libraryChrome.setSidebarPanel(next);
         return;
       }
@@ -204,7 +193,7 @@ function useSidebarNav() {
     libraryChrome.setSidebarPanel(next);
     if (railPage) {
       selectLibraryNav({ kind: "all" });
-    } else if (activeCanvasId || activeFishId || canvasIntro || settings) {
+    } else if (activeCanvasId || activeFishId || canvasIntro) {
       backToLibrary();
     }
   }
@@ -248,7 +237,6 @@ export function FolderSidebar() {
   } = useSidebarNav();
   const activeViewId = useActiveViewId();
   const folderRows = useFolders();
-  useEffect(() => preloadWhenIdle(SettingsSidebar.preload), []);
   useHydrateSavedViews();
   useLayoutEffect(() => {
     if (follow) libraryChrome.setSidebarPanel(follow);
@@ -264,11 +252,6 @@ export function FolderSidebar() {
       className={styles.scroll}
       onContextMenu={keepPortaledContextMenus}
     >
-      {panel === "settings" ? (
-        <Suspense fallback={null}>
-          <SettingsSidebar />
-        </Suspense>
-      ) : null}
       {panel === "library" ? (
         <>
           <LibraryHeader />
@@ -302,7 +285,7 @@ export function FolderSidebar() {
       className={styles.root}
       width="full"
       role="navigation"
-      aria-label="Library"
+      aria-label={t("libraryLabel")}
     >
       {panel === "library" ? (
         <SidebarMenu>

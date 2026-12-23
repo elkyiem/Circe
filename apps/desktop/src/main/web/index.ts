@@ -170,9 +170,11 @@ export async function startWebHost() {
   const watchedFolder = createWebWatchedFolder({
     locations,
     libraryId,
-    read: async () => (await getPrefs()).autoImport,
-    configure: async (patch) =>
-      (await import("../core/auto-import")).configureAutoImport(patch),
+    read: async () => (await getPrefs()).autoImport.folders,
+    watch: async (path, id) =>
+      (await import("../core/auto-import")).watchFolder(path, id),
+    edit: async (change) =>
+      (await import("../core/auto-import")).editWatchedFolders(change),
   });
   const extension = createExtensionBridge(
     await openExtensionAuth({
@@ -288,6 +290,7 @@ export async function startWebHost() {
           [IPC.agentOverlay, "agent-overlay"],
           [IPC.notifications, "notifications"],
           [IPC.librarySwitch, "library-switch"],
+          [IPC.noteLockChanged, "note-lock"],
         ]);
         const name = names.get(channel);
         if (name) listener({ name, data: stringifyWebValue(payload) });

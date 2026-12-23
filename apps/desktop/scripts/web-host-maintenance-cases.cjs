@@ -67,10 +67,9 @@ exports.verifyBrowserHostMaintenance =
     const initial = saved?.original ?? (await query("library.info"));
     const originalPrefs =
       saved?.originalPrefs ?? (await query("settings.getPrefs"));
-    assert.equal(
-      originalPrefs.autoImport.enabled,
-      false,
-      "Maintenance smoke requires the original watched folder to be disabled.",
+    assert.ok(
+      originalPrefs.autoImport.folders.every((folder) => !folder.enabled),
+      "Maintenance smoke requires every original watched folder to be disabled.",
     );
     const originalId = readJson(
       nodePath.join(initial.path, "metadata.json"),
@@ -549,6 +548,14 @@ exports.verifyBrowserHostMaintenance =
       await clickText('[role="menuitem"]', label);
     };
     const status = () => query("autoImport.status");
+    const ownedFolders = async () =>
+      (await status()).folders.filter(
+        (folder) =>
+          folder.path === owned ||
+          folder.path.startsWith(`${owned}${nodePath.sep}`),
+      );
+    const watched = async () =>
+      (await status()).folders.find((folder) => folder.path === watchPath);
     const allSaves = async () =>
       (await query("saves.listPage", { limit: 100 })).rows;
     const assertOriginal = (row) => {
@@ -708,17 +715,8 @@ exports.verifyBrowserHostMaintenance =
     };
 
     let failure;
-    let activated = recoveryOnly;
     try {
       if (!recoveryOnly) {
-        if (originalPrefs.autoImport.path) {
-          const paused = await location(originalPrefs.autoImport.path, "watch");
-          assert.equal(
-            paused.path,
-            originalPrefs.autoImport.path,
-            "A paused original folder must still have a canonical grant before this probe changes its preferences.",
-          );
-        }
         const parentEntry = await location(parent, "parent");
         const ownedEntry = (
           await api("locations", {
@@ -740,7 +738,6 @@ exports.verifyBrowserHostMaintenance =
           parent: nextParent.handle,
           name: "Maintenance",
         });
-        activated = true;
         record.createdLibraries.push(activePath);
         record.activeId = active.libraryId;
         assert.equal(active.path, activePath);
@@ -811,12 +808,11 @@ exports.verifyBrowserHostMaintenance =
           await atDirectory(watchPath);
           await clickText(`${picker} button`, "Select folder");
           await waitUntil(async () => {
-            const cfg = await status();
-            return cfg.enabled && cfg.path === watchPath;
+            return (await watched())?.enabled;
           }, "the actual selected host watcher");
           await api("watched-folder", {
             name: "autoImport.set",
-            params: { mode: "copy" },
+            params: { id: (await watched()).id, mode: "copy" },
           });
           await drop("copy.png", 1, { stable: true });
           const checkpoint = readFileSync(
@@ -834,7 +830,7 @@ exports.verifyBrowserHostMaintenance =
 
           await folderMenu("Pause Watching");
           await waitUntil(
-            async () => !(await status()).enabled,
+            async () => (await watched())?.enabled === false,
             "Pause Watching control",
           );
           const pausedBytes = await png(2);
@@ -865,7 +861,7 @@ exports.verifyBrowserHostMaintenance =
           rmSync(nodePath.join(watchPath, "paused.png"));
           await api("watched-folder", {
             name: "autoImport.set",
-            params: { mode: "move" },
+            params: { id: (await watched()).id, mode: "move" },
           });
           await drop("move.png", 3, { move: true });
           checked("moveAfterDurableImport");
@@ -888,10 +884,10 @@ exports.verifyBrowserHostMaintenance =
           const countBeforeStop = (await allSaves()).length;
           await folderMenu("Stop Watching");
           await clickText('[role="alertdialog"] button', "Stop");
-          await waitUntil(async () => {
-            const cfg = await status();
-            return !cfg.enabled && cfg.path === "";
-          }, "Stop Watching clears active configuration");
+          await waitUntil(
+            async () => !(await watched()),
+            "Stop Watching removes the watched folder",
+          );
           const stoppedBytes = await png(6);
           writeFileSync(
             nodePath.join(watchPath, "after-stop.png"),
@@ -914,7 +910,7 @@ exports.verifyBrowserHostMaintenance =
             { allowFailure: true },
           );
           assert.equal(rejected.status, 422);
-          assert.equal((await status()).enabled, false);
+          assert.equal(await watched(), undefined);
           checked("replacedFolderGrantRejected");
 
           let row = await seedImage();
@@ -1091,48 +1087,19 @@ exports.verifyBrowserHostMaintenance =
         const current = await connect();
         record.restoreStage = "disable-test-watch";
         saveRecord();
-        const currentWatch = await status();
-        if (
-          recoveryOnly &&
-          !currentWatch.path.startsWith(`${owned}${nodePath.sep}`)
-        ) {
-          assert.deepEqual(
-            {
-              enabled: currentWatch.enabled,
-              path: currentWatch.path,
-              mode: currentWatch.mode,
-            },
-            originalPrefs.autoImport,
-            "Recovery must not replace a watched folder configured after this probe.",
-          );
-        }
-        const resetWatch =
-          activated || currentWatch.path.startsWith(`${owned}${nodePath.sep}`);
-        if (resetWatch) {
+        // Only this probe's folders are removed, so any added since stay watched.
+        for (const { id } of await ownedFolders())
           await api("watched-folder", {
-            name: "autoImport.set",
-            params: {
-              enabled: false,
-              path: "",
-              mode: originalPrefs.autoImport.mode,
-            },
+            name: "autoImport.remove",
+            params: { id },
           });
-          assert.equal((await status()).enabled, false);
-          assert.equal((await status()).path, "");
-        }
+        assert.deepEqual(await ownedFolders(), []);
         record.restoreStage = "open-original";
         saveRecord();
         if (nodePath.resolve(current.path) !== nodePath.resolve(initial.path))
           await switchSetup(initial.path);
         record.restoreStage = "verify-original";
         saveRecord();
-        if (originalPrefs.autoImport.path && resetWatch) {
-          const paused = await location(originalPrefs.autoImport.path, "watch");
-          await api("watched-folder", {
-            name: "autoImport.pickFolder",
-            params: { folder: paused.handle, enabled: false },
-          });
-        }
         const final = await query("library.info");
         assert.equal(final.path, initial.path);
         assert.equal(

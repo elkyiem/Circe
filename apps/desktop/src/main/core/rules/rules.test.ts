@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { DEFAULT_SOURCE_SYNC_PREFS, saveFolders, saves } from "@pond/schema/db";
 import type { RuleInput } from "@shared/rule-contracts";
 import Database from "better-sqlite3";
@@ -10,8 +11,10 @@ import { closeDb, getDb } from "../../db";
 import { writeBundleJson } from "../../lib/library-config";
 import { invalidatePaths, resolvePaths } from "../../paths";
 import { assignSaveFolders } from "../folders";
+import { createManualSave } from "../manual-import";
 import { persistSave } from "../persist-save";
 import { enqueue } from "../pipeline/enqueue";
+import { setPrefs } from "../prefs";
 import { createAccount, getAccount } from "../sync/accounts";
 import { createWatch, getWatch } from "../sync/watches";
 import { previewRule, testRule } from "./inspect";
@@ -93,6 +96,32 @@ function newSaveRule(overrides: Partial<RuleInput> = {}): RuleInput {
   };
 }
 
+/** Imports a Save the way a watched folder does. */
+async function fromFolder(accountId: string, title: string): Promise<string> {
+  const created = await createManualSave({
+    title,
+    description: title,
+    accountId,
+    importedFrom: "watched-folder",
+    inboxChannel: "watches",
+  });
+  if (!created.ok) throw new Error(created.error);
+  return created.id;
+}
+
+/** Runs `work` with a drain on every turn of the event loop, so one lands between any two of its steps. */
+async function whileDraining<T>(work: () => Promise<T>): Promise<T> {
+  let working = true;
+  const pending = work().finally(() => {
+    working = false;
+  });
+  while (working) {
+    await drainSettledSaves();
+    await nextTurn();
+  }
+  return pending;
+}
+
 function clearRules(): void {
   const shelf = readRules();
   writeRules({
@@ -166,6 +195,21 @@ describe.skipIf(!nativeSqliteAvailable())("Rules", () => {
   });
 
   describe("new Saves", () => {
+    it("adds a tag without changing the Save's existing spellings", async () => {
+      createRule(newSaveRule());
+      const { id } = await enqueue("https://example.org/legacy", {
+        trigger: "user:quickAdd",
+      });
+      const db = await getDb();
+      db.update(saves)
+        .set({ tags: ["C", "C++"] })
+        .where(eq(saves.id, id))
+        .run();
+      await settle(id);
+      await drainSettledSaves();
+      expect(await tagsOf(id)).toEqual(["C", "C++", "Filed"]);
+    });
+
     it("files a matching Save once it settles, and only then", async () => {
       await folder("dev");
       createRule(
@@ -320,6 +364,102 @@ describe.skipIf(!nativeSqliteAvailable())("Rules", () => {
       await settle(ambiguous.id);
       await drainSettledSaves();
       expect(await folderIds(ambiguous.id)).toEqual([]);
+    });
+
+    it("files a watched folder's imports by that folder alone", async () => {
+      await folder("screens");
+      await setPrefs({
+        autoImport: {
+          folders: [
+            {
+              id: "folder-screenshots",
+              path: join(dir, "Screenshots"),
+              enabled: true,
+              mode: "copy",
+              label: null,
+            },
+            {
+              id: "folder-inspiration",
+              path: join(dir, "Inspiration"),
+              enabled: true,
+              mode: "copy",
+              label: null,
+            },
+          ],
+        },
+      });
+      createRule(
+        newSaveRule({
+          trigger: {
+            kind: "newSave",
+            channels: ["watches"],
+            ownerId: "folder-screenshots",
+          },
+          actions: [{ kind: "addToFolder", folderId: "screens" }],
+        }),
+      );
+      const screenshot = await fromFolder("folder-screenshots", "Screenshot");
+      const moodboard = await fromFolder("folder-inspiration", "Moodboard");
+      await drainSettledSaves();
+      expect(await folderIds(screenshot)).toEqual(["screens"]);
+      expect(await folderIds(moodboard)).toEqual([]);
+    });
+
+    it("runs on an imported file when a drain lands during the import", async () => {
+      createRule(newSaveRule());
+      const path = join(dir, "During a drain.txt");
+      writeFileSync(path, "A file that arrives while Rules drain.");
+      const created = await whileDraining(() =>
+        createManualSave({ filePaths: [path], inboxChannel: "watches" }),
+      );
+      if (!created.ok) throw new Error(created.error);
+      await drainSettledSaves();
+      expect(await tagsOf(created.id)).toEqual(["Filed"]);
+    });
+
+    it("runs on every link of a bulk add when a drain lands between its chunks", async () => {
+      createRule(newSaveRule());
+      const { createdIds } = await whileDraining(() =>
+        enqueue(
+          Array.from({ length: 250 }, (_, index) => ({
+            url: `https://example.org/bulk/${index}`,
+          })),
+          { trigger: "user:import" },
+        ),
+      );
+      expect(createdIds).toHaveLength(250);
+      const db = await getDb();
+      expect(
+        createdIds.filter((id) => intakeFor(db.$raw, id) === null),
+      ).toHaveLength(0);
+
+      const last = createdIds.at(-1) ?? "";
+      await settle(last);
+      await drainSettledSaves();
+      expect(await tagsOf(last)).toEqual(["Filed"]);
+    });
+
+    it("keeps the new Save when its Rules can't be recorded", async () => {
+      createRule(newSaveRule());
+      const db = await getDb();
+      db.$raw.exec(
+        "CREATE TEMP TRIGGER refuse_intake BEFORE INSERT ON rule_intake BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      try {
+        const linked = await enqueue("https://example.org/unrecorded", {
+          trigger: "user:quickAdd",
+        });
+        const imported = await fromFolder("folder-screenshots", "Unrecorded");
+        for (const id of [linked.id, imported]) {
+          expect(intakeFor(db.$raw, id)).toBeNull();
+          expect(await tagsOf(id)).toEqual([]);
+          expect(
+            db.select().from(saves).where(eq(saves.id, id)).get(),
+          ).toBeDefined();
+        }
+      } finally {
+        db.$raw.exec("DROP TRIGGER refuse_intake");
+      }
     });
   });
 

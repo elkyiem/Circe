@@ -1,6 +1,6 @@
 import type { Prefs } from "@pond/schema/db";
+import { z } from "zod";
 import { DEFAULT_INGEST_PORT } from "../shared/constants";
-import type { LocalApiStatus } from "../shared/local-api-contracts";
 
 interface RuntimeServer {
   port: number;
@@ -17,6 +17,7 @@ interface RuntimeDependencies {
     bind: Prefs["api"]["bindAddress"],
   ): Promise<RuntimeServer>;
   setTrayVisible(visible: boolean): Promise<void>;
+  refreshTray(): void;
   isPackaged: boolean;
   setLoginItemSettings(settings: { openAtLogin: boolean }): Promise<void>;
   setCloseToTray(enabled: boolean): void;
@@ -35,15 +36,27 @@ export function localApiLaunchPolicy(env: NodeJS.ProcessEnv) {
   return { enabled: true, port };
 }
 
+const ListenErrorSchema = z.object({ code: z.string() });
+
+/** Says why the port refused, in words Settings can show. */
+function listenFailure(code: string | undefined, port: number): string {
+  if (code === "EADDRINUSE") return `Another app is using port ${port}.`;
+  if (code === "EACCES") return `Pond isn't allowed to use port ${port}.`;
+  return "Pond couldn't start the Local API.";
+}
+
+/** Whether the Local API is listening, or why the last start failed. */
+export type HttpServerStatus =
+  | { running: true; port: number; host: string }
+  | { running: false; error: string | null };
+
 export function createRuntimeControls(deps: RuntimeDependencies) {
   let httpServer: RuntimeServer | null = null;
+  let httpError: string | null = null;
   const policy = deps.httpPolicy ?? { enabled: true };
-  let status: LocalApiStatus = {
-    state: policy.enabled ? "stopped" : "disabled",
-    url: null,
-    error: null,
-  };
   let operations = Promise.resolve();
+
+  /** Circé: a restart from a browser can land while the host starts or quits. */
   function serialize<T>(operation: () => Promise<T>) {
     const next = operations.then(operation);
     operations = next.then(
@@ -52,65 +65,55 @@ export function createRuntimeControls(deps: RuntimeDependencies) {
     );
     return next;
   }
+
   async function listen(prefs: Prefs) {
-    if (!policy.enabled) return {};
     const port = policy.port ?? (prefs.api.port || DEFAULT_INGEST_PORT);
     const bind = policy.port ? "loopback" : prefs.api.bindAddress;
-    const url = `http://${bind === "lan" ? "0.0.0.0" : "127.0.0.1"}:${port}/api/v2`;
     try {
       httpServer = await deps.startHttpServer(port, bind);
-      status = {
-        state: "listening",
-        url: `http://${httpServer.host}:${httpServer.port}/api/v2`,
-        error: null,
-      };
-      return { port: httpServer.port, host: httpServer.host };
-    } catch (cause) {
-      httpServer = null;
-      status = {
-        state: "failed",
-        url,
-        error:
-          cause instanceof Error
-            ? cause.message
-            : "Could not start the Local API.",
-      };
-      throw cause;
+    } catch (error) {
+      httpError = listenFailure(
+        ListenErrorSchema.safeParse(error).data?.code,
+        port,
+      );
+      throw error;
     }
+    httpError = null;
+    return { port: httpServer.port, host: httpServer.host };
   }
-  function startHttpServer() {
-    return serialize(async () => {
-      if (httpServer) return { port: httpServer.port, host: httpServer.host };
-      if (!policy.enabled) return {};
-      return listen(await deps.getPrefs());
-    });
-  }
+
   async function closeHttpServer() {
     const previous = httpServer;
     httpServer = null;
-    status = {
-      state: policy.enabled ? "stopped" : "disabled",
-      url: null,
-      error: null,
-    };
+    httpError = null;
     await previous?.close();
   }
 
   return {
-    startHttpServer,
-    httpStatus: (): LocalApiStatus => ({ ...status }),
-    closeHttpServer: () => serialize(closeHttpServer),
-    restartHttpServer() {
+    startHttpServer() {
       return serialize(async () => {
+        if (httpServer) return { port: httpServer.port, host: httpServer.host };
+        if (!policy.enabled) return {};
+        return listen(await deps.getPrefs());
+      });
+    },
+    closeHttpServer: () => serialize(closeHttpServer),
+    httpServerStatus(): HttpServerStatus {
+      return httpServer
+        ? { running: true, port: httpServer.port, host: httpServer.host }
+        : { running: false, error: httpError };
+    },
+    restartHttpServer() {
+      return serialize(async (): Promise<{ port?: number }> => {
         if (!policy.enabled) return {};
         deps.invalidatePrefs();
         const prefs = await deps.getPrefs();
         try {
           await closeHttpServer();
-        } catch (cause) {
+        } catch (error) {
           deps.warn(
             "[pond] http close failed",
-            cause instanceof Error ? cause : new Error(String(cause)),
+            error instanceof Error ? error : new Error(String(error)),
           );
         }
         return listen(prefs);
@@ -120,6 +123,7 @@ export function createRuntimeControls(deps: RuntimeDependencies) {
       deps.invalidatePrefs();
       const prefs = await deps.getPrefs();
       await deps.setTrayVisible(prefs.quickCapture.menuBarIcon);
+      deps.refreshTray();
       if (deps.isPackaged) {
         await deps.setLoginItemSettings({
           openAtLogin: prefs.quickCapture.launchAtLogin,

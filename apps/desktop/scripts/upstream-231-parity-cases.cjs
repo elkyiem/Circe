@@ -94,13 +94,14 @@ exports.verify231Parity = async ({
     );
     await snapshot(`${mode}-missing-original`);
     await click(await control("button", "Repair Invalid Content"));
-    await waitFor("Boolean(document.querySelector('[role=dialog]'))");
+    // Settings is a dialog itself since Pond 2.12, so the repair preview is the second one.
+    await waitFor("document.querySelectorAll('[role=dialog]').length === 2");
     await waitFor(
-      `document.querySelector('[role=dialog]').innerText.includes(${JSON.stringify(save.title)})`,
+      `Array.from(document.querySelectorAll('[role=dialog]')).at(-1).innerText.includes(${JSON.stringify(save.title)})`,
     );
     await snapshot(`${mode}-repair-preview`);
     await click(await control('[role="dialog"] button', "Cancel"));
-    await waitFor("!document.querySelector('[role=dialog]')");
+    await waitFor("document.querySelectorAll('[role=dialog]').length === 1");
     assert.equal(
       existsSync(path),
       false,

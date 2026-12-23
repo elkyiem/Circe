@@ -2,7 +2,7 @@ import type { QueryResult } from "../../shared/query-contracts";
 import type { WebQueryName } from "../../shared/web-capabilities";
 import { WEB_QUERY_ACCESS } from "../../shared/web-capabilities";
 import { WebQueryRequestSchema } from "../../shared/web-contracts";
-import { withMutationScope } from "../core/executor";
+import { noteLockUsed } from "../core/note-lock/idle";
 import { undoRevision } from "../core/undo";
 import { accountsQueries } from "../ipc/queries/accounts";
 import { agentQueries } from "../ipc/queries/agent";
@@ -14,6 +14,7 @@ import { conversionQueries } from "../ipc/queries/conversion";
 import { downloaderQueries } from "../ipc/queries/downloader";
 import { downloadsQueries } from "../ipc/queries/downloads";
 import { enrichmentQueries } from "../ipc/queries/enrichment";
+import { excerptsQueries } from "../ipc/queries/excerpts";
 import { exploreQueries } from "../ipc/queries/explore";
 import { fishQueries } from "../ipc/queries/fish";
 import { fishMcpQueries } from "../ipc/queries/fish-mcp";
@@ -41,6 +42,8 @@ import { watchesQueries } from "../ipc/queries/watches";
 import { libraryId } from "../paths";
 import { updateWebCanvas } from "./canvases";
 import { WebRequestError } from "./errors";
+import { webExcerptMedia } from "./excerpts";
+import { runWebWrite } from "./web-write";
 
 const handlers = {
   ...arenaLinkQueries,
@@ -77,8 +80,18 @@ const handlers = {
   ...watchesQueries,
   ...updateQueries,
   ...exploreQueries,
+  ...excerptsQueries,
   ...memoryQueries,
 };
+
+/** Using a locked Note from a browser counts as using the computer, so the host's idle timer keeps it open. */
+const NOTE_LOCK_USES = new Set<WebQueryName>([
+  "saves.createLockPassword",
+  "saves.unlockNotes",
+  "saves.lockNote",
+  "saves.readNote",
+  "saves.writeNote",
+]);
 
 export async function runWebQuery(
   request: ReturnType<typeof WebQueryRequestSchema.parse>,
@@ -88,6 +101,7 @@ export async function runWebQuery(
     params,
     libraryId: expectedLibrary,
   } = WebQueryRequestSchema.parse(request);
+  if (NOTE_LOCK_USES.has(name)) noteLockUsed();
   if (
     name === "arenaLinks.convert" ||
     name === "saves.splitAll" ||
@@ -116,7 +130,7 @@ export async function runWebQuery(
     return { value: await handlers[name](params), revision: undefined };
   }
   if (WEB_QUERY_ACCESS[name] === "write") {
-    return withMutationScope(async () => {
+    const write = async () => {
       if (expectedLibrary !== libraryId())
         throw new WebRequestError(
           "The active Library changed. Reload before editing.",
@@ -124,9 +138,14 @@ export async function runWebQuery(
       const value =
         name === "canvases.update"
           ? updateWebCanvas(params ?? {})
-          : await handlers[name](params);
+          : await handlers[name](
+              name === "excerpts.createMedia"
+                ? webExcerptMedia(params)
+                : params,
+            );
       return { value, revision: undoRevision() };
-    });
+    };
+    return runWebWrite(name, write);
   }
   return { value: await handlers[name](params), revision: undefined };
 }

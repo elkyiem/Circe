@@ -86,13 +86,14 @@
     "./docs": "./src/docs.ts",
     "./dom": "./src/dom.ts",
     "./reset.css": "./src/reset.css",
-    "./scroll-fade": "./src/scroll-fade.ts"
+    "./scroll-fade": "./src/scroll-fade.ts",
+    "./shared/reduced-motion": "./src/shared/reduced-motion.ts"
   },
   "scripts": {
     "generate:sounds": "node scripts/generate-sound-samples.mjs",
     "test": "vitest run",
     "test:node": "vitest run --project node",
-    "test:browser": "vitest run --project browser",
+    "test:browser": "vitest run --project \"browser*\"",
     "test:browser:update": "vitest run --project browser --update",
     "test:browser:install": "playwright install chromium",
     "typecheck": "tsc --noEmit"

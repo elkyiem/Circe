@@ -10,6 +10,7 @@ import {
   libraryFilename,
   storageKindForFormat,
 } from "@shared/file-format";
+import { lockedNoteFileIndex } from "@shared/locked-note";
 import {
   isMarkdownPath,
   joinNoteDocument,
@@ -18,10 +19,13 @@ import {
   splitNoteDocument,
 } from "@shared/note-document";
 import type { NoteDocument } from "@shared/note-document";
+import { isNoteSaveRow } from "@shared/note-saves";
 import type { QueryResult } from "@shared/query-contracts";
+import type { OkFailure } from "@shared/query-contracts-shared";
 import { isAuxiliaryKind } from "@shared/save-file-names";
 import type { SavesIdInput } from "@shared/saves-contracts-shared";
 import type {
+  NoteBase,
   NoteFilesInput,
   NoteWriteInput,
 } from "@shared/saves-mutation-contracts";
@@ -32,7 +36,21 @@ import { ulid } from "ulid";
 import { getDb } from "../db";
 import { sha256Hex } from "../lib/sha256";
 import { saveDir, saveFile } from "../paths";
-import { captureNoteVersion, readNoteVersion } from "./note-versions";
+import { NoteLockedError } from "./note-lock/agent-scope";
+import {
+  openNote,
+  parseSealedNote,
+  sealNote,
+  serializeSealedNote,
+} from "./note-lock/note-envelope";
+import type { SealedNote } from "./note-lock/note-envelope";
+import { requireLibraryKey } from "./note-lock/session";
+import { mergeNoteText } from "./note-merge";
+import {
+  captureNoteVersion,
+  isSealedVersionName,
+  readNoteVersion as readNoteVersionOnDisk,
+} from "./note-versions";
 import { persistSave } from "./persist-save";
 import type { WriteFileArgs } from "./pipeline/workers/apply";
 import { readLibraryMedia } from "./storage/library-media-storage";
@@ -42,23 +60,96 @@ export interface NoteRead {
   frontmatter: string;
   /** The file's path in the Save's folder, once the Note has one. */
   path: string | null;
+  /** The file's hash as it was read, or nothing when the Note has no readable file yet. */
+  revision: string | null;
 }
 
 export type NoteWrite =
-  | { kind: "body"; markdown: string }
-  | { kind: "source"; source: string };
+  | { kind: "body"; markdown: string; base?: NoteBase }
+  | { kind: "source"; source: string }
+  | { kind: "append"; markdown: string };
 
-/** A Save edited as a Note: a text Save with no file, or one whose text lives in a Markdown Asset. */
+export type NoteWriteResult =
+  | { ok: true; revision: string | null; merged?: string }
+  | { ok: false; error: string };
+
+function noteWriteSuccess(
+  revision: string | null,
+  merged: string | undefined,
+): NoteWriteResult {
+  const result: Extract<NoteWriteResult, { ok: true }> = {
+    ok: true,
+    revision,
+  };
+  if (merged) result.merged = merged;
+  return result;
+}
+
+/** A Save edited as a Note: a text Save with no file, or one whose text lives in a Markdown Asset or, once locked, a sealed envelope. */
 function noteFileIndex(row: Pick<Save, "files">): number {
+  const locked = lockedNoteFileIndex(row);
+  if (locked >= 0) return locked;
   return row.files.findIndex(
     (file) => !isAuxiliaryKind(file.kind) && isMarkdownPath(file.path),
   );
 }
 
+function isLockedFile(file: SaveFile | undefined): boolean {
+  return lockedNoteFileIndex({ files: file ? [file] : [] }) === 0;
+}
+
+/** A Note's file as read: its bytes, its text and, for a locked Note, the envelope the text was opened from. */
+interface NoteFileText {
+  bytes: Buffer;
+  text: string;
+  sealed: SealedNote | null;
+}
+
+/**
+ * Reads the Note's file. A locked Note's text is opened with the unlock
+ * session's key, and only in memory; without one this throws
+ * `NoteLockedError`. A missing plain file reads as null; a missing locked
+ * file throws, so nothing writes a fresh plaintext file in its place.
+ */
+async function readNoteFile(
+  id: string,
+  file: SaveFile,
+): Promise<NoteFileText | null> {
+  const bytes = await readLibraryMedia(saveFile(id, file.path)).catch(
+    () => null,
+  );
+  if (!isLockedFile(file)) {
+    return bytes
+      ? { bytes, text: decodeTextBytes(bytes).text, sealed: null }
+      : null;
+  }
+  if (!bytes) throw new Error("This locked Note's file is missing.");
+  const sealed = parseSealedNote(bytes.toString("utf8"));
+  return { bytes, text: openNote(requireLibraryKey(), id, sealed), sealed };
+}
+
+/** The bytes a Note's file holds for `text`: the text itself, or for a locked Note a new seal under the Note's own content key. */
+function noteFileBytes(
+  id: string,
+  current: NoteFileText | null,
+  text: string,
+): Buffer {
+  if (!current?.sealed) return Buffer.from(text, "utf8");
+  const sealed = sealNote(requireLibraryKey(), id, text, current.sealed);
+  return Buffer.from(serializeSealedNote(sealed), "utf8");
+}
+
+const OPEN_FAILED = "Pond couldn't open this locked Note.";
+
+/** The reason a locked Note couldn't be read or written, for the editor. */
+function noteFailure(message: string): OkFailure {
+  return { ok: false, error: message };
+}
+
 const queues = new Map<string, Promise<unknown>>();
 
 /** One Note's reads and writes run in order, so a slow write never lands after a newer one. */
-function serialized<T>(id: string, run: () => Promise<T>): Promise<T> {
+export function serialized<T>(id: string, run: () => Promise<T>): Promise<T> {
   const previous = queues.get(id) ?? Promise.resolve();
   const next = previous.then(run, run);
   const settled = next.then(
@@ -80,9 +171,8 @@ async function loadRow(id: string): Promise<Save | null> {
 async function writeInPlace(
   id: string,
   file: SaveFile,
-  text: string,
+  bytes: Buffer,
 ): Promise<SaveFile> {
-  const bytes = Buffer.from(text, "utf8");
   const temp = join(saveDir(id), `.note-${ulid()}.tmp`);
   try {
     await writeFile(temp, bytes);
@@ -118,23 +208,30 @@ export function readNote(id: string): Promise<NoteRead | null> {
     const index = noteFileIndex(row);
     const file = row.files[index];
     if (!file) {
-      return { markdown: row.description ?? "", frontmatter: "", path: null };
+      return {
+        markdown: row.description ?? "",
+        frontmatter: "",
+        path: null,
+        revision: null,
+      };
     }
-    const bytes = await readLibraryMedia(saveFile(id, file.path)).catch(
-      () => null,
-    );
-    if (!bytes) {
+    const read = await readNoteFile(id, file);
+    if (!read) {
       return {
         markdown: row.description ?? "",
         frontmatter: "",
         path: file.path,
+        revision: null,
       };
     }
-    const document = splitNoteDocument(decodeTextBytes(bytes).text, row.title);
+    const { bytes } = read;
+    const document = splitNoteDocument(read.text, row.title);
     const hash = sha256Hex(bytes);
     const changedOutside = file.sha256 !== hash;
-    if (changedOutside || !sameText(row.description, document.body)) {
-      const patch: Partial<Save> = { description: document.body || null };
+    /** A locked Note's body is never mirrored for search: the description stays empty. */
+    const description = read.sealed ? null : document.body || null;
+    if (changedOutside || !sameText(row.description, description ?? "")) {
+      const patch: Partial<Save> = { description };
       if (changedOutside) {
         patch.editedAt = new Date();
         patch.files = replaceFile(row.files, index, {
@@ -152,14 +249,19 @@ export function readNote(id: string): Promise<NoteRead | null> {
       markdown: document.body,
       frontmatter: document.frontmatter,
       path: file.path,
+      revision: hash,
     };
   });
 }
 
 /** The file a write leaves: a body edit keeps the file's frontmatter and heading; a source edit keeps only the heading the title field shows. */
+type NoteFileWrite =
+  | { kind: "body"; markdown: string }
+  | { kind: "source"; source: string };
+
 function nextFileText(
   current: NoteDocument,
-  write: NoteWrite,
+  write: NoteFileWrite,
   title: string | null,
 ): string {
   if (write.kind === "body") {
@@ -177,43 +279,79 @@ function nextFileText(
 export function writeNote(
   id: string,
   write: NoteWrite,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<NoteWriteResult> {
   return serialized(id, () => writeNoteInner(id, write));
 }
 
 async function writeNoteInner(
   id: string,
   write: NoteWrite,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<NoteWriteResult> {
   const row = await loadRow(id);
   if (!row || row.deletedAt) {
     return { ok: false, error: "This Note is no longer in the Library." };
   }
   const index = noteFileIndex(row);
   const file = row.files[index];
-  const existing = file
-    ? await readLibraryMedia(saveFile(id, file.path)).catch(() => null)
-    : null;
+  let existing: NoteFileText | null;
+  try {
+    existing = file ? await readNoteFile(id, file) : null;
+  } catch (error) {
+    return noteFailure(error instanceof Error ? error.message : OPEN_FAILED);
+  }
   const current = existing
-    ? splitNoteDocument(decodeTextBytes(existing).text, row.title)
+    ? splitNoteDocument(existing.text, row.title)
     : { frontmatter: "", heading: false, body: row.description ?? "" };
-  const text = nextFileText(current, write, row.title);
-  /** Read back the way `readNote` reads it, so the two never disagree about the body. */
-  const description = splitNoteDocument(text, row.title).body.trim() || null;
+  const revision = existing ? sha256Hex(existing.bytes) : null;
+  let merged: string | undefined;
+  let resolved: NoteFileWrite;
+  if (write.kind === "source") {
+    resolved = write;
+  } else {
+    let body = write.markdown;
+    if (write.kind === "body") {
+      if (write.base && write.base.revision !== revision) {
+        body = mergeNoteText(write.base.markdown, write.markdown, current.body);
+        if (body !== write.markdown) merged = body;
+      }
+    } else {
+      const addition = write.markdown.trim();
+      const before = current.body.trimEnd();
+      body = before && addition ? `${before}\n\n${addition}` : addition;
+    }
+    resolved = { kind: "body", markdown: body };
+  }
+  const text = nextFileText(current, resolved, row.title);
+  if (existing?.sealed && existing.text === text) {
+    return noteWriteSuccess(revision, merged);
+  }
+  let bytes: Buffer;
+  try {
+    bytes = noteFileBytes(id, existing, text);
+  } catch (error) {
+    return noteFailure(error instanceof Error ? error.message : OPEN_FAILED);
+  }
+  const writtenRevision = sha256Hex(bytes);
+  /** Read back the way `readNote` reads it, so the two never disagree about the body. A locked Note mirrors nothing. */
+  const description = existing?.sealed
+    ? null
+    : splitNoteDocument(text, row.title).body.trim() || null;
   const editedAt = new Date();
 
   if (file) {
-    if (existing && decodeTextBytes(existing).text !== text) {
-      await captureNoteVersion(id, existing);
+    if (existing && existing.text !== text) {
+      await captureNoteVersion(id, existing.bytes, {
+        sealed: existing.sealed !== null,
+      });
     }
-    const next = await writeInPlace(id, file, text);
+    const next = await writeInPlace(id, file, bytes);
     const updated = await persistSave(
       id,
       { description, editedAt, files: replaceFile(row.files, index, next) },
       { actorReason: "user:edit-note", writeInfo: true },
     );
     return updated
-      ? { ok: true }
+      ? noteWriteSuccess(writtenRevision, merged)
       : { ok: false, error: "Couldn't save this Note." };
   }
   if (!text.trim()) {
@@ -223,7 +361,7 @@ async function writeNoteInner(
       { actorReason: "user:edit-note" },
     );
     return updated
-      ? { ok: true }
+      ? noteWriteSuccess(null, merged)
       : { ok: false, error: "Couldn't save this Note." };
   }
   const updated = await persistSave(
@@ -242,8 +380,35 @@ async function writeNoteInner(
     },
   );
   return updated
-    ? { ok: true }
+    ? noteWriteSuccess(writtenRevision, merged)
     : { ok: false, error: "Couldn't save this Note." };
+}
+
+/**
+ * Adds Markdown to the end of a Note. `prepare` runs inside the Note's own
+ * queue, so files it adds can't race a write that carries the old file list.
+ */
+export function appendNote(
+  id: string,
+  prepare: (row: Save) => Promise<string>,
+): Promise<NoteWriteResult> {
+  return serialized(id, async () => {
+    const row = await loadRow(id);
+    /** Only a Note: a plain text file would gain a `note.md` beside it. */
+    const note =
+      row && !row.deletedAt && row.source === "local" && isNoteSaveRow(row);
+    if (!row || !note) {
+      return { ok: false, error: "This Note can't be changed." };
+    }
+    if (lockedNoteFileIndex(row) >= 0) {
+      return {
+        ok: false,
+        error: "Locked Notes can't take blocks from other Notes.",
+      };
+    }
+    const markdown = await prepare(row);
+    return writeNoteInner(id, { kind: "append", markdown });
+  });
 }
 
 /**
@@ -255,26 +420,52 @@ async function writeNoteInner(
 export function restoreNoteVersion(
   id: string,
   name: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<NoteWriteResult> {
   return serialized(id, async () => {
-    const source = await readNoteVersion(id, name);
-    if (source === null) {
-      return { ok: false, error: "That version is no longer there." };
+    let source: string | null;
+    let existing: NoteFileText | null;
+    try {
+      source = await readNoteVersionText(id, name);
+      if (source === null) {
+        return { ok: false, error: "That version is no longer there." };
+      }
+      const row = await loadRow(id);
+      if (!row || row.deletedAt) {
+        return { ok: false, error: "This Note is no longer in the Library." };
+      }
+      const file = row.files[noteFileIndex(row)];
+      existing = file ? await readNoteFile(id, file) : null;
+    } catch (error) {
+      return noteFailure(error instanceof Error ? error.message : OPEN_FAILED);
     }
-    const row = await loadRow(id);
-    if (!row || row.deletedAt) {
-      return { ok: false, error: "This Note is no longer in the Library." };
+    if (existing && existing.text === source) {
+      return { ok: true, revision: sha256Hex(existing.bytes) };
     }
-    const index = noteFileIndex(row);
-    const file = row.files[index];
-    const existing = file
-      ? await readLibraryMedia(saveFile(id, file.path)).catch(() => null)
-      : null;
-    if (existing && decodeTextBytes(existing).text === source) {
-      return { ok: true };
+    if (existing) {
+      await captureNoteVersion(id, existing.bytes, {
+        force: true,
+        sealed: existing.sealed !== null,
+      });
     }
-    if (existing) await captureNoteVersion(id, existing, { force: true });
     return writeNoteInner(id, { kind: "source", source });
+  });
+}
+
+/**
+ * Keeps the Note's file as it stands now as a version, inside a settling
+ * window too, before an edit Pond makes for the user takes text out of it.
+ * A Note with no file has nothing to keep.
+ */
+export function captureNoteFile(id: string): Promise<void> {
+  return serialized(id, async () => {
+    const row = await loadRow(id);
+    const file = row?.files[noteFileIndex(row)];
+    if (!file) return;
+    const bytes = await readLibraryMedia(saveFile(id, file.path));
+    await captureNoteVersion(id, bytes, {
+      force: true,
+      sealed: isLockedFile(file),
+    });
   });
 }
 
@@ -290,16 +481,15 @@ export function retitleNote(
     const index = noteFileIndex(row);
     const file = row.files[index];
     if (!file) return;
-    const bytes = await readLibraryMedia(saveFile(id, file.path)).catch(
-      () => null,
-    );
-    if (!bytes) return;
-    const document = splitNoteDocument(decodeTextBytes(bytes).text, previous);
+    /** A locked Note's heading moves only while it's unlocked; a closed one keeps its old heading. */
+    const read = await readNoteFile(id, file).catch(() => null);
+    if (!read) return;
+    const document = splitNoteDocument(read.text, previous);
     if (!document.heading) return;
     const next = await writeInPlace(
       id,
       file,
-      joinNoteDocument(document, row.title),
+      noteFileBytes(id, read, joinNoteDocument(document, row.title)),
     );
     await persistSave(
       id,
@@ -335,6 +525,9 @@ export function addNoteFiles(
     const row = await loadRow(id);
     if (!row || row.deletedAt) {
       return { ok: false, error: "This Note is no longer in the Library." };
+    }
+    if (lockedNoteFileIndex(row) >= 0) {
+      return { ok: false, error: "Locked Notes can't hold images or files." };
     }
     const prepared = await Promise.all(
       sources.map(async (source) => {
@@ -464,7 +657,14 @@ export async function addNoteFilesFrom(
 export async function readNoteResult(
   id: string,
 ): Promise<QueryResult<"saves.readNote">> {
-  const note = await readNote(id);
+  let note: NoteRead | null;
+  try {
+    note = await readNote(id);
+  } catch (error) {
+    if (error instanceof NoteLockedError)
+      return noteFailure(error instanceof Error ? error.message : OPEN_FAILED);
+    throw error;
+  }
   return note
     ? { ok: true, ...note }
     : { ok: false, error: "This Note is no longer in the Library." };
@@ -478,7 +678,7 @@ export function writeNoteFrom(
     params.id,
     "source" in params
       ? { kind: "source", source: params.source }
-      : { kind: "body", markdown: params.markdown },
+      : { kind: "body", markdown: params.markdown, base: params.base },
   );
 }
 
@@ -488,4 +688,32 @@ export async function retitleNoteResult(
 ): Promise<QueryResult<"saves.retitleNote">> {
   await retitleNote(id, previous);
   return { ok: true };
+}
+
+/**
+ * A version's whole Markdown file, frontmatter included, or null when it is
+ * not there. A locked Note's sealed version opens only in memory, with the
+ * unlock session's key.
+ */
+export async function readNoteVersionText(
+  id: string,
+  name: string,
+): Promise<string | null> {
+  const text = await readNoteVersionOnDisk(id, name);
+  if (text === null || !isSealedVersionName(name)) return text;
+  return openNote(requireLibraryKey(), id, parseSealedNote(text));
+}
+
+export async function readNoteVersionResult(
+  id: string,
+  name: string,
+): Promise<QueryResult<"saves.readNoteVersion">> {
+  try {
+    const source = await readNoteVersionText(id, name);
+    return source === null
+      ? { ok: false, error: "That version is no longer there." }
+      : { ok: true, source };
+  } catch (error) {
+    return noteFailure(error instanceof Error ? error.message : OPEN_FAILED);
+  }
 }

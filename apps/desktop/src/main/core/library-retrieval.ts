@@ -2,7 +2,7 @@ import { MEDIA_TYPES, SOURCES, saves } from "@pond/schema/db";
 import type { MediaType, Source } from "@pond/schema/db";
 import { buildWhere } from "@pond/schema/filters";
 import type { Query } from "@pond/schema/filters";
-import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, not, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { z } from "zod";
@@ -12,12 +12,20 @@ import type { Db } from "../db";
 import { reciprocalRankFusion } from "../lib/rank-fusion";
 import { compileKeywordWhere, toFtsMatchQuery } from "./keyword-query";
 import { libraryQueryWhere } from "./library-query";
+import { lockedNoteWhere } from "./note-saves";
 import {
   EMBEDDING_QUERY_TASKS,
   encodeQueryEmbeddings,
 } from "./query-embeddings";
 import type { QueryEmbeddings, VersionedVector } from "./query-embeddings";
-import { knnVec, parseJsonVector } from "./vec-index";
+import {
+  currentVecDim,
+  knnVec,
+  parseJsonVector,
+  toVecBlob,
+  VEC_TABLES,
+} from "./vec-index";
+import type { VecKind } from "./vec-index";
 
 const mediaProbe = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("saveId"), id: z.string().min(1) }),
@@ -54,7 +62,7 @@ export interface LibraryRetrievalScope {
   filter?: Query;
 }
 
-export type RetrievalChannel = "fts" | "text" | "media" | "recent";
+export type RetrievalChannel = "fts" | "excerpt" | "text" | "media" | "recent";
 
 export interface LibraryRetrievalHit {
   id: string;
@@ -182,13 +190,19 @@ export interface RetrievalStore {
     limit: number,
     condition?: SQL,
   ): Array<{ id: string; distance: number }>;
+  /** Saves whose kept passages match, best first. */
+  keptCandidates?(
+    match: string,
+    limit: number,
+    condition?: SQL,
+  ): Array<{ id: string }>;
 }
 
 const LexicalCandidatesSchema = z.array(
   z.object({ id: z.string(), rank: z.number() }),
 );
 
-function retrievalStore(db: Db): RetrievalStore {
+export function retrievalStore(db: Db): RetrievalStore {
   return {
     async records(condition, recentLimit) {
       const query = db.select(projection).from(saves).where(condition);
@@ -226,32 +240,119 @@ function retrievalStore(db: Db): RetrievalStore {
           .all(),
       );
     },
-    neighbors(kind, vector, limit, condition) {
-      if (!condition) {
-        return knnVec(
-          db.$raw,
-          kind === "text" ? "text" : "clip",
-          vector,
-          limit,
-        );
-      }
-      const column = kind === "text" ? saves.embedding : saves.clipEmbedding;
-      const distance = sql<number>`vec_distance_cosine(${column}, ${JSON.stringify(vector)})`;
+    keptCandidates(match, limit, condition) {
       return db
-        .select({ id: saves.id, distance })
-        .from(saves)
+        .select({ id: saves.id })
+        .from(sql`excerpts_fts`)
+        .innerJoin(saves, sql`${saves.id} = excerpts_fts.source_id`)
         .where(
           and(
             condition,
-            sql`${column} is not null`,
-            sql`json_array_length(${column}) = ${vector.length}`,
+            sql`excerpts_fts match ${match}`,
+            /** A locked Note's Excerpts quote its words, so they never find it. */
+            not(lockedNoteWhere()),
           ),
         )
-        .orderBy(distance)
+        .groupBy(saves.id)
+        .orderBy(sql`min(bm25(excerpts_fts))`)
         .limit(limit)
         .all();
     },
+    neighbors(kind, vector, limit, condition) {
+      const index = kind === "text" ? "text" : "clip";
+      if (!condition) return knnVec(db.$raw, index, vector, limit);
+      const indexed = currentVecDim(db.$raw, index) === vector.length;
+      return [
+        ...(indexed
+          ? indexedNeighbors(db, index, vector, limit, condition)
+          : []),
+        ...unindexedNeighbors(db, index, vector, limit, condition, indexed),
+      ]
+        .sort((left, right) => left.distance - right.distance)
+        .slice(0, limit);
+    },
   };
+}
+
+interface Neighbor {
+  id: string;
+  distance: number;
+}
+
+const NeighborsSchema = z.array(
+  z.object({ id: z.string(), distance: z.number() }),
+);
+
+/** The most neighbors sqlite-vec returns for one query. */
+const MAX_KNN = 4096;
+
+/**
+ * The closest Saves in scope from the vector index, which is many times faster than reading
+ * each Save's vector. The index measures straight-line distance, and for the unit vectors
+ * Pond stores, half its square is the cosine distance.
+ */
+function indexedNeighbors(
+  db: Db,
+  kind: VecKind,
+  vector: Array<number>,
+  limit: number,
+  condition: SQL,
+): Array<Neighbor> {
+  const magnitude = Math.hypot(...vector);
+  if (!magnitude) return [];
+  const unit = toVecBlob(vector.map((value) => value / magnitude));
+  const table = sql.identifier(VEC_TABLES[kind]);
+  /** sqlite-vec returns nothing at all when one id in the filter has no row, so only indexed Saves go in. */
+  const scoped = db
+    .select({ id: saves.id })
+    .from(saves)
+    .where(and(condition, sql`${saves.id} in (select save_id from ${table})`));
+  const rows = NeighborsSchema.parse(
+    db.all(
+      sql`select save_id as id, distance from ${table}
+          where embedding match ${unit} and k = ${Math.min(limit, MAX_KNN)}
+            and save_id in ${scoped}`,
+    ),
+  );
+  return rows.map(({ id, distance }) => ({ id, distance: distance ** 2 / 2 }));
+}
+
+/** Saves whose vector the index doesn't hold yet, measured from the vector on their row. */
+function unindexedNeighbors(
+  db: Db,
+  kind: VecKind,
+  vector: Array<number>,
+  limit: number,
+  condition: SQL,
+  indexed: boolean,
+): Array<Neighbor> {
+  const column = kind === "text" ? saves.embedding : saves.clipEmbedding;
+  const distance = sql<number>`vec_distance_cosine(${column}, ${JSON.stringify(vector)})`;
+  return db
+    .select({ id: saves.id, distance })
+    .from(saves)
+    .where(
+      and(
+        condition,
+        sql`${column} is not null`,
+        indexed
+          ? sql`${saves.id} not in (select save_id from ${sql.identifier(VEC_TABLES[kind])})`
+          : undefined,
+        sql`json_array_length(${column}) = ${vector.length}`,
+      ),
+    )
+    .orderBy(distance)
+    .limit(limit)
+    .all();
+}
+
+/** The FTS form of a keyword query, or null when it has none, such as a folder-only search. */
+function ftsMatch(query: string): string | null {
+  try {
+    return toFtsMatchQuery(query);
+  } catch {
+    return null;
+  }
 }
 
 async function denseChannel(
@@ -371,6 +472,14 @@ export async function retrieveLibraryWithStore(
           .filter((id) => admitted.has(id)),
       });
     }
+  }
+
+  const keptMatch = match && store.keptCandidates ? ftsMatch(query) : null;
+  if (keptMatch && store.keptCandidates) {
+    const ids = store
+      .keptCandidates(keptMatch, Math.max(limit * 4, 25), and(...clauses))
+      .map((row) => row.id);
+    if (ids.length) ranked.push({ channel: "excerpt", ids });
   }
 
   if (queryEmbeddings.text) {

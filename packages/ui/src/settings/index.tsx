@@ -1,3 +1,4 @@
+import { IconChevronRight } from "@pond/icons";
 import { clsx as cn } from "clsx";
 import {
   Card,
@@ -111,6 +112,19 @@ function SectionDescription({ className, ...props }: SectionDescriptionProps) {
   );
 }
 
+type InlineLinkProps = Omit<React.ComponentPropsWithoutRef<"button">, "type">;
+
+/** Mid-sentence action link for Settings.ItemDescription copy. */
+function InlineLink({ className, ...props }: InlineLinkProps) {
+  return (
+    <button
+      type="button"
+      className={cn(styles["inline-link"], className)}
+      {...props}
+    />
+  );
+}
+
 interface ItemProps extends React.ComponentPropsWithoutRef<"div"> {
   /** Dims the row; disable its control too, since the row can't do that for you. */
   disabled?: boolean;
@@ -145,6 +159,29 @@ function ItemDescription({ className, ...props }: ItemDescriptionProps) {
   return <p className={cn(styles["item-description"], className)} {...props} />;
 }
 
+type ItemButtonProps = React.ComponentPropsWithoutRef<"button">;
+
+/** A whole row that opens more detail, with a chevron at its end. */
+function ItemButton({ className, children, ...props }: ItemButtonProps) {
+  return (
+    <button
+      type="button"
+      className={cn(styles.item, styles["item-button"], className)}
+      {...props}
+    >
+      {children}
+      <IconChevronRight className={styles.chevron} aria-hidden />
+    </button>
+  );
+}
+
+type ListHeaderProps = React.ComponentPropsWithoutRef<"div">;
+
+/** The first row of a list that counts what follows, like "4 Providers". */
+function ListHeader({ className, ...props }: ListHeaderProps) {
+  return <div className={cn(styles["list-header"], className)} {...props} />;
+}
+
 type ItemControlProps = React.ComponentPropsWithoutRef<"div">;
 
 function ItemControl({ className, ...props }: ItemControlProps) {
@@ -163,8 +200,11 @@ export const Settings = {
   SectionTitle,
   SectionDescription,
   SectionAction,
+  InlineLink,
   List,
+  ListHeader,
   Item,
+  ItemButton,
   ItemDetails,
   ItemTitle,
   ItemDescription,

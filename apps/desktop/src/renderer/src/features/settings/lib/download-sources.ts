@@ -1,10 +1,13 @@
 import { descriptorFor } from "@pond/schema/sources";
 import type { ExternalSource, SourceDownloads } from "@pond/schema/sources";
+import { messages } from "@shared/i18n";
 import type {
   DownloadSettings,
   ImageDownloadPrefs,
   VideoDownloadPrefs,
 } from "@/features/settings/lib/section-types";
+
+const t = messages("sources");
 
 /** A type alias, not an interface, so it stays assignable to `SettingsValues`. */
 type SourceLock = {
@@ -105,14 +108,41 @@ export function imageDownloadValues(
   };
 }
 
+/** One line for a source's row on the Sources page: whether it follows global, and what a custom source downloads. */
+export function sourceDownloadSummary(
+  settings: DownloadSettings,
+  source: ExternalSource,
+): string {
+  if (!hasSourceOverrides(settings, source)) {
+    return t("downloadUsesGlobalStatus");
+  }
+  const controls = sourceDownloadControls(source);
+  const video = videoDownloadValues(settings, source);
+  const image = imageDownloadValues(settings, source);
+  if (controls.videos && video.autoDownload) {
+    if (!controls.ytDlp) return t("downloadCustomVideosStatus");
+    return video.maxHeight === null
+      ? t("downloadCustomBestVideoStatus")
+      : t("downloadCustomVideoLimitStatus", { height: video.maxHeight });
+  }
+  if (!controls.images) return t("downloadCustomVideosOffStatus");
+  const size = image.maxLongEdge;
+  if (controls.videos) {
+    return size === null
+      ? t("downloadCustomImagesOnlyFullStatus")
+      : t("downloadCustomImagesOnlyLimitStatus", { size });
+  }
+  return size === null
+    ? t("downloadCustomImagesFullStatus")
+    : t("downloadCustomImagesLimitStatus", { size });
+}
+
 export function missingVideosDescription(count: number): string {
-  if (count === 0) return "All video saves have a video file.";
-  if (count === 1) return "1 video save doesn't have a video file.";
-  return `${count} video saves don't have a video file.`;
+  if (count === 0) return t("missingVideosNoneDescription");
+  return t("missingVideosDescription", { count });
 }
 
 export function queuedVideosTitle(queued: number): string {
-  if (queued === 0) return "No videos to download";
-  if (queued === 1) return "Downloading 1 video";
-  return `Downloading ${queued} videos`;
+  if (queued === 0) return t("queuedVideosNoneMessage");
+  return t("queuedVideosMessage", { count: queued });
 }

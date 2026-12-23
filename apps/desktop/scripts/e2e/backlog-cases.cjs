@@ -447,10 +447,8 @@ exports.backlogCases = [
       assert.notEqual(rotated, before);
       assert.equal((await query("settings.ingestToken")).token, rotated);
       const status = await query("api.status");
-      assert.ok(
-        ["disabled", "stopped", "listening", "failed"].includes(status.state),
-        JSON.stringify(status),
-      );
+      assert.ok([true, false].includes(status.running), JSON.stringify(status));
+      assert.ok(Number.isInteger(status.port), JSON.stringify(status));
       return { tokenLifecycle: true, ingestRotated: true };
     },
   },
@@ -562,7 +560,7 @@ exports.backlogCases = [
             (await query("settings.getOnboarded")).onboarded,
           ),
         );
-        assert.ok(Array.isArray((await query("autoImport.status")).history));
+        assert.ok(Array.isArray((await query("autoImport.status")).folders));
         assert.ok(
           ["starting", "ready", "paused", "failed"].includes(
             (await query("enrichment.status", {})).state,

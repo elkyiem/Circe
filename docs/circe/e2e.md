@@ -176,6 +176,21 @@ starting another host. No dev or watch command belongs in E2E verification.
   shows its Style (Flat/3D) and Shape choices. A marquee over three Note blocks
   selects them, and the grip menu's Copy Markdown puts exactly those blocks on
   the system clipboard. The `updates.*` queries are host-only and stay pending.
+- Pond 2.12.5.1 additions (upstream v2.12.0 to v2.12.5 and ten commits after) run
+  as shared scenarios (`e2e/upstream-2-12-cases.cjs`). Excerpts: a passage
+  from a Note keeps its text when the Note changes until it is updated, takes
+  comments, goes on a Canvas, moves between Notes, and is deleted and restored;
+  PNG regions are stored and their pictures served (base64 over HTTP in the
+  browser). A Note locks with a password, its text stays out of every read while
+  locked, a wrong password is refused and the right one opens it. A folder's
+  Custom Order persists on the host. An unknown watched-folder ID is refused.
+  Related transcript and embedding input queries answer. A UI tour screenshots an
+  Excerpt's source, a locked Note, Settings as a dialog and the interface in
+  Korean. `librarySync.*` and `pondSync.*` are host-only and stay pending.
+  Not covered end to end: Split View, Filmstrip, Library sync against a real
+  service, Touch ID, picking or replacing a watched folder in the browser
+  (`web-host-maintenance-cases.cjs` covers it on the CI host), Related search
+  ranking, X article embeds and the iOS app.
 - Circé-only features run as shared scenarios (`e2e/circe-*-cases.cjs`).
   `search.archived-page-body-text` saves a page from a local server, waits for
   its archive and text, finds it by a word that is only in the article body, and
@@ -198,7 +213,7 @@ starting another host. No dev or watch command belongs in E2E verification.
   Saves from the context menu, checks the Intent group and its tags exist once,
   that switching replaces the tag, that None removes it, and that the tag
   filter finds the Saves. `settings.save-transcripts-default-and-persist`
-  checks Save Transcripts is on by default, sits in the Downloads group and
+  checks Save Transcripts is on by default, sits in the Video Downloads group and
   persists through both transports. Untested: the Intent row in Import from
   Links (browser test only), reaching the screenshot in the viewer, and a real
   caption fetch, which only the live case
@@ -255,7 +270,7 @@ starting another host. No dev or watch command belongs in E2E verification.
   device instead of read from the host's clipboard or paths; Insert Screenshot and
   the Markdown default-app settings are hidden in the browser; a Note's linked
   file opens in a new browser tab; the enrichment owner may read
-  `saves.documentExcerpt`, so PDF Saves still get text embeddings; the MCP
+  `saves.embeddingInput` (once `saves.documentExcerpt`), so PDF Saves still get text embeddings; the MCP
   launch keeps Circé's sandbox and uses upstream's plain Node launcher only in a
   packaged build; the extension can never reach the MCP-only `app.navigate` and
   `memory.remember` messages; and the Library-unavailable check now runs inside

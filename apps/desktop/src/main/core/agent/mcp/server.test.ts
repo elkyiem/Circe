@@ -17,6 +17,7 @@ const ToolsSchema = z.object({
       name: z.string(),
       title: z.string().optional(),
       annotations: z.record(z.string(), z.unknown()).optional(),
+      inputSchema: z.json(),
       outputSchema: z.unknown().optional(),
       _meta: z.record(z.string(), z.unknown()).optional(),
     }),
@@ -126,16 +127,30 @@ describe("pond mcp server", () => {
     ).toContain("pond://memory/unit/{id}");
   });
 
-  it("marks only the compress tools as destructive", async () => {
+  it("publishes non-recursive arguments for hosts that cannot resolve JSON references", async () => {
+    const tools = await listTools();
+    for (const name of ["run_operation", "run_read_operation"]) {
+      const tool = tools.find((item) => item.name === name);
+      expect(JSON.stringify(tool?.inputSchema)).not.toContain('"$ref"');
+    }
+  });
+
+  it("marks only the compress tools and run_operation as destructive", async () => {
     const tools = await listTools();
     for (const tool of tools) {
       expect(tool.title, tool.name).toBeTruthy();
-      expect(tool.annotations?.openWorldHint, tool.name).toBe(false);
+      expect(tool.annotations?.openWorldHint, tool.name).toBe(
+        tool.name === "run_operation",
+      );
     }
     const destructive = tools
       .filter((tool) => tool.annotations?.destructiveHint === true)
       .map((tool) => tool.name);
-    expect(destructive).toEqual(["compress_images", "compress_videos"]);
+    expect(destructive).toEqual([
+      "compress_images",
+      "compress_videos",
+      "run_operation",
+    ]);
     const search = tools.find((tool) => tool.name === "search_library");
     expect(search?.annotations?.readOnlyHint).toBe(true);
   });
@@ -158,6 +173,22 @@ describe("pond mcp server", () => {
       .parse(await call("resources/read", { uri: SAVES_VIEW_URI }));
     expect(result.contents[0]?.mimeType).toBe(MCP_APP_MIME_TYPE);
     expect(result.contents[0]?.text).toContain("ui/initialize");
+  });
+
+  it("lists Excerpts read-only and publishes the Excerpt template", async () => {
+    const tools = await listTools();
+    expect(
+      tools.find((tool) => tool.name === "list_excerpts")?.annotations,
+    ).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    const { call } = await connect();
+    const result = z
+      .object({
+        resourceTemplates: z.array(z.object({ uriTemplate: z.string() })),
+      })
+      .parse(await call("resources/templates/list"));
+    expect(
+      result.resourceTemplates.map((entry) => entry.uriTemplate),
+    ).toContain("pond://excerpt/{id}");
   });
 
   it("publishes Save and folder resource templates", async () => {

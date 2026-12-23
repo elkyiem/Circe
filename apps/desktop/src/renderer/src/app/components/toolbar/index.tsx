@@ -1,5 +1,6 @@
 import { IconAlbum2, IconDots } from "@pond/icons";
 import { Button, Menu, Window } from "@pond/ui";
+import { messages } from "@shared/i18n";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { ChromeHistoryNav } from "@/app/components/chrome-toolbar";
@@ -14,6 +15,7 @@ import {
   folderColorMenuItems,
   folderIconMenuItems,
 } from "@/features/library/lib/folder-appearance-menu";
+import { folderSortMenuItems } from "@/features/library/lib/folder-sort-menu";
 import { saveFolderPresentation } from "@/features/library/state/folder-presentation";
 import { useFolders } from "@/features/library/state/folders";
 import {
@@ -28,7 +30,8 @@ import {
 import { useHasActiveSearch } from "@/features/library/state/view-store";
 import { useSave } from "@/features/saves/hooks/use-saves";
 import { closeSave, useOpenSaveId } from "@/features/saves/lib/save-nav";
-import { useViewFilteredCount } from "@/features/saves/state/view-context";
+import { useSaveSplitLayout } from "@/features/saves/state/save-split";
+import { useViewTotal } from "@/features/saves/state/view-context";
 import { useSourceDetailName } from "@/features/sources/state/source-detail";
 import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 import { useRouteLocation } from "@/shared/hooks/use-route-location";
@@ -39,6 +42,9 @@ import { buildBreadcrumbs } from "./breadcrumbs";
 import type { Breadcrumb } from "./breadcrumbs";
 import { saveLabel } from "./labels";
 import styles from "./styles.module.css";
+
+const t = messages("library");
+const menus = messages("libraryMenus");
 
 function Breadcrumbs() {
   const router = useRouter();
@@ -56,7 +62,7 @@ function Breadcrumbs() {
   const sourceName = useSourceDetailName();
   const postLabel = useSplitPostTitle(nav?.kind === "post" ? nav.key : null);
   const hasActiveSearch = useHasActiveSearch();
-  const filteredCount = useViewFilteredCount();
+  const viewTotal = useViewTotal();
   const crumbs = buildBreadcrumbs({
     meta,
     pathname,
@@ -68,7 +74,7 @@ function Breadcrumbs() {
       source: sourceName ?? undefined,
       post: postLabel,
     },
-    searchResultCount: hasActiveSearch ? filteredCount : undefined,
+    searchResultCount: hasActiveSearch ? viewTotal : undefined,
   });
   const hidden = crumbs.length > 3 ? crumbs.slice(1, -2) : [];
   const customizingFolder = customizingFolderId
@@ -90,19 +96,19 @@ function Breadcrumbs() {
       folder,
       items: [
         {
-          label: "Open Folder",
+          label: t("folderOpenLabel"),
           onClick: () => navigate(crumb),
         },
         {
           type: "checkbox" as const,
-          label: "Quick Access",
+          label: t("quickAccessLabel"),
           checked: presentation?.quickAccess ?? false,
           onCheckedChange: (quickAccess: boolean) =>
             void saveFolderPresentation(folder.id, { quickAccess }),
         },
         {
           type: "submenu" as const,
-          label: "Icon",
+          label: t("folderIconLabel"),
           items: folderIconMenuItems({
             folderId: folder.id,
             icon: presentation?.icon,
@@ -111,30 +117,20 @@ function Breadcrumbs() {
         },
         {
           type: "submenu" as const,
-          label: "Color",
+          label: t("folderColorLabel"),
           items: folderColorMenuItems({ folder, glyphs: false }),
         },
         {
           type: "submenu" as const,
-          label: "Sort By",
-          items: (
-            [
-              ["savedAt", "Date Saved"],
-              ["createdAt", "Date Added"],
-              ["title", "Title"],
-              ["type", "Type"],
-              ["random", "Random"],
-            ] as const
-          ).map(([sortKey, label]) => ({
-            type: "checkbox" as const,
-            label,
-            checked: (presentation?.sortKey ?? "savedAt") === sortKey,
-            onCheckedChange: () =>
-              void saveFolderPresentation(folder.id, { sortKey }),
-          })),
+          label: t("folderSortByLabel"),
+          items: folderSortMenuItems({
+            folderId: folder.id,
+            sortKey: presentation?.sortKey,
+            glyphs: false,
+          }),
         },
         {
-          label: "Customize Folder",
+          label: menus("folderCustomizeLabel"),
           onClick: () => setCustomizingFolderId(folder.id),
         },
       ],
@@ -142,7 +138,7 @@ function Breadcrumbs() {
   }
 
   return (
-    <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
+    <nav className={styles.breadcrumbs} aria-label={t("breadcrumbLabel")}>
       <ol className={styles.trail}>
         {crumbs.map((crumb, index) => {
           if (hidden.length && index > 1 && index < crumbs.length - 2) {
@@ -160,7 +156,7 @@ function Breadcrumbs() {
                     variant="ghost"
                     size="sm"
                     className={styles.more}
-                    aria-label="Show Parent Folders"
+                    aria-label={t("breadcrumbShowParentsLabel")}
                   >
                     <IconDots />
                   </Menu.Trigger>
@@ -276,8 +272,11 @@ function Bar() {
 function Trailing() {
   const detailsOpen = useDetailsOpen();
   const details = useShellDetails();
+  const grid = useRouteMeta().surface === "grid";
+  const split = useSaveSplitLayout() !== "off";
   return (
     <Window.Trailing>
+      {grid ? <SidebarToggle side="split" open={split} /> : null}
       <SidebarToggle
         side="right"
         open={details ? detailsOpen : false}

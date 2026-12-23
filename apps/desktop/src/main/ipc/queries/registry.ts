@@ -5,6 +5,7 @@ import { COMBINE_IMAGES_QUERY_NAMES } from "../../../shared/combine-images-contr
 import type { QueryName, QueryResult } from "../../../shared/query-contracts";
 import { fishMcp } from "../../core/agent/fish-mcp/live";
 import { mcpOperations } from "../../core/agent/fish-mcp/operations";
+import { intakeOperations } from "../../core/agent/intake";
 import {
   registerExternalOperations,
   registerPondOperations,
@@ -25,6 +26,7 @@ import { conversionQueries } from "./conversion";
 import { downloaderQueries } from "./downloader";
 import { downloadsQueries } from "./downloads";
 import { enrichmentQueries } from "./enrichment";
+import { excerptsQueries } from "./excerpts";
 import { exploreQueries } from "./explore";
 import { fishQueries } from "./fish";
 import { fishMcpQueries } from "./fish-mcp";
@@ -33,6 +35,7 @@ import { inspectQueries } from "./inspect";
 import { libraryQueries } from "./library";
 import { libraryHealthQueries } from "./library-health";
 import { libraryRepairQueries } from "./library-repairs";
+import { librarySyncQueries } from "./library-sync";
 import { mediaProcessingQueries } from "./media-processing";
 import { mediaUnderstandingQueries } from "./media-understanding";
 import { memoryQueries } from "./memory";
@@ -67,6 +70,7 @@ const queryRegistry = {
   ...bulkQueries,
   ...openWithQueries,
   ...canvasesQueries,
+  ...excerptsQueries,
   ...exploreQueries,
   ...memoryQueries,
   ...fishQueries,
@@ -87,6 +91,7 @@ const queryRegistry = {
   ...libraryQueries,
   ...libraryRepairQueries,
   ...libraryHealthQueries,
+  ...librarySyncQueries,
   ...notificationQueries,
   ...shareLinkQueries,
   ...mediaUnderstandingQueries,
@@ -113,6 +118,7 @@ export function pondOperations() {
   return [
     ...agentOperationsForQueries(queryRegistry),
     ...agentControlOperations,
+    ...intakeOperations,
   ];
 }
 

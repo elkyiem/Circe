@@ -1,5 +1,6 @@
 import { PrefsSchema, WindowPrefsSchema } from "@pond/schema";
 import type { Prefs } from "@pond/schema";
+import { hasCustomOrder } from "@shared/custom-order";
 import { z } from "zod";
 
 const DEVICE_SECTIONS = new Set([
@@ -17,6 +18,44 @@ const DEVICE_SECTIONS = new Set([
 ]);
 const Patch = z.record(z.string(), z.record(z.string(), z.json()));
 const DeviceWindow = WindowPrefsSchema.pick({ interfaceZoom: true }).partial();
+
+type FolderViews = Prefs["folderViews"];
+
+/** A Folder's Custom Order belongs to the Library, so every device shows the host's. Its other view settings stay local. */
+function withHostOrder(device: FolderViews, host: FolderViews): FolderViews {
+  const views = Object.entries(device).map(
+    ([id, { positions: _positions, manualOrder: _order, ...view }]) => {
+      const { positions, manualOrder = [] } = host[id] ?? {};
+      return [
+        id,
+        { ...view, manualOrder, ...(positions && { positions }) },
+      ] as const;
+    },
+  );
+  return { ...host, ...Object.fromEntries(views) };
+}
+
+/** Views are patched one entry and only the changed fields at a time, as the host merges them. */
+const ENTRY_SECTIONS = new Set(["folderViews", "savedViewViews"]);
+const Entries = z.record(z.string(), z.record(z.string(), z.json()));
+
+function mergeSection(
+  section: string,
+  current: z.infer<typeof Patch>[string],
+  patch: z.infer<typeof Patch>[string],
+) {
+  if (!ENTRY_SECTIONS.has(section)) return { ...current, ...patch };
+  const base = Entries.parse(current);
+  return {
+    ...base,
+    ...Object.fromEntries(
+      Object.entries(Entries.parse(patch)).map(([id, fields]) => [
+        id,
+        { ...base[id], ...fields },
+      ]),
+    ),
+  };
+}
 
 /** Device presentation overrides never replace host provider, storage, or processing settings. */
 export function createBrowserPreferences(input: {
@@ -52,6 +91,10 @@ export function createBrowserPreferences(input: {
       resolved.viewer.wheelBehavior === "scroll"
     )
       resolved.viewer.wheelBehavior = "zoom";
+    resolved.folderViews = withHostOrder(
+      resolved.folderViews,
+      host.folderViews,
+    );
     return resolved;
   };
   const publish = () => {
@@ -94,15 +137,27 @@ export function createBrowserPreferences(input: {
           return Object.keys(resolved).length ? [[section, resolved]] : [];
         }),
       );
-      if (Object.keys(hostPatch).length) host = await input.saveHost(hostPatch);
-      const next = PrefsSchema.parse(
-        Object.fromEntries(
-          Object.entries(read()).map(([section, value]) => [
-            section,
-            { ...value, ...devicePatch[section] },
-          ]),
-        ),
+      const merge = (current: Prefs) =>
+        PrefsSchema.parse(
+          Object.fromEntries(
+            Object.entries(Patch.parse(current)).map(([section, value]) => [
+              section,
+              mergeSection(section, value, devicePatch[section] ?? {}),
+            ]),
+          ),
+        );
+      /** Turning on Custom Order hands the host the order to start from; later moves are made there. */
+      const views = merge(read()).folderViews;
+      const started = Object.keys(patch.folderViews ?? {}).filter(
+        (id) =>
+          hasCustomOrder(views[id]) && !hasCustomOrder(host.folderViews[id]),
       );
+      if (started.length)
+        hostPatch.folderViews = Entries.parse(
+          Object.fromEntries(started.map((id) => [id, views[id]])),
+        );
+      if (Object.keys(hostPatch).length) host = await input.saveHost(hostPatch);
+      const next = merge(read());
       input.writeDevice(
         JSON.stringify(
           Object.fromEntries([

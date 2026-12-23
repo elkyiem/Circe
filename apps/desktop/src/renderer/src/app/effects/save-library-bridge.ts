@@ -1,4 +1,10 @@
-import { addSavesToCanvas, canvases, createCanvas } from "@/features/canvas";
+import {
+  addExcerptsToCanvas,
+  addSavesToCanvas,
+  canvases,
+  createCanvas,
+  createCanvasWithExcerpts,
+} from "@/features/canvas";
 import { selectLibraryNav } from "@/features/library/components/folder-sidebar/navigation";
 import {
   lastUsedFolderId,
@@ -9,6 +15,10 @@ import { openConversionDialog } from "@/features/library/state/conversion-dialog
 import { openDuplicateReview } from "@/features/library/state/duplicate-review";
 import { openFolderPicker } from "@/features/library/state/folder-picker";
 import { saveFolderPresentation } from "@/features/library/state/folder-presentation";
+import {
+  arrangeableFolder,
+  moveSaves,
+} from "@/features/library/state/folder-sort";
 import { folders } from "@/features/library/state/folders";
 import {
   getLibraryNav,
@@ -63,7 +73,11 @@ registerSaveLibraryBridge({
   refreshFolders: () => folders.refresh(),
   startEditingFolder: (id) => folders.startEditing(id),
   saveFolderPresentation,
+  arrangeableFolder,
+  moveSaves,
   canvasesSnapshot: () => canvases.snapshot(),
   addSavesToCanvas: (canvasId, ids) => addSavesToCanvas(canvasId, ids),
   createCanvasWithSaves: (ids) => createCanvas(ids),
+  addExcerptsToCanvas: (canvasId, ids) => addExcerptsToCanvas(canvasId, ids),
+  createCanvasWithExcerpts: (ids) => createCanvasWithExcerpts(ids),
 });

@@ -4,6 +4,7 @@ import { markLibraryLayoutTransition } from "@/features/library/lib/library-layo
 import type { LibraryNav } from "@/shared/lib/library-nav";
 import { isBrowserRuntime } from "@/shared/lib/platform";
 import { currentRouteMeta, useRouteMeta } from "@/shared/lib/route-meta";
+import { useInterfaceZoom } from "@/shared/state/interface-zoom";
 
 export type { LibraryNav } from "@/shared/lib/library-nav";
 
@@ -12,8 +13,21 @@ export const SIDEBAR_WIDTH_MIN = 220;
 export const SIDEBAR_WIDTH_MAX = 460;
 
 export const DETAILS_WIDTH_DEFAULT = 320;
-export const DETAILS_WIDTH_MIN = 280;
+const DETAILS_WIDTH_MIN = 280;
 export const DETAILS_WIDTH_MAX = 480;
+
+/** The least room a column's content needs, in its own zoomed pixels, before labels are cut off. */
+const SIDEBAR_CONTENT_MIN = 176;
+const DETAILS_CONTENT_MIN = 220;
+
+/** Columns keep one size on screen while their content zooms, so the minimum rises with the zoom. */
+export function sidebarMinWidth(zoom: number): number {
+  return Math.max(SIDEBAR_WIDTH_MIN, Math.round(SIDEBAR_CONTENT_MIN * zoom));
+}
+
+export function detailsMinWidth(zoom: number): number {
+  return Math.max(DETAILS_WIDTH_MIN, Math.round(DETAILS_CONTENT_MIN * zoom));
+}
 
 function readFlag(key: string, fallback: boolean): boolean {
   try {
@@ -144,6 +158,16 @@ export const libraryChrome = {
   toggleDetails(): void {
     libraryChrome.setDetailsOpen(!store.state.detailsOpen);
   },
+  /** Hides the sidebar and Details if either shows, else shows both. A column the page doesn't have keeps its state. */
+  toggleSidebars(): void {
+    const meta = currentRouteMeta();
+    const hasSidebar = !meta?.sidebarHidden && !meta?.railOnly;
+    const hasDetails = meta?.details !== null;
+    const { sidebarOpen, detailsOpen } = store.state;
+    const open = !((hasSidebar && sidebarOpen) || (hasDetails && detailsOpen));
+    if (hasSidebar && sidebarOpen !== open) libraryChrome.toggleSidebar();
+    if (hasDetails) libraryChrome.setDetailsOpen(open);
+  },
   setDetailsWidth(detailsWidth: number): void {
     const next = Math.min(
       DETAILS_WIDTH_MAX,
@@ -174,8 +198,10 @@ export function useSidebarOpen(): boolean {
   return useSelector(store, (s) => s.sidebarOpen);
 }
 
+/** The width on screen. Zoom raises it without changing the saved width, which returns at 100%. */
 export function useSidebarWidth(): number {
-  return useSelector(store, (s) => s.sidebarWidth);
+  const width = useSelector(store, (s) => s.sidebarWidth);
+  return Math.max(sidebarMinWidth(useInterfaceZoom()), width);
 }
 
 export function useDetailsOpen(): boolean {
@@ -183,5 +209,6 @@ export function useDetailsOpen(): boolean {
 }
 
 export function useDetailsWidth(): number {
-  return useSelector(store, (s) => s.detailsWidth);
+  const width = useSelector(store, (s) => s.detailsWidth);
+  return Math.max(detailsMinWidth(useInterfaceZoom()), width);
 }

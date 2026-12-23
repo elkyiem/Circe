@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { BrowserWindow, dialog } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
+import { messages } from "../../../shared/i18n";
 import type { QueryResult } from "../../../shared/query-contracts";
 import {
   createLibraryBackup,
@@ -12,7 +13,6 @@ import {
 import { relocateLibrary } from "../../core/library-ops";
 import { flushPortableMetadata } from "../../core/portable-metadata";
 import { setPrefs } from "../../core/prefs";
-import { flushTagsDump } from "../../core/tags-bundle";
 import {
   isPathInside,
   isSamePath,
@@ -28,6 +28,8 @@ import {
 import { query } from "./params";
 import type { QueryHandlerMap } from "./params";
 
+const t = messages("dialogs");
+
 export const libraryBackupQueries = {
   "library.backupTo": query(
     z.object({ path: z.string().optional() }),
@@ -41,10 +43,13 @@ export const libraryBackupQueries = {
       const stamp = new Date().toISOString().slice(0, 10);
       const base = basename(src).replace(/\.pond$/i, "") || "Pond";
       const dialogOpts = {
-        title: "Backup Library",
-        nameFieldLabel: "Backup Name:",
-        buttonLabel: "Backup",
-        defaultPath: join(dirname(src), `${base} Backup ${stamp}.pond`),
+        title: t("backupLibraryTitle"),
+        nameFieldLabel: t("backupNamePrompt"),
+        buttonLabel: t("backupButtonLabel"),
+        defaultPath: join(
+          dirname(src),
+          `${t("backupFileName", { name: base, date: stamp })}.pond`,
+        ),
         properties: ["createDirectory" as const],
       };
       const picked = params.path?.trim()
@@ -67,7 +72,6 @@ export const libraryBackupQueries = {
       }
       try {
         await suspendLibraryWork();
-        await flushTagsDump();
         await flushPortableMetadata();
         const { copied } = await createLibraryBackup({
           source: src,
@@ -108,8 +112,8 @@ export const libraryBackupQueries = {
     async (params): Promise<QueryResult<"library.restoreBackup">> => {
       const win = BrowserWindow.getFocusedWindow() ?? undefined;
       const options = {
-        title: "Choose a Pond Backup",
-        buttonLabel: "Choose Backup",
+        title: t("chooseBackupTitle"),
+        buttonLabel: t("chooseBackupButtonLabel"),
         properties: ["openFile" as const, "openDirectory" as const],
       };
       const picked = params.source?.trim()
@@ -124,11 +128,11 @@ export const libraryBackupQueries = {
       try {
         await verifyLibraryBackup(source);
         const destinationOptions = {
-          title: "Restore Backup",
-          buttonLabel: "Restore",
+          title: t("restoreBackupTitle"),
+          buttonLabel: t("restoreButtonLabel"),
           defaultPath: join(
             dirname(source),
-            `${basename(source).replace(/\.pond$/i, "")} Restored.pond`,
+            `${t("restoredFileName", { name: basename(source).replace(/\.pond$/i, "") })}.pond`,
           ),
           properties: ["createDirectory" as const],
         };
@@ -141,7 +145,6 @@ export const libraryBackupQueries = {
           return { ok: false as const, reason: "cancelled" as const };
         }
         await suspendLibraryWork();
-        await flushTagsDump();
         const restored = await restoreLibraryBackup({
           source,
           destination: ensurePondSuffix(destination.filePath),

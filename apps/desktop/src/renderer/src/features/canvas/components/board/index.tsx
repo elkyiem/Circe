@@ -34,6 +34,7 @@ import type {
   CanvasValign,
   CanvasWeight,
 } from "@shared/canvas-contracts";
+import type { SaveLook } from "@shared/canvas-saves";
 import {
   addEdge,
   applyEdgeChanges,
@@ -58,6 +59,7 @@ import type {
   Viewport,
   XYPosition,
 } from "@xyflow/react";
+import log from "electron-log/renderer";
 import "@xyflow/react/dist/base.css";
 import {
   useCallback,
@@ -67,6 +69,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useExcerptViews } from "@/features/excerpts";
 import {
   buildSaveLinkItems,
   createNoteSave,
@@ -81,12 +84,13 @@ import {
   primarySelection,
   selection,
 } from "@/features/saves/navigation";
-import { ensureSaves, pool } from "@/features/saves/pool";
+import { ensureSaves, knownAspectFor, pool } from "@/features/saves/pool";
 import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 import { isEditableTarget } from "@/shared/lib/editable-target";
 import { errorCopy } from "@/shared/lib/error-copy";
 import { notify } from "@/shared/lib/toast";
 import { claimUndo } from "@/shared/lib/undo-owner";
+import { usePrefs } from "@/shared/state/prefs";
 import {
   alignIcon,
   alignItems,
@@ -106,6 +110,7 @@ import { commandForKey, glyphsFor } from "../../lib/commands";
 import type { CanvasCommand } from "../../lib/commands";
 import {
   alignFrames,
+  boardKey,
   branchOf,
   CONNECTOR_STYLE,
   clipOf,
@@ -118,11 +123,13 @@ import {
   duplicateOf,
   figureAt,
   frameOf,
+  originalFrame,
   GRID,
   isLocked,
   newId,
   noteAt,
   pasteOf,
+  placeExcerpts,
   placeSaves,
   placeSavesBeside,
   reorder,
@@ -173,6 +180,8 @@ import { CodeItem } from "../code-item";
 import { ConnectorEdge as ConnectorEdgeView } from "../connector-edge";
 import { DrawLayer } from "../draw-layer";
 import { DrawingItem } from "../drawing-item";
+import { ExcerptItem } from "../excerpt-item";
+import { BoardExcerptsContext } from "../excerpt-item/context";
 import { FigureItem } from "../figure-item";
 import { Guides } from "../guides";
 import { Minimap } from "../minimap";
@@ -198,6 +207,7 @@ import styles from "./styles.module.css";
 
 const NODE_TYPES: NodeTypes = {
   save: SaveItem,
+  excerpt: ExcerptItem,
   note: NoteItem,
   text: TextItem,
   drawing: DrawingItem,
@@ -228,14 +238,22 @@ function parseClip(raw: string): CanvasSnapshot | null {
   }
 }
 
-type ColoredNode = Exclude<CanvasNode, { type: "save" | "text" | "code" }>;
+type ColoredNode = Exclude<
+  CanvasNode,
+  { type: "save" | "excerpt" | "text" | "code" }
+>;
 type StyledNode = Extract<
   CanvasNode,
   { type: "note" | "text" | "figure" | "table" | "topic" }
 >;
 
 function isColored(node: CanvasNode): node is ColoredNode {
-  return node.type !== "save" && node.type !== "text" && node.type !== "code";
+  return (
+    node.type !== "save" &&
+    node.type !== "excerpt" &&
+    node.type !== "text" &&
+    node.type !== "code"
+  );
 }
 
 function isStyled(node: CanvasNode): node is StyledNode {
@@ -274,7 +292,9 @@ function withText(node: CanvasNode, text: string): CanvasNode {
 }
 
 function hasText(node: CanvasNode): boolean {
-  return node.type !== "save" && node.type !== "drawing";
+  return (
+    node.type !== "save" && node.type !== "excerpt" && node.type !== "drawing"
+  );
 }
 
 function inkSize(
@@ -366,6 +386,12 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
   const [exporting, setExporting] = useState(false);
   const [history] = useState(() => createHistory());
   const snapshotStarted = useRef(false);
+  const [grid, setGrid] = useState(canvas.grid);
+  const [canvasPrefsNow] = usePrefs("canvas");
+  const canvasPrefs = useRef(canvasPrefsNow);
+  useLayoutEffect(() => {
+    canvasPrefs.current = canvasPrefsNow;
+  }, [canvasPrefsNow]);
   const minimapShown = useMinimapShown();
   const minimapItems = useMemo(
     () =>
@@ -387,10 +413,10 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     [nodes],
   );
 
-  const latest = useRef({ nodes, edges });
+  const latest = useRef({ nodes, edges, grid });
   useLayoutEffect(() => {
-    latest.current = { nodes, edges };
-  }, [nodes, edges]);
+    latest.current = { nodes, edges, grid };
+  }, [nodes, edges, grid]);
   const {
     guides,
     settle,
@@ -411,8 +437,33 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
   const groupResize = useRef<{
     corner: Corner;
     bounds: Box;
-    members: Array<{ id: string; box: Box; min: Size }>;
+    /** `fixed` is the caption of a Save that keeps its aspect, null for every other member. */
+    members: Array<{ id: string; box: Box; min: Size; fixed: number | null }>;
   } | null>(null);
+
+  /** The shape of a Save's image, unless it is locked in place or its size isn't known. */
+  const aspectOf = useCallback((node: CanvasNode): number | null => {
+    if (node.type !== "save" || isLocked(node)) return null;
+    const save = pool.get(node.data.saveId);
+    return save ? knownAspectFor(save) : null;
+  }, []);
+
+  /** A Save's caption stays laid out even while hidden, so the board reads its height from the page. */
+  const captionHeight = useCallback(
+    (id: string): number =>
+      wrapper.current?.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${CSS.escape(id)}"] [data-caption]`,
+      )?.offsetHeight ?? 0,
+    [],
+  );
+  /** The height under a Save's image that its caption takes, nothing while details are hidden. */
+  const captionOf = useCallback(
+    (node: CanvasNode): number =>
+      node.type === "save" && !node.data.hideDetails
+        ? captionHeight(node.id)
+        : 0,
+    [captionHeight],
+  );
 
   const current = useCallback(
     () => snapshotOf(latest.current.nodes, latest.current.edges),
@@ -468,6 +519,38 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     });
   }, [flow]);
 
+  /** How Saves land here, from Settings › Canvas; with original shapes on, it waits for their sizes. */
+  const withLook = useCallback(
+    (saveIds: ReadonlyArray<string>, place: (look: SaveLook) => void) => {
+      const prefs = canvasPrefs.current;
+      const look = (aspects: ReadonlyMap<string, number>): SaveLook => ({
+        hideDetails: prefs.hideDetails,
+        lockAspect: prefs.lockAspect,
+        aspects,
+      });
+      if (!prefs.originalAspect || !saveIds.length) {
+        place(look(new Map()));
+        return;
+      }
+      /** Saves that don't load land at the default card, so they still arrive. */
+      void (async () => {
+        try {
+          await ensureSaves(saveIds);
+        } catch (cause) {
+          log.warn("[pond canvas] loading Saves to shape them failed", cause);
+        }
+        const aspects = new Map<string, number>();
+        for (const id of saveIds) {
+          const save = pool.get(id);
+          const aspect = save ? knownAspectFor(save) : null;
+          if (aspect) aspects.set(id, aspect);
+        }
+        place(look(aspects));
+      })();
+    },
+    [],
+  );
+
   const addSaves = useCallback(
     (saveIds: ReadonlyArray<string>, at?: XYPosition | "beside") => {
       const onBoard = new Set(
@@ -479,18 +562,25 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         .filter((id) => !onBoard.has(id))
         .slice(0, Math.max(0, CANVAS_ITEM_LIMIT - latest.current.nodes.length));
       if (at === "beside") {
-        const items = placeSavesBeside(fresh, current().items, viewCenter());
-        insert(items);
-        if (items.length) {
-          requestAnimationFrame(
-            () =>
-              void flow.fitView({
-                nodes: items.map(({ id }) => ({ id })),
-                duration: 200,
-                padding: 0.2,
-              }),
+        withLook(fresh, (look) => {
+          const items = placeSavesBeside(
+            fresh,
+            current().items,
+            viewCenter(),
+            look,
           );
-        }
+          insert(items);
+          if (items.length) {
+            requestAnimationFrame(
+              () =>
+                void flow.fitView({
+                  nodes: items.map(({ id }) => ({ id })),
+                  duration: 200,
+                  padding: 0.2,
+                }),
+            );
+          }
+        });
         return;
       }
       if (!fresh.length) {
@@ -503,9 +593,11 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         );
         return;
       }
-      insert(placeSaves(fresh, at ?? viewCenter()));
+      withLook(fresh, (look) =>
+        insert(placeSaves(fresh, at ?? viewCenter(), look)),
+      );
     },
-    [current, flow, insert, viewCenter],
+    [current, flow, insert, viewCenter, withLook],
   );
 
   useEffect(
@@ -523,9 +615,24 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     [current, history, restore],
   );
 
+  const addExcerpts = useCallback(
+    (excerptIds: ReadonlyArray<string>) => {
+      const onBoard = new Set(
+        latest.current.nodes.flatMap((node) =>
+          node.type === "excerpt" ? [node.data.excerptId] : [],
+        ),
+      );
+      const fresh = [...new Set(excerptIds)]
+        .filter((id) => !onBoard.has(id))
+        .slice(0, Math.max(0, CANVAS_ITEM_LIMIT - latest.current.nodes.length));
+      if (fresh.length) insert(placeExcerpts(fresh, viewCenter()));
+    },
+    [insert, viewCenter],
+  );
+
   useEffect(
-    () => canvases.attachBoard({ id: canvas.id, addSaves }),
-    [addSaves, canvas.id],
+    () => canvases.attachBoard({ id: canvas.id, addSaves, addExcerpts }),
+    [addExcerpts, addSaves, canvas.id],
   );
 
   const saveIdsKey = useMemo(
@@ -542,6 +649,25 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     [nodes],
   );
 
+  const excerptIdsKey = useMemo(
+    () =>
+      [
+        ...new Set(
+          nodes.flatMap((node) =>
+            node.type === "excerpt" ? [node.data.excerptId] : [],
+          ),
+        ),
+      ]
+        .toSorted((a, b) => a.localeCompare(b))
+        .join(","),
+    [nodes],
+  );
+  const excerptIds = useMemo(
+    () => (excerptIdsKey ? excerptIdsKey.split(",") : []),
+    [excerptIdsKey],
+  );
+  const boardExcerpts = useExcerptViews(excerptIds);
+
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -557,7 +683,7 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
   }, [saveIdsKey]);
 
   const [initialContent] = useState(() =>
-    JSON.stringify(contentOf(nodes, edges, canvas.viewport)),
+    JSON.stringify(contentOf(nodes, edges, canvas.viewport, grid)),
   );
   const lastSaved = useRef(initialContent);
   const save = useCallback(
@@ -584,18 +710,23 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
   const flush = useCallback(
     () =>
       save(
-        contentOf(latest.current.nodes, latest.current.edges, viewport.current),
+        contentOf(
+          latest.current.nodes,
+          latest.current.edges,
+          viewport.current,
+          latest.current.grid,
+        ),
       ),
     [save],
   );
 
   useEffect(() => {
     const handle = window.setTimeout(
-      () => save(contentOf(nodes, edges, viewport.current)),
+      () => save(contentOf(nodes, edges, viewport.current, grid)),
       SAVE_DELAY_MS,
     );
     return () => window.clearTimeout(handle);
-  }, [edges, nodes, save]);
+  }, [edges, grid, nodes, save]);
 
   useEffect(() => () => flush(), [flush]);
 
@@ -1123,6 +1254,7 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
                   (edge) => shown.has(edge.source) && shown.has(edge.target),
                 ),
                 viewport.current,
+                grid,
               ),
             },
             format,
@@ -1219,7 +1351,7 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         });
       }
     },
-    [canvas, flow, onExport, snapshot],
+    [canvas, flow, grid, onExport, snapshot],
   );
 
   useEffect(() => {
@@ -1257,9 +1389,10 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     const clip = parseClip(data.getData(CLIP_TYPE));
     if (clip) {
       const onBoard = new Set(
-        latest.current.nodes.flatMap((node) =>
-          node.type === "save" ? [node.data.saveId] : [],
-        ),
+        latest.current.nodes.flatMap((node) => {
+          const key = boardKey(toItem(node));
+          return key === null ? [] : [key];
+        }),
       );
       const copy = pasteOf(clip, at, onBoard);
       if (copy.items.length) {
@@ -1308,8 +1441,13 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
     await ensureSaves([...promoted.values()].map(({ saveId }) => saveId)).catch(
       () => undefined,
     );
-    record();
-    setNodes((existing) => withPromotedNotes(existing, promoted));
+    withLook(
+      [...promoted.values()].map(({ saveId }) => saveId),
+      (look) => {
+        record();
+        setNodes((existing) => withPromotedNotes(existing, promoted, look));
+      },
+    );
   };
 
   const run = (command: CanvasCommand) => {
@@ -1378,6 +1516,9 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
       }
       case "minimap":
         minimap.toggle();
+        return;
+      case "grid":
+        setGrid((shown) => !shown);
         return;
       case "nudge":
         nudge(command.x, command.y);
@@ -1484,6 +1625,60 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         );
         return;
       }
+      case "aspect": {
+        const ids = new Set(
+          latest.current.nodes
+            .filter(
+              (node) =>
+                node.selected &&
+                node.type === "save" &&
+                Boolean(node.data.lockAspect) !== command.lock,
+            )
+            .map((node) => node.id),
+        );
+        if (!ids.size) return;
+        record();
+        setNodes((existing) =>
+          existing.map((node) => {
+            if (!ids.has(node.id) || node.type !== "save") return node;
+            const { lockAspect: _locked, ...data } = node.data;
+            return {
+              ...node,
+              data: command.lock ? { ...data, lockAspect: true } : data,
+            };
+          }),
+        );
+        return;
+      }
+      case "reset-aspect": {
+        const frames = new Map(
+          latest.current.nodes.flatMap((node) => {
+            if (!node.selected || node.type !== "save") return [];
+            const aspect = aspectOf(node);
+            if (aspect === null) return [];
+            return [
+              [
+                node.id,
+                originalFrame(
+                  frameOf(node),
+                  aspect,
+                  node.data.crop,
+                  captionOf(node),
+                ),
+              ] as const,
+            ];
+          }),
+        );
+        if (!frames.size) return;
+        record();
+        setNodes((existing) =>
+          existing.map((node) => {
+            const frame = frames.get(node.id);
+            return frame ? withBox(node, frame) : node;
+          }),
+        );
+        return;
+      }
       case "details": {
         const saves = latest.current.nodes.filter(
           (node) =>
@@ -1495,12 +1690,7 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         record();
         /** The caption stays laid out while hidden, so its height is there to give back or take away and the image keeps its place. */
         const captions = new Map(
-          saves.map((node) => [
-            node.id,
-            wrapper.current?.querySelector<HTMLElement>(
-              `.react-flow__node[data-id="${CSS.escape(node.id)}"] [data-caption]`,
-            )?.offsetHeight ?? 0,
-          ]),
+          saves.map((node) => [node.id, captionHeight(node.id)]),
         );
         setNodes((existing) =>
           existing.map((node) => {
@@ -1537,6 +1727,8 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
         id: node.id,
         box: frameOf(node),
         min: MIN_SIZE[node.type],
+        fixed:
+          node.type === "save" && node.data.lockAspect ? captionOf(node) : null,
       }));
     const left = Math.min(...members.map(({ box }) => box.x));
     const top = Math.min(...members.map(({ box }) => box.y));
@@ -1558,10 +1750,18 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
       resize.corner,
       point,
       resize.members.map(({ box, min }) => ({ ...box, min })),
-      keepAspect,
+      keepAspect || resize.members.some(({ fixed }) => fixed !== null),
     );
     const boxes = new Map(
-      resize.members.map(({ id, box }) => [id, scaleBox(box, scale)]),
+      resize.members.map(({ id, box, fixed }) => {
+        const scaled = scaleBox(box, scale);
+        return [
+          id,
+          fixed
+            ? { ...scaled, height: (box.height - fixed) * scale.y + fixed }
+            : scaled,
+        ];
+      }),
     );
     setNodes((existing) =>
       existing.map((node) => {
@@ -1584,7 +1784,10 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
 
   const menuItems = () => {
     if (menuKind.current === "pane") {
-      return boardItems({ kind: "pane", minimap: minimap.shown() }, run);
+      return boardItems(
+        { kind: "pane", minimap: minimap.shown(), grid: latest.current.grid },
+        run,
+      );
     }
     if (menuKind.current === "edge") {
       return boardItems({ kind: "edge" }, run);
@@ -1621,7 +1824,7 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
           grouped: picked.some((node) => node.data.group),
           movable: picked.filter((node) => !isLocked(node)).length,
           locked: picked.length > 0 && picked.every(isLocked),
-          duplicable: picked.some((node) => node.type !== "save"),
+          duplicable: picked.some((node) => boardKey(toItem(node)) === null),
           canRotate: picked.some(
             (node) => node.type !== "section" && !isLocked(node),
           ),
@@ -1648,6 +1851,16 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
                 )
               ? "shown"
               : "hidden",
+          aspect: !picked.some((node) => node.type === "save")
+            ? null
+            : picked.some(
+                  (node) => node.type === "save" && !node.data.lockAspect,
+                )
+              ? "free"
+              : "locked",
+          canResetAspect: picked.some(
+            (node) => node.type === "save" && aspectOf(node) !== null,
+          ),
           canQuick:
             picked.length === 1 && picked.some((node) => canQuickCreate(node)),
         },
@@ -1948,344 +2161,359 @@ export function Board({ canvas, onExport, snapshot }: BoardProps) {
   };
   return (
     <BoardContext.Provider value={actions}>
-      <SpecContextMenu buildItems={menuItems}>
-        <div
-          ref={wrapper}
-          className={styles.board}
-          role="application"
-          aria-label={canvas.name}
-          aria-roledescription="canvas"
-          data-tool={tool}
-          data-connecting={connecting || undefined}
-          data-multiple={selected.length > 1 || undefined}
-          data-exporting={exporting || undefined}
-          tabIndex={-1}
-          onPointerMove={(event) => {
-            pointer.current = { x: event.clientX, y: event.clientY };
-          }}
-          onPointerLeave={() => {
-            pointer.current = null;
-          }}
-          onCopy={(event) => {
-            if (isEditableTarget(event.target)) return;
-            if (writeClip(event.clipboardData)) event.preventDefault();
-          }}
-          onCut={(event) => {
-            if (isEditableTarget(event.target)) return;
-            if (!writeClip(event.clipboardData)) return;
-            event.preventDefault();
-            void flow.deleteElements({
-              nodes: latest.current.nodes.filter((node) => node.selected),
-            });
-          }}
-          onPaste={(event) => {
-            if (isEditableTarget(event.target)) return;
-            if (!pasteFrom(event.clipboardData)) return;
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onKeyDownCapture={(event) => {
-            if (isEditableTarget(event.target)) return;
-            const command = commandForKey(event);
-            if (command?.type !== "nudge") return;
-            /** React Flow moves focused nodes on arrow keys too, so the board takes the key first. */
-            if (!nudge(command.x, command.y)) return;
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onKeyDown={(event) => {
-            if (isEditableTarget(event.target)) return;
-            const command = commandForKey(event);
-            if (command && command.type !== "copy" && command.type !== "cut") {
-              if (command.type === "nudge") return;
+      <BoardExcerptsContext value={boardExcerpts}>
+        <SpecContextMenu buildItems={menuItems}>
+          <div
+            ref={wrapper}
+            className={styles.board}
+            role="application"
+            aria-label={canvas.name}
+            aria-roledescription="canvas"
+            data-tool={tool}
+            data-connecting={connecting || undefined}
+            data-multiple={selected.length > 1 || undefined}
+            data-exporting={exporting || undefined}
+            tabIndex={-1}
+            onPointerMove={(event) => {
+              pointer.current = { x: event.clientX, y: event.clientY };
+            }}
+            onPointerLeave={() => {
+              pointer.current = null;
+            }}
+            onCopy={(event) => {
+              if (isEditableTarget(event.target)) return;
+              if (writeClip(event.clipboardData)) event.preventDefault();
+            }}
+            onCut={(event) => {
+              if (isEditableTarget(event.target)) return;
+              if (!writeClip(event.clipboardData)) return;
               event.preventDefault();
-              run(command);
-              return;
-            }
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
-            if (event.key === "Enter" && selected.length === 1 && only) {
-              event.preventDefault();
-              if (openable) {
-                openSave(openable);
-              } else if (hasText(only) && !isLocked(only)) {
-                actions.startEditing(only.id);
-              }
-              return;
-            }
-            if (
-              event.key === "Tab" &&
-              selected.length === 1 &&
-              only?.type === "topic"
-            ) {
-              event.preventDefault();
-              actions.branch(only.id, "child");
-              return;
-            }
-            if (event.key === "Enter" && connectorBarId) {
-              event.preventDefault();
-              actions.startEditing(connectorBarId);
-              return;
-            }
-            if (event.key === "Escape") {
-              if (croppingId) {
-                setCroppingId(null);
-                return;
-              }
-              setKept(false);
-              setTool("select");
-              return;
-            }
-            const next = toolForKey(event.key, event.shiftKey);
-            if (next) {
-              event.preventDefault();
-              setKept(false);
-              setTool(next);
-            }
-          }}
-          onDragOver={(event) => {
-            const types = new Set(Array.from(event.dataTransfer.types));
-            if (
-              !isLibrarySaveDrag(event.dataTransfer) &&
-              !types.has("Files") &&
-              !types.has("text/uri-list")
-            ) {
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            event.dataTransfer.dropEffect = "copy";
-          }}
-          onDrop={(event) => {
-            const at = flow.screenToFlowPosition({
-              x: event.clientX,
-              y: event.clientY,
-            });
-            if (isLibrarySaveDrag(event.dataTransfer)) {
+              void flow.deleteElements({
+                nodes: latest.current.nodes.filter((node) => node.selected),
+              });
+            }}
+            onPaste={(event) => {
+              if (isEditableTarget(event.target)) return;
+              if (!pasteFrom(event.clipboardData)) return;
               event.preventDefault();
               event.stopPropagation();
-              addSaves(saveDropIds(event.dataTransfer), at);
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            const plan = pasteImportOf(event.dataTransfer);
-            if (plan && plan.kind !== "clipboard") void importAt(plan, at);
-          }}
-        >
-          <ReactFlow<CanvasNode, ConnectorEdge>
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={NODE_TYPES}
-            edgeTypes={EDGE_TYPES}
-            defaultViewport={scaleCanvasViewport(
-              canvas.viewport,
-              interfaceScale,
-            )}
-            onlyRenderVisibleElements={nodes.length > LARGE_BOARD}
-            minZoom={0.05 * interfaceScale}
-            maxZoom={8 * interfaceScale}
-            connectionMode={ConnectionMode.Loose}
-            connectionRadius={40}
-            deleteKeyCode={["Backspace", "Delete"]}
-            multiSelectionKeyCode={["Meta", "Shift"]}
-            selectionMode={SelectionMode.Partial}
-            selectionOnDrag={tool === "select"}
-            panOnDrag={tool === "hand" ? true : tool === "select" ? [1] : false}
-            panOnScroll
-            elevateNodesOnSelect={false}
-            elementsSelectable={tool === "select"}
-            nodesDraggable={tool === "select"}
-            nodesConnectable={tool === "select"}
-            proOptions={{ hideAttribution: true }}
-            isValidConnection={(connection) =>
-              connection.source !== connection.target
-            }
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onReconnect={onReconnect}
-            connectOnClick={false}
-            onConnectStart={() => setConnecting(true)}
-            onConnectEnd={onConnectEnd}
-            onSelectionChange={onSelectionChange}
-            onNodeDragStart={(_, __, dragged) => startDrag(dragged)}
-            onSelectionDragStart={(_, dragged) => startDrag(dragged)}
-            onNodeDragStop={stopDrag}
-            onSelectionDragStop={stopDrag}
-            onBeforeDelete={async () => {
-              record();
-              return true;
             }}
-            onMoveEnd={(_, next) => {
-              viewport.current = scaleCanvasViewport(next, 1 / interfaceScale);
-              flush();
+            onKeyDownCapture={(event) => {
+              if (isEditableTarget(event.target)) return;
+              const command = commandForKey(event);
+              if (command?.type !== "nudge") return;
+              /** React Flow moves focused nodes on arrow keys too, so the board takes the key first. */
+              if (!nudge(command.x, command.y)) return;
+              event.preventDefault();
+              event.stopPropagation();
             }}
-            onNodeDoubleClick={(_, node) => {
-              if (tool !== "select") return;
-              if (node.type === "save") {
-                if (pool.get(node.data.saveId)) {
-                  openSave(node.data.saveId);
+            onKeyDown={(event) => {
+              if (isEditableTarget(event.target)) return;
+              const command = commandForKey(event);
+              if (
+                command &&
+                command.type !== "copy" &&
+                command.type !== "cut"
+              ) {
+                if (command.type === "nudge") return;
+                event.preventDefault();
+                run(command);
+                return;
+              }
+              if (event.metaKey || event.ctrlKey || event.altKey) return;
+              if (event.key === "Enter" && selected.length === 1 && only) {
+                event.preventDefault();
+                if (openable) {
+                  openSave(openable);
+                } else if (hasText(only) && !isLocked(only)) {
+                  actions.startEditing(only.id);
                 }
-              } else if (hasText(node) && !isLocked(node)) {
-                actions.startEditing(node.id);
+                return;
+              }
+              if (
+                event.key === "Tab" &&
+                selected.length === 1 &&
+                only?.type === "topic"
+              ) {
+                event.preventDefault();
+                actions.branch(only.id, "child");
+                return;
+              }
+              if (event.key === "Enter" && connectorBarId) {
+                event.preventDefault();
+                actions.startEditing(connectorBarId);
+                return;
+              }
+              if (event.key === "Escape") {
+                if (croppingId) {
+                  setCroppingId(null);
+                  return;
+                }
+                setKept(false);
+                setTool("select");
+                return;
+              }
+              const next = toolForKey(event.key, event.shiftKey);
+              if (next) {
+                event.preventDefault();
+                setKept(false);
+                setTool(next);
               }
             }}
-            onNodeContextMenu={(_, node) => {
-              menuKind.current = "nodes";
-              if (node.selected) return;
-              setNodes((existing) =>
-                existing.map((entry) => ({
-                  ...entry,
-                  selected: entry.id === node.id,
-                })),
-              );
-              setEdges((existing) =>
-                existing.map((edge) => ({ ...edge, selected: false })),
-              );
+            onDragOver={(event) => {
+              const types = new Set(Array.from(event.dataTransfer.types));
+              if (
+                !isLibrarySaveDrag(event.dataTransfer) &&
+                !types.has("Files") &&
+                !types.has("text/uri-list")
+              ) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              event.dataTransfer.dropEffect = "copy";
             }}
-            onSelectionContextMenu={() => {
-              menuKind.current = "nodes";
-            }}
-            onEdgeContextMenu={(_, edge) => {
-              menuKind.current = "edge";
-              setNodes((existing) =>
-                existing.map((node) => ({ ...node, selected: false })),
-              );
-              setEdges((existing) =>
-                existing.map((entry) => ({
-                  ...entry,
-                  selected: entry.id === edge.id,
-                })),
-              );
-            }}
-            onPaneContextMenu={() => {
-              menuKind.current = "pane";
-            }}
-            onEdgeDoubleClick={(_, edge) => {
-              if (tool === "select") actions.startEditing(edge.id);
-            }}
-            onPaneClick={() => {
-              if (croppingId) setCroppingId(null);
+            onDrop={(event) => {
+              const at = flow.screenToFlowPosition({
+                x: event.clientX,
+                y: event.clientY,
+              });
+              if (isLibrarySaveDrag(event.dataTransfer)) {
+                event.preventDefault();
+                event.stopPropagation();
+                addSaves(saveDropIds(event.dataTransfer), at);
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              const plan = pasteImportOf(event.dataTransfer);
+              if (plan && plan.kind !== "clipboard") void importAt(plan, at);
             }}
           >
-            <Background
-              variant={BackgroundVariant.Dots}
-              gap={GRID}
-              size={1.5}
-              className={styles.dots}
-            />
-            {tool === "pen" ? (
-              <DrawLayer
-                color={color}
-                size={
-                  penMode === "highlight"
-                    ? HIGHLIGHT_SIZE
-                    : penMode === "erase"
-                      ? 18
-                      : PEN_SIZE
-                }
-                mode={penMode}
-                onStroke={onStroke}
-                onErase={onErase}
-              />
-            ) : null}
-            {isStamp(tool) ? <PlaceLayer onPlace={placeStamp} /> : null}
-            {tool === "select" &&
-            !dragging &&
-            !editingId &&
-            !croppingId &&
-            selected.length === 1 &&
-            only &&
-            only.type !== "section" &&
-            !isLocked(only) ? (
-              <Affordance
-                frame={frameOf(only)}
-                rotation={only.data.rotation}
-                min={MIN_SIZE[only.type]}
-                onStart={record}
-                onRotate={(rotation) => {
-                  const id = only.id;
-                  setNodes((existing) =>
-                    existing.map((node) =>
-                      node.id === id ? withData(node, { rotation }) : node,
-                    ),
-                  );
-                }}
-                onResize={(box) => {
-                  const id = only.id;
-                  setNodes((existing) =>
-                    existing.map((node) =>
-                      node.id === id ? withBox(node, box) : node,
-                    ),
-                  );
-                }}
-              />
-            ) : null}
-            {tool === "select" && selected.length > 1 ? (
-              <SelectionFrame
-                frame={flow.getNodesBounds(selected)}
-                resizable={!dragging && !selected.some(isLocked)}
-                onResizeStart={startGroupResize}
-                onResize={resizeGroup}
-              />
-            ) : null}
-            <Guides guides={guides} />
-            <SelectionBar
-              nodes={tool === "select" ? selected : []}
-              hidden={dragging}
-              canOpen={openable !== null}
-              canCrop={selected.length === 1 && only?.type === "save"}
-              onCanvas={onCanvas}
-              arrange={
-                arrangeable > 1 ? () => arrangeItems(arrangeable, run) : null
+            <ReactFlow<CanvasNode, ConnectorEdge>
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              defaultViewport={scaleCanvasViewport(
+                canvas.viewport,
+                interfaceScale,
+              )}
+              onlyRenderVisibleElements={nodes.length > LARGE_BOARD}
+              minZoom={0.05 * interfaceScale}
+              maxZoom={8 * interfaceScale}
+              connectionMode={ConnectionMode.Loose}
+              connectionRadius={40}
+              deleteKeyCode={["Backspace", "Delete"]}
+              multiSelectionKeyCode={["Meta", "Shift"]}
+              selectionMode={SelectionMode.Partial}
+              selectionOnDrag={tool === "select"}
+              panOnDrag={
+                tool === "hand" ? true : tool === "select" ? [1] : false
               }
-              lead={lead}
-              style={style}
-              extras={extras}
-              onColor={recolor}
-              onOpen={() => {
-                if (openable) openSave(openable);
+              panOnScroll
+              elevateNodesOnSelect={false}
+              elementsSelectable={tool === "select"}
+              nodesDraggable={tool === "select"}
+              nodesConnectable={tool === "select"}
+              proOptions={{ hideAttribution: true }}
+              isValidConnection={(connection) =>
+                connection.source !== connection.target
+              }
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onReconnect={onReconnect}
+              connectOnClick={false}
+              onConnectStart={() => setConnecting(true)}
+              onConnectEnd={onConnectEnd}
+              onSelectionChange={onSelectionChange}
+              onNodeDragStart={(_, __, dragged) => startDrag(dragged)}
+              onSelectionDragStart={(_, dragged) => startDrag(dragged)}
+              onNodeDragStop={stopDrag}
+              onSelectionDragStop={stopDrag}
+              onBeforeDelete={async () => {
+                record();
+                return true;
               }}
-              onCrop={() => {
-                if (only?.type === "save") setCroppingId(only.id);
+              onMoveEnd={(_, next) => {
+                viewport.current = scaleCanvasViewport(
+                  next,
+                  1 / interfaceScale,
+                );
+                flush();
               }}
-              onReplace={(ids) => {
-                const next = ids[0];
-                if (next && only?.type === "save") {
-                  actions.replaceSave(only.id, next);
+              onNodeDoubleClick={(_, node) => {
+                if (tool !== "select") return;
+                if (node.type === "save") {
+                  if (pool.get(node.data.saveId)) {
+                    openSave(node.data.saveId);
+                  }
+                } else if (hasText(node) && !isLocked(node)) {
+                  actions.startEditing(node.id);
                 }
               }}
-              onDuplicate={duplicate}
-              onDelete={() => void flow.deleteElements({ nodes: selected })}
-            />
-          </ReactFlow>
-          {!exporting && (
-            <>
-              <Tools
-                tool={tool}
-                color={color}
-                outline={outline}
-                penMode={penMode}
-                kept={kept}
-                showColors={showColors}
-                showOutlines={tool === "figure"}
+              onNodeContextMenu={(_, node) => {
+                menuKind.current = "nodes";
+                if (node.selected) return;
+                setNodes((existing) =>
+                  existing.map((entry) => ({
+                    ...entry,
+                    selected: entry.id === node.id,
+                  })),
+                );
+                setEdges((existing) =>
+                  existing.map((edge) => ({ ...edge, selected: false })),
+                );
+              }}
+              onSelectionContextMenu={() => {
+                menuKind.current = "nodes";
+              }}
+              onEdgeContextMenu={(_, edge) => {
+                menuKind.current = "edge";
+                setNodes((existing) =>
+                  existing.map((node) => ({ ...node, selected: false })),
+                );
+                setEdges((existing) =>
+                  existing.map((entry) => ({
+                    ...entry,
+                    selected: entry.id === edge.id,
+                  })),
+                );
+              }}
+              onPaneContextMenu={() => {
+                menuKind.current = "pane";
+              }}
+              onEdgeDoubleClick={(_, edge) => {
+                if (tool === "select") actions.startEditing(edge.id);
+              }}
+              onPaneClick={() => {
+                if (croppingId) setCroppingId(null);
+              }}
+            >
+              {grid ? (
+                <Background
+                  variant={BackgroundVariant.Dots}
+                  gap={GRID}
+                  size={1.5}
+                  className={styles.dots}
+                />
+              ) : null}
+              {tool === "pen" ? (
+                <DrawLayer
+                  color={color}
+                  size={
+                    penMode === "highlight"
+                      ? HIGHLIGHT_SIZE
+                      : penMode === "erase"
+                        ? 18
+                        : PEN_SIZE
+                  }
+                  mode={penMode}
+                  onStroke={onStroke}
+                  onErase={onErase}
+                />
+              ) : null}
+              {isStamp(tool) ? <PlaceLayer onPlace={placeStamp} /> : null}
+              {tool === "select" &&
+              !dragging &&
+              !editingId &&
+              !croppingId &&
+              selected.length === 1 &&
+              only &&
+              only.type !== "section" &&
+              !isLocked(only) ? (
+                <Affordance
+                  frame={frameOf(only)}
+                  rotation={only.data.rotation}
+                  min={MIN_SIZE[only.type]}
+                  keepAspect={only.type === "save" && only.data.lockAspect}
+                  fixedHeight={() => captionOf(only)}
+                  onStart={record}
+                  onRotate={(rotation) => {
+                    const id = only.id;
+                    setNodes((existing) =>
+                      existing.map((node) =>
+                        node.id === id ? withData(node, { rotation }) : node,
+                      ),
+                    );
+                  }}
+                  onResize={(box) => {
+                    const id = only.id;
+                    setNodes((existing) =>
+                      existing.map((node) =>
+                        node.id === id ? withBox(node, box) : node,
+                      ),
+                    );
+                  }}
+                />
+              ) : null}
+              {tool === "select" && selected.length > 1 ? (
+                <SelectionFrame
+                  frame={flow.getNodesBounds(selected)}
+                  resizable={!dragging && !selected.some(isLocked)}
+                  onResizeStart={startGroupResize}
+                  onResize={resizeGroup}
+                />
+              ) : null}
+              <Guides guides={guides} />
+              <SelectionBar
+                nodes={tool === "select" ? selected : []}
+                hidden={dragging}
+                canOpen={openable !== null}
+                canCrop={selected.length === 1 && only?.type === "save"}
                 onCanvas={onCanvas}
-                onTool={(next) => {
-                  setKept(false);
-                  setTool(next);
+                arrange={
+                  arrangeable > 1 ? () => arrangeItems(arrangeable, run) : null
+                }
+                lead={lead}
+                style={style}
+                extras={extras}
+                onColor={recolor}
+                onOpen={() => {
+                  if (openable) openSave(openable);
                 }}
-                onColor={setColor}
-                onOutline={setOutline}
-                onPenMode={setPenMode}
-                onKeep={setKept}
-                onAddSaves={(saveIds) => addSaves(saveIds)}
+                onCrop={() => {
+                  if (only?.type === "save") setCroppingId(only.id);
+                }}
+                onReplace={(ids) => {
+                  const next = ids[0];
+                  if (next && only?.type === "save") {
+                    actions.replaceSave(only.id, next);
+                  }
+                }}
+                onDuplicate={duplicate}
+                onDelete={() => void flow.deleteElements({ nodes: selected })}
               />
-              <Zoom minimap={minimapShown} onMinimap={minimap.toggle} />
-              <Minimap items={minimapItems} shown={minimapShown} />
-            </>
-          )}
-        </div>
-      </SpecContextMenu>
+            </ReactFlow>
+            {!exporting && (
+              <>
+                <Tools
+                  tool={tool}
+                  color={color}
+                  outline={outline}
+                  penMode={penMode}
+                  kept={kept}
+                  showColors={showColors}
+                  showOutlines={tool === "figure"}
+                  onCanvas={onCanvas}
+                  onTool={(next) => {
+                    setKept(false);
+                    setTool(next);
+                  }}
+                  onColor={setColor}
+                  onOutline={setOutline}
+                  onPenMode={setPenMode}
+                  onKeep={setKept}
+                  onAddSaves={(saveIds) => addSaves(saveIds)}
+                />
+                <Zoom minimap={minimapShown} onMinimap={minimap.toggle} />
+                <Minimap items={minimapItems} shown={minimapShown} />
+              </>
+            )}
+          </div>
+        </SpecContextMenu>
+      </BoardExcerptsContext>
     </BoardContext.Provider>
   );
 }

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { app, BrowserWindow, dialog, nativeImage, shell } from "electron";
 import type { NativeImage } from "electron";
 import { z } from "zod";
+import { messages } from "../../../shared/i18n";
 import { PondTintSchema } from "../../../shared/library-mark";
 import {
   centeredFrame,
@@ -22,7 +23,6 @@ import {
   removeRecentLibrary,
   setRecentLibraryIcon,
 } from "../../core/recent-libraries";
-import { flushTagsDump } from "../../core/tags-bundle";
 import { LibraryMetadataError, readLibraryId } from "../../lib/library-id";
 import { readLibraryPointer } from "../../lib/library-pointer";
 import { isSamePath } from "../../lib/path-identity";
@@ -40,6 +40,8 @@ import {
 } from "./library-location-runtime";
 import { query, StringParam } from "./params";
 import type { QueryHandlerMap } from "./params";
+
+const t = messages("dialogs");
 
 const PathParams = z.object({ path: StringParam });
 
@@ -66,12 +68,12 @@ function cropLogo(image: NativeImage, crop: LogoCrop): string {
 async function pickLibraryImage() {
   const win = BrowserWindow.getFocusedWindow() ?? undefined;
   const options = {
-    title: "Choose Library Logo",
-    buttonLabel: "Choose",
+    title: t("chooseLibraryLogoTitle"),
+    buttonLabel: t("chooseButtonLabel"),
     properties: ["openFile" as const],
     filters: [
       {
-        name: "Images",
+        name: t("imagesFilterName"),
         extensions: ["png", "jpg", "jpeg", "webp", "gif", "tiff", "bmp"],
       },
     ],
@@ -179,7 +181,6 @@ export const libraryLocationOpenQueries = {
       let result: Awaited<ReturnType<typeof createPondBundle>>;
       try {
         await suspendLibraryWork("interrupt");
-        await flushTagsDump();
         result = createPondBundle(params.path, params.name);
       } catch (error) {
         await resumeLibraryWork();
@@ -214,8 +215,8 @@ export const libraryLocationOpenQueries = {
   async "library.pickFolder"(): Promise<QueryResult<"library.pickFolder">> {
     const win = BrowserWindow.getFocusedWindow() ?? undefined;
     const dialogOpts = {
-      title: "Choose Where to Save Your Pond",
-      buttonLabel: "Select",
+      title: t("chooseLibraryFolderTitle"),
+      buttonLabel: t("selectButtonLabel"),
       defaultPath: join(app.getPath("home"), "Pond"),
       properties: ["openDirectory" as const, "createDirectory" as const],
     };
@@ -232,8 +233,8 @@ export const libraryLocationOpenQueries = {
   async "library.pickExisting"(): Promise<QueryResult<"library.pickExisting">> {
     const win = BrowserWindow.getFocusedWindow() ?? undefined;
     const dialogOpts = {
-      title: "Open an Existing Pond",
-      buttonLabel: "Open",
+      title: t("openExistingPondTitle"),
+      buttonLabel: t("openButtonLabel"),
       properties: ["openFile" as const, "openDirectory" as const],
     };
     const result = win
@@ -288,7 +289,6 @@ export const libraryLocationOpenQueries = {
       let result: Awaited<ReturnType<typeof relocateLibrary>>;
       try {
         await suspendLibraryWork("interrupt");
-        await flushTagsDump();
         result = await relocateLibrary(dest, "adopt");
       } catch (error) {
         await resumeLibraryWork();

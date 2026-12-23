@@ -18,11 +18,10 @@ void test("classifies desktop setup steps by runtime requirement", () => {
     SETUP_STEPS.map(({ script, required }) => [script, required]),
     [
       ["ensure-electron.mjs", true],
-      ["rebuild-native.mjs", true],
       ["prepare-app-icon.mjs", false],
       ["prepare-icon-previews.mjs", false],
       ["prepare-dock-icons.mjs", false],
-      ["patch-electron-name.mjs", false],
+      ["prepare-dev-electron.mjs", false],
       ["copy-replay-assets.mjs", true],
       ["fetch-mac-ffmpeg.mjs", false],
       ["build-ocr.mjs", false],
@@ -31,22 +30,11 @@ void test("classifies desktop setup steps by runtime requirement", () => {
   );
 });
 
-void test("fails installation when the Electron native rebuild fails", () => {
-  const nativeRebuild = SETUP_STEPS.find(
-    ({ script }) => script === "rebuild-native.mjs",
+void test("uses the development ffmpeg fetch during installation", () => {
+  const ffmpeg = SETUP_STEPS.find(
+    ({ script }) => script === "fetch-mac-ffmpeg.mjs",
   );
-  assert.ok(nativeRebuild);
-
-  assert.throws(
-    () =>
-      runSetup({
-        steps: [nativeRebuild],
-        run: () => {
-          throw new Error("rebuild failed");
-        },
-      }),
-    /required setup failed: Electron native module rebuild/,
-  );
+  assert.deepEqual(ffmpeg?.args, ["--dev"]);
 });
 
 void test("continues after optional cosmetic preparation fails", () => {

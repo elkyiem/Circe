@@ -11,6 +11,7 @@ export const CanvasClientParamsSchema = z.object({
   id: CanvasIdSchema.optional(),
   name: z.string().optional(),
   saveIds: z.array(z.string()).optional(),
+  excerptIds: z.array(z.string()).optional(),
   content: CanvasContentSchema.optional(),
   expectedContent: CanvasContentVersionSchema.optional(),
 });
@@ -26,6 +27,7 @@ const handles = (name: string) =>
     "canvases.get",
     "canvases.create",
     "canvases.addSaves",
+    "canvases.addExcerpts",
     "canvases.update",
   ].includes(name);
 

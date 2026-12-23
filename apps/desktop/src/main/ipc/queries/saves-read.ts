@@ -17,15 +17,21 @@ import {
 import type { SQL } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { z } from "zod";
+import { saveEmbeddingText } from "../../../shared/embeddings";
 import { LibraryQueryRequestSchema as LibraryQueryParams } from "../../../shared/library-query";
 import {
   queryActiveLibraryIds,
   queryActiveLibraryPage,
+  queryActiveRelatedIds,
 } from "../../core/active-library-query";
 import {
   DOCUMENT_EXCERPT_CHARS,
   documentTextExcerpt,
 } from "../../core/document-text/document-text";
+import {
+  embeddingInputFingerprint,
+  readEmbeddingInputSave,
+} from "../../core/embedding-input";
 import { compileKeywordWhere } from "../../core/keyword-query";
 import { librarySortColumn } from "../../core/library-query";
 import { libraryRetrievalInput } from "../../core/library-retrieval";
@@ -126,6 +132,10 @@ const {
 } = getTableColumns(saves);
 
 const IdParams = z.object({ id: StringParam });
+/** Reloading a long list asks for every row it holds in one query, past the 500 a page is limited to elsewhere. */
+const LibraryPageParams = LibraryQueryParams.extend({
+  limit: z.number().int().min(1).optional(),
+});
 const FileParams = z.object({ id: StringParam, fileIndex: FileIndexParam });
 
 export const savesReadQueries = {
@@ -140,8 +150,9 @@ export const savesReadQueries = {
       return querySidebarCounts(await getDb(), [], ids);
     },
   ),
-  "saves.queryPage": query(LibraryQueryParams, queryActiveLibraryPage),
+  "saves.queryPage": query(LibraryPageParams, queryActiveLibraryPage),
   "saves.queryIds": query(LibraryQueryParams, queryActiveLibraryIds),
+  "saves.queryRelated": query(LibraryQueryParams, queryActiveRelatedIds),
   "saves.queryCount": query(z.object({ query: QueryParam }), async (params) => {
     const db = await getDb();
 
@@ -206,6 +217,7 @@ export const savesReadQueries = {
         .object({ savedAt: z.number(), id: z.string().min(1) })
         .nullable()
         .catch(null),
+      completeOnly: FlagParam,
     }),
     async (params) => {
       const startedAt = Date.now();
@@ -214,11 +226,14 @@ export const savesReadQueries = {
       const after = cursor
         ? sql`(${saves.savedAt}, ${saves.id}) < (${cursor.savedAt}, ${cursor.id})`
         : undefined;
+      const listed = params.completeOnly
+        ? and(isNull(saves.deletedAt), eq(saves.status, "complete"))
+        : undefined;
       const db = await getDb();
       const rows = await db
         .select(SAVE_LIST_COLUMNS)
         .from(saves)
-        .where(after)
+        .where(and(listed, after))
         .orderBy(desc(saves.savedAt), desc(saves.id))
         .limit(limit + 1);
       const pageRows = rows.slice(0, limit);
@@ -228,7 +243,7 @@ export const savesReadQueries = {
       );
       const totalRow = cursor
         ? null
-        : (await db.select({ value: count() }).from(saves))[0];
+        : (await db.select({ value: count() }).from(saves).where(listed))[0];
       const listRows = pageRows.map(({ rawSlim, ...rest }) => ({
         ...rest,
         rawJson: rawSlim,
@@ -419,6 +434,16 @@ export const savesReadQueries = {
     return { id, rawJson: rows[0]?.rawJson ?? null };
   }),
 
+  "saves.transcript": query(IdParams, async ({ id }) => {
+    const db = await getDb();
+    const row = db
+      .select({ transcript: saves.transcript })
+      .from(saves)
+      .where(eq(saves.id, id))
+      .get();
+    return { transcript: row?.transcript ?? null };
+  }),
+
   "saves.filePath": query(FileParams, async (params) => {
     if (!params.id) return { ok: false as const, reason: "not_found" as const };
     const result = await resolveSaveFilePath(params.id, params.fileIndex);
@@ -466,11 +491,23 @@ export const savesReadQueries = {
     };
   }),
 
-  "saves.documentExcerpt": query(IdParams, async (params) => {
+  /** The text a Save's vector is built from, read here because the renderer never holds its transcript or document text. */
+  "saves.embeddingInput": query(IdParams, async (params) => {
     const db = await getDb();
+    const save = readEmbeddingInputSave(db, params.id);
+    if (!save) return { id: params.id, title: null, text: "", input: null };
     return {
       id: params.id,
-      text: documentTextExcerpt(db.$raw, params.id, DOCUMENT_EXCERPT_CHARS),
+      title: save.title,
+      text: saveEmbeddingText({
+        ...save,
+        documentText: documentTextExcerpt(
+          db.$raw,
+          params.id,
+          DOCUMENT_EXCERPT_CHARS,
+        ),
+      }),
+      input: embeddingInputFingerprint(save),
     };
   }),
 

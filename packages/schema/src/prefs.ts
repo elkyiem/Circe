@@ -232,6 +232,17 @@ const trash = z.object({
   autoEmptyDays: z.number().nullable().catch(null),
 });
 
+/** Defaults a new Canvas starts with; each Canvas keeps its own copy afterwards. */
+const canvas = z.object({
+  grid: z.boolean().catch(true),
+  /** New Saves show only their image. */
+  hideDetails: z.boolean().catch(false),
+  /** New Saves take their image's shape instead of the default card. */
+  originalAspect: z.boolean().catch(false),
+  /** New Saves keep their shape while resized. */
+  lockAspect: z.boolean().catch(false),
+});
+
 const inbox = z.object({
   /** Off stops new Saves entering the Inbox from every path; Saves already there stay. */
   enabled: z.boolean().catch(true),
@@ -281,21 +292,70 @@ export const WindowPrefsSchema = z.object({
   translucentTint: z.number().int().min(0).max(100).catch(60),
 });
 
+/** The interface languages Pond ships. `system` follows the operating system's preferred languages. */
+export const INTERFACE_LANGUAGES = ["system", "en", "zh-CN", "ko"] as const;
+
+export type InterfaceLanguage = (typeof INTERFACE_LANGUAGES)[number];
+
 const system = z.object({
+  language: z.enum(INTERFACE_LANGUAGES).catch("system"),
+  fetchOnThisDevice: z.boolean().catch(true),
   proxyMode: z.enum(["system", "direct", "manual"]).catch("system"),
   proxyUrl: z.string().catch(""),
   hardwareAcceleration: z.boolean().catch(true),
   dockVisibility: z.enum(["automatic", "always"]).catch("automatic"),
 });
 
-const autoImport = z.object({
-  enabled: z.boolean().catch(false),
-  path: z.string().catch(""),
+export const WatchedFolderSchema = z.object({
+  /** Stays the same for the folder's life, so rules and history can point at it. */
+  id: z.string().min(1),
+  path: z.string().min(1),
+  enabled: z.boolean().catch(true),
   mode: z.enum(["copy", "move"]).catch("copy"),
+  /** The nickname shown in place of the folder's name. */
+  label: z.string().trim().min(1).max(80).nullable().catch(null),
 });
+
+export type WatchedFolder = z.infer<typeof WatchedFolderSchema>;
+
+/** The id the one watched folder from before Pond watched several keeps. */
+export const LEGACY_WATCHED_FOLDER_ID = "watched-folder";
+
+/**
+ * Before Pond watched several folders it stored one `{ enabled, path, mode }`.
+ * A value without `folders` still in that shape becomes a list holding that folder.
+ */
+const autoImport = z
+  .object({
+    folders: z
+      .array(WatchedFolderSchema.nullable().catch(null))
+      .catch([])
+      .optional(),
+    enabled: z.boolean().catch(false),
+    path: z.string().catch(""),
+    mode: z.enum(["copy", "move"]).catch("copy"),
+  })
+  .transform(({ folders, enabled, path, mode }) => {
+    if (!folders) {
+      return {
+        folders: path
+          ? [{ id: LEGACY_WATCHED_FOLDER_ID, path, enabled, mode, label: null }]
+          : [],
+      };
+    }
+    const seen = new Set<string>();
+    return {
+      folders: folders.filter((folder): folder is WatchedFolder => {
+        if (!folder || seen.has(folder.id)) return false;
+        seen.add(folder.id);
+        return true;
+      }),
+    };
+  });
 
 const quickCapture = z.object({
   menuBarIcon: z.boolean().catch(true),
+  menuBarDotSize: z.enum(["small", "medium", "large"]).catch("medium"),
   launchAtLogin: z.boolean().catch(false),
 });
 
@@ -490,6 +550,7 @@ const agent = z.object({
   mcpRemember: z.boolean().catch(false),
   /** Circé: client names whose agent may write the person's context and rules, and correct them. Empty until the person names one. */
   mcpTrustedClients: z.array(z.string().trim().min(1).max(48)).catch([]),
+  mcpEdit: z.boolean().catch(false),
 });
 
 const ai = z.object({
@@ -559,6 +620,7 @@ const PrefsObject = z.object({
   trash: trash.catch(trash.parse({})),
   inbox: inbox.catch(inbox.parse({})),
   inboxDisplay: inboxDisplay.catch(inboxDisplay.parse({})),
+  canvas: canvas.catch(canvas.parse({})),
   window: WindowPrefsSchema.catch(WindowPrefsSchema.parse({})),
   system: system.catch(system.parse({})),
   quickCapture: quickCapture.catch(quickCapture.parse({})),
