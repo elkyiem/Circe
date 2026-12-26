@@ -189,7 +189,7 @@ starting another host. No dev or watch command belongs in E2E verification.
   Korean. `librarySync.*` and `pondSync.*` are host-only and stay pending.
   Not covered end to end: Split View, Filmstrip, Library sync against a real
   service, Touch ID, picking or replacing a watched folder in the browser
-  (`web-host-maintenance-cases.cjs` covers it on the CI host), Related search
+  (`web-host-maintenance-cases.cjs` covers it, only with `CI` set), Related search
   ranking, X article embeds and the iOS app.
 - Circé-only features run as shared scenarios (`e2e/circe-*-cases.cjs`).
   `search.archived-page-body-text` saves a page from a local server, waits for
@@ -338,8 +338,8 @@ After **each upstream sync**:
    scenario IDs; explicitly leave unsupported/unimplemented assertions `pending`
    and describe the limitation in the sync PR. Do not blanket-refresh the ledger
    to silence a failure. Remove entries only when the product operation was removed.
-5. Run `pnpm check`, rebuild both bundles, and run `pnpm e2e`. The Circé CI workflow
-   runs the extended browser suite on PRs and pushes to `web` and `dev`.
+5. Run `pnpm check`, rebuild both bundles, and run `pnpm e2e`. Nothing runs these on
+   GitHub, so the local run is the only one.
 
 ## Live suite
 

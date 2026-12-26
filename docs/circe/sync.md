@@ -76,8 +76,8 @@ fast-forward `dev`. Do not reset or force-push a branch to hide divergence.
 ## Automate the repetitive work
 
 The recommended next step is a bot-maintained sync PR targeting `web`. It would
-merge the latest `origin/main` into a dedicated sync branch, run the existing
-Circé check/build/browser workflow, and update the same PR when `main` advances.
+merge the latest `origin/main` into a dedicated sync branch, run `pnpm check`,
+the builds and `pnpm e2e`, and update the same PR when `main` advances.
 Conflicts and new browser capabilities still require review. After merging, the
 runtime owner rebuilds and activates the host separately.
 
