@@ -14,9 +14,8 @@ import {
 import type { LogoCrop } from "../../../shared/logo-crop";
 import type { QueryResult } from "../../../shared/query-contracts";
 import { createPondBundle } from "../../core/ensure-default-library";
-import { hasLibraryBackupManifest } from "../../core/library-backup";
+import { isLibraryBackup } from "../../core/library-backup";
 import { updateLibraryIdentity } from "../../core/library-identity";
-import { logoCropSource } from "../../core/library-logo";
 import { relocateLibrary } from "../../core/library-ops";
 import {
   listLibraryStatus,
@@ -52,6 +51,8 @@ import type { QueryHandlerMap } from "./params";
 const t = messages("dialogs");
 
 const PathParams = z.object({ path: StringParam });
+/** Caps the image sent to the renderer for cropping; the logo itself is only 256px. */
+const CROP_SOURCE_SIZE = 1024;
 
 const CropIconParams = z.object({
   src: z
@@ -71,6 +72,17 @@ function cropLogo(image: NativeImage, crop: LogoCrop): string {
     .crop({ x: rect.x, y: rect.y, width: rect.size, height: rect.size })
     .resize({ width: LOGO_SIZE, height: LOGO_SIZE, quality: "best" })
     .toDataURL();
+}
+
+function cropSource(image: NativeImage): NativeImage {
+  const { width, height } = image.getSize();
+  const scale = CROP_SOURCE_SIZE / Math.max(width, height);
+  if (scale >= 1) return image;
+  return image.resize({
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+    quality: "best",
+  });
 }
 
 async function pickLibraryImage() {
@@ -123,7 +135,11 @@ export const libraryLocationOpenQueries = {
   > {
     const result = await pickLibraryImage();
     if (!result.ok) return result;
-    return { ok: true as const, image: logoCropSource(result.image) };
+    const source = cropSource(result.image);
+    return {
+      ok: true as const,
+      image: { src: source.toDataURL(), ...source.getSize() },
+    };
   },
 
   "library.identity.cropIcon": query(
@@ -301,7 +317,7 @@ export const libraryLocationOpenQueries = {
       }
       try {
         readLibraryId(dest);
-        if (await hasLibraryBackupManifest(dest)) {
+        if (await isLibraryBackup(dest)) {
           throw new Error(
             "Use Restore Backup to open a copy of this snapshot.",
           );

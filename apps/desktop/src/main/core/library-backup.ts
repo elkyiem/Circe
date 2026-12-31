@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { forkLibraryId } from "../lib/library-id";
+import { refuseUnfinishedEdits } from "../circe/library-switch/restored-copy";
 import { isLibrarySidecar } from "../lib/library-sidecars";
 import { isPathInside, isSamePath } from "../lib/path-identity";
 
@@ -105,24 +105,7 @@ async function validateReferences(
   root: string,
   files: ReadonlyArray<BackupEntry>,
 ) {
-  /**
-   * Portable snapshots do not contain SQLite commit receipts. Replaying a copied
-   * journal against a fresh index could undo a successfully committed edit.
-   */
-  const journals = join(root, ".transactions");
-  const journalStat = await lstat(journals).catch((cause: unknown) => {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return null;
-    throw cause;
-  });
-  if (
-    journalStat &&
-    (!journalStat.isDirectory() || (await readdir(journals)).length > 0)
-  ) {
-    throw new Error(
-      "This Library has unfinished transaction recovery. Reopen the original Library to finish recovery before creating or restoring a backup.",
-    );
-  }
+  refuseUnfinishedEdits(root);
   const indexed = new Map(files.map((file) => [file.path, file]));
   if (!indexed.has("metadata.json")) {
     throw new Error(
@@ -164,21 +147,6 @@ async function validateReferences(
         );
       }
     }
-  }
-}
-
-/** Opening a live Library must not checksum its entire archive just to detect a snapshot. */
-export async function hasLibraryBackupManifest(
-  directory: string,
-): Promise<boolean> {
-  try {
-    await lstat(join(directory, MANIFEST));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
   }
 }
 
@@ -277,12 +245,10 @@ export async function createLibraryBackup(input: {
 export async function restoreLibraryBackup(input: {
   source: string;
   destination: string;
-  identity: "new" | "preserve";
 }) {
   await verifyLibraryBackup(input.source);
   const restored = await createLibraryBackup(input);
   await verifyLibraryBackup(input.source);
-  if (input.identity === "new") forkLibraryId(restored.path);
   await rm(join(restored.path, MANIFEST));
   return restored;
 }

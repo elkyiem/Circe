@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
-import { isPathInside } from "../lib/path-identity";
+import { isPathInside } from "../../lib/path-identity";
 
 /** The folder is the Library, inside it or around it, once links are followed. */
 export class LibraryOverlapError extends Error {

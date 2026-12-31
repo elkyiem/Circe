@@ -36,7 +36,6 @@ import { routineContext, routineTools } from "../fish/routine-tools";
 import { fishScopeFilter } from "../fish/scope";
 import { listFish } from "../fish/store";
 import { listFolders } from "../folders";
-import { libraryAccess } from "../library-access";
 import { chatMemoryForActiveLibrary } from "../memory/active-memory";
 import { inSecondWindowLibrary } from "../open-library";
 import { getPrefs } from "../prefs";
@@ -216,15 +215,6 @@ export async function stopLibraryMessages(
 export async function sendMessage(
   input: AssistantSend,
   deps: ChatDependencies = chatDependencies,
-  onEvent?: (event: AssistantEvent) => void,
-): Promise<AssistantSendResult> {
-  libraryAccess.assertNewWorkAllowed();
-  return libraryAccess.run(() => runMessage(input, deps, onEvent));
-}
-
-async function runMessage(
-  input: AssistantSend,
-  deps: ChatDependencies,
   onEvent?: (event: AssistantEvent) => void,
 ): Promise<AssistantSendResult> {
   const { chatId, requestId, content, provider } = input;

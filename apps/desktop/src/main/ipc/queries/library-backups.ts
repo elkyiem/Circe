@@ -5,6 +5,7 @@ import log from "electron-log/main.js";
 import { z } from "zod";
 import { messages } from "../../../shared/i18n";
 import type { QueryResult } from "../../../shared/query-contracts";
+import { forkLibraryId } from "../../circe/library-switch/restored-copy";
 import {
   createLibraryBackup,
   restoreLibraryBackup,
@@ -151,8 +152,8 @@ export const libraryBackupQueries = {
         const restored = await restoreLibraryBackup({
           source,
           destination: ensurePondSuffix(destination.filePath),
-          identity: "new",
         });
+        forkLibraryId(restored.path);
         await relocateLibrary(restored.path, "adopt");
         await reopenLibrary();
         return { ok: true as const, ...restored };

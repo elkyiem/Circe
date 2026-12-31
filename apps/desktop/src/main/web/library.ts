@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { WebLibraryRequestSchema } from "../../shared/web-library-contracts";
 import type { WebLibraryRequest } from "../../shared/web-library-contracts";
-import { changeOpenLibrary } from "../core/library-transition";
+import { changeOpenLibrary } from "../circe/library-switch/change-library";
 import { libraryBackupQueries } from "../ipc/queries/library-backups";
 import { libraryLocationMaintenanceQueries } from "../ipc/queries/library-location-maintenance";
 import { libraryLocationOpenQueries } from "../ipc/queries/library-location-open";

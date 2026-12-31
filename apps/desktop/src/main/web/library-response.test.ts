@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { libraryResponse } from "./library-response";
 
 it("drains the complete response body before changing the Library", async () => {
@@ -23,11 +23,9 @@ it("drains the complete response body before changing the Library", async () => 
   );
   let changed = false;
   const transition = libraryAccess.transition({
-    prepare: async () => {},
     operation: async () => {
       changed = true;
     },
-    keepClosed: () => false,
   });
   const bytes = response.text();
   await Promise.resolve();
@@ -56,11 +54,9 @@ it("releases the response lease when the consumer cancels or its request aborts"
     if (reason === "consumer") await response.body?.cancel();
     else controller.abort();
     await libraryAccess.transition({
-      prepare: async () => {},
       operation: async () => {
         expect(cancelled).toBe(true);
       },
-      keepClosed: () => false,
     });
   }
 });
@@ -79,8 +75,6 @@ it("propagates a source failure and releases its lease", async () => {
   );
   await expect(response.text()).rejects.toThrow("original disappeared");
   await libraryAccess.transition({
-    prepare: async () => {},
     operation: async () => {},
-    keepClosed: () => false,
   });
 });

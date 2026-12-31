@@ -20,7 +20,6 @@ import { appPath } from "../app-paths";
 import { besideLibraryRoots } from "../db";
 import { renameWithRetry } from "../lib/rename-retry";
 import { libraryId, libraryRoot } from "../paths";
-import { libraryAccess } from "./library-access";
 import { runLibraryTransfer } from "./library-transfers";
 import { inSecondWindowLibrary } from "./open-library";
 
@@ -283,25 +282,21 @@ export function runTransferJob<T>(
   operation: () => Promise<T>,
   retryId?: string,
 ) {
-  return libraryAccess.run(() =>
-    runLibraryTransfer(async () => {
-      if (
-        (await realpath(request.origin)) !== (await realpath(libraryRoot()))
-      ) {
-        throw new Error("The library changed before this transfer started.");
-      }
-      if (request.originLibraryId && request.originLibraryId !== libraryId()) {
-        throw new Error(
-          "This transfer belongs to another Library. Start a new transfer.",
-        );
-      }
-      return transferJobStore().run(
-        { ...request, originLibraryId: request.originLibraryId ?? libraryId() },
-        operation,
-        retryId,
+  return runLibraryTransfer(async () => {
+    if ((await realpath(request.origin)) !== (await realpath(libraryRoot()))) {
+      throw new Error("The library changed before this transfer started.");
+    }
+    if (request.originLibraryId && request.originLibraryId !== libraryId()) {
+      throw new Error(
+        "This transfer belongs to another Library. Start a new transfer.",
       );
-    }),
-  );
+    }
+    return transferJobStore().run(
+      { ...request, originLibraryId: request.originLibraryId ?? libraryId() },
+      operation,
+      retryId,
+    );
+  });
 }
 function activeContext() {
   const current = scope.getStore();

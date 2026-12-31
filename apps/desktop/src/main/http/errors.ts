@@ -3,7 +3,6 @@ import log from "electron-log/main.js";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import { LibraryTransitionError } from "../core/library-access";
 import { PondError } from "../lib/pond-error";
 
 const STATUS = {
@@ -46,9 +45,6 @@ function isZodError(error: Error): error is z.ZodError {
 }
 
 export function handleApiError(error: Error, c: Context): Response {
-  if (error instanceof LibraryTransitionError) {
-    return apiError(c, "library_unavailable", error.message);
-  }
   if (error instanceof PondError) {
     return apiError(c, error.code, error.message);
   }

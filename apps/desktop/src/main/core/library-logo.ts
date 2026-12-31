@@ -6,7 +6,7 @@ import type { LogoSource } from "../../shared/logo-crop";
 const CROP_SOURCE_SIZE = 1024;
 
 /** Downscales a picked image to the size the logo crop editor measures in. */
-export function logoCropSource(image: NativeImage): LogoSource {
+function logoCropSource(image: NativeImage): LogoSource {
   const { width, height } = image.getSize();
   const scale = CROP_SOURCE_SIZE / Math.max(width, height);
   const source =

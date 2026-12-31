@@ -1,4 +1,4 @@
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 
 /** Abort only needs the pending read unblocked; settlement follows either way. */
 function ignoreAbortCancelFailure(): void {}

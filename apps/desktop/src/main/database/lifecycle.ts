@@ -6,7 +6,6 @@ import { syncDeletedSources } from "../core/deleted-sources-bundle";
 import { dismissalsFile, readDismissals } from "../core/duplicates/dismissals";
 import { withFileLock } from "../core/file-lock";
 import { backfillFontActivationIndex } from "../core/font-activation";
-import { libraryAccess } from "../core/library-access";
 import { holderFile, holdLibrary, writeLockFile } from "../core/library-holder";
 import type { LibraryHold, LibraryHost } from "../core/library-holder";
 import { hydrateOrganizationBundle } from "../core/organization-bundle";
@@ -66,7 +65,6 @@ export async function getDb(): Promise<Db> {
 
 /** The index of the Library this process shows, opened first if need be. */
 function shownDb(): Promise<Db> {
-  libraryAccess.assertDatabaseAvailable();
   if (primary) return Promise.resolve(primary.db);
   if (pondDbInflight) return pondDbInflight;
 
@@ -704,11 +702,6 @@ export async function closeLibraryBeside(
   );
   /** A lock nobody lets go of must not keep the Library open for good. */
   if (!closed.locked && openLibraries.get(libraryId) === entry) close(entry);
-}
-
-/** Settle an opener before paths can change; rejected background opens are already fenced. */
-export async function drainDb(): Promise<void> {
-  await pondDbInflight?.catch(() => {});
 }
 
 function ensureLibraryMetadata(): void {

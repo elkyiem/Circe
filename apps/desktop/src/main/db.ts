@@ -3,7 +3,6 @@ export {
   besideLibrary,
   besideLibraryRoots,
   closeDb,
-  drainDb,
   getDb,
   getGlobalDb,
   openLibrary,

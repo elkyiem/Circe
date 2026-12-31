@@ -3,7 +3,7 @@ import type {
   BrowserConnectionsRequestSchema,
   PairBrowserSchema,
 } from "../../shared/web-connections-contracts";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import type { createWebSessions } from "./auth";
 import { createBrowserPairing } from "./pairing";
 

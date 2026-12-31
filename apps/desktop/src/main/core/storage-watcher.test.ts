@@ -37,7 +37,7 @@ function nativeSqliteAvailable(): boolean {
 
 /** What the app does to the guard when the user opens another Library. */
 async function switchTo(root: string): Promise<void> {
-  void stopStorageWatcher();
+  stopStorageWatcher();
   writeLibraryPointer(root);
   invalidatePaths();
   invalidatePrefs();
@@ -76,7 +76,7 @@ describe.skipIf(!nativeSqliteAvailable())("the storage guard", () => {
   });
 
   afterEach(() => {
-    void stopStorageWatcher();
+    stopStorageWatcher();
     rmSync(join(app.getPath("userData"), "library-location.json"), {
       force: true,
     });
@@ -129,7 +129,7 @@ describe.skipIf(!nativeSqliteAvailable())("the storage guard", () => {
     /** The guard is now measuring this Library. Its answer is the snapshot's. */
     const running = getStorageSnapshot();
 
-    void stopStorageWatcher();
+    stopStorageWatcher();
     await running;
     await nextTurn();
 

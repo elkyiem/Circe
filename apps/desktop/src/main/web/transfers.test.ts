@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import JSZip from "jszip";
 import { afterEach, expect, it } from "vitest";
 import type { TransferRequest } from "../../shared/transfer-contracts";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { runLibraryTransfer } from "../core/library-transfers";
 import { createTransferJobStore } from "../core/transfer-jobs";
 import { createTransferRetry } from "../core/transfer-retry";

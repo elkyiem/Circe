@@ -316,11 +316,18 @@ clients never receive model/provider credentials or supply host file paths.
 
 ### Library request lifetime and Canvas writes
 
-`main/core/library-access.ts` leases the actual asynchronous lifetime of native,
-HTTP, chat, routine and conversion work. Location changes close admission, stop
-background owners and drain readers before sealing database/path access. Transition
-callers leave their own request lease so they cannot wait on themselves. The web
-launcher retains its address while replacing an Electron child after a prepared
+Pond keeps every call in the Library it started in: it finishes there or fails on
+the closed index, and never reaches the Library that opens next. Its own change of
+Library stops watching, transfers, the queue and edits first. Chat, routines,
+conversions, repairs, the storage guard and the Local API rely on that alone.
+
+Pond knows nothing of browsers, so `main/circe/library-switch/library-access.ts` counts
+their requests. A change of Library waits up to 15 seconds for the running ones,
+answers new ones with 503 meanwhile, and holds back events for open tabs until the
+Library is ready. `change-library.ts` puts that around each change, through one line in
+`library-location-guard.ts` and `web/library.ts`, and restarts the enrichment owner.
+
+The web launcher retains its address while replacing an Electron child after a prepared
 Library relaunch. It sets `CIRCE_WEB_SUPERVISED=1` so the child requests replacement
 with exit code 75. A standalone host, including the Dock app, schedules its own
 Electron relaunch after the same shutdown preparation. A new process restores valid
@@ -334,12 +341,9 @@ shortcuts feed the existing surface Undo owner, preserving text-field and Canvas
 history. Host-history commands are queued with their acknowledged revision;
 out-of-order responses cannot lower it.
 
-Repair jobs retain an independent lease through their final recoverable unit,
-including work after the initiating IPC or HTTP request returns. Location changes
-cancel and drain the repair owner; quit also closes its admission. Cancellation
-remains running until in-flight writes settle. Retained job IDs are scoped to the
-Library ID and root. Preview/apply/cancel control requests do not hold the mutation
-queue while the repair performs its own commits.
+`main/circe/watched-folders/` wraps Pond's folder worker and edits: links are followed
+before a folder is watched and before each scan, a folder another one replaced is
+skipped, and an edit whose folders can't be watched is taken back.
 
 The browser's host-folder chooser exchanges short-lived, session-, Library- and
 purpose-bound handles. Display paths do not authorize operations. Main rechecks

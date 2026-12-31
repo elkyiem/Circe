@@ -172,7 +172,7 @@ export async function startWebHost() {
     libraryId,
     read: async () => (await getPrefs()).autoImport.folders,
     watch: async (path, id) =>
-      (await import("../core/auto-import")).watchFolder(path, id),
+      (await import("../circe/watched-folders/watch")).watchFolder(path, id),
     edit: async (change) =>
       (await import("../core/auto-import")).editWatchedFolders(change),
   });

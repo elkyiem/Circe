@@ -6,7 +6,6 @@ import { LEGACY_WATCHED_FOLDER_ID } from "@pond/schema/db";
 import type { WatchedFolder } from "@pond/schema/db";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAutoImport } from "./auto-import-runtime";
-import type { AutoImportHost } from "./auto-import-runtime";
 import { RemoteFolderError } from "./remote-folders/types";
 import {
   addRemoteFolder,
@@ -356,58 +355,6 @@ it("watches once when started twice at the same moment", async () => {
   expect(vi.getTimerCount()).toBe(1);
   await autoImport.stop();
   expect(vi.getTimerCount()).toBe(0);
-});
-
-/** Circé: links are followed to the folder on disk before each scan. */
-function locatedAutoImport(locate: AutoImportHost["locate"]) {
-  return createAutoImport({
-    libraryRoot: () => join(root, "library"),
-    readFolders: async () => folders,
-    async writeFolders(next) {
-      folders = next;
-    },
-    async ingest({ path }) {
-      imported.push(await readFile(path, "utf8"));
-      return { ok: true, id: `save-${imported.length}` };
-    },
-    async trash() {},
-    async imported() {},
-    locate,
-  });
-}
-
-it("stops importing from a watched folder that another folder replaced", async () => {
-  const inspiration = await folderWith("Inspiration", "moodboard.txt", "mood");
-  let ino = 1;
-  let scans = 0;
-  const located = locatedAutoImport(async () => {
-    scans += 1;
-    return { dev: 1, ino };
-  });
-  try {
-    await located.edit((current) => addWatchedFolder(current, inspiration));
-    ino = 2;
-    const replaced = scans;
-    await vi.waitFor(() => expect(scans).toBeGreaterThan(replaced + 2), {
-      timeout: 6000,
-    });
-    expect(imported).toEqual([]);
-  } finally {
-    await located.close();
-  }
-});
-
-it("never watches again once it is closed", async () => {
-  const inspiration = await folderWith("Inspiration", "moodboard.txt", "mood");
-  let scans = 0;
-  const located = locatedAutoImport(async () => {
-    scans += 1;
-    return { dev: 1, ino: 1 };
-  });
-  await located.close();
-  await located.edit((current) => addWatchedFolder(current, inspiration));
-  await located.start();
-  expect(scans).toBe(0);
 });
 
 it("imports an album added from a link beside a folder on disk", async () => {

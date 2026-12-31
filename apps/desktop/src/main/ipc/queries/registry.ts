@@ -11,7 +11,6 @@ import {
   registerPondOperations,
 } from "../../core/agent/operations";
 import { combineImagesWindowOwnsSender } from "../../core/combine-images-window";
-import { libraryAccess } from "../../core/library-access";
 import { currentLibraryId } from "../../core/prefs-scope";
 import { labelWork } from "../../lib/main-thread-work";
 import { agentControlOperations } from "../agent-controls";
@@ -156,8 +155,8 @@ export async function runQuery(
   if (!handler) throw new Error(`unknown query: ${name}`);
   const startedAt = performance.now();
   try {
-    return await libraryAccess.run(async () =>
-      labelWork(`query:${parsedName.data}`, () => handler(raw, event)),
+    return await labelWork(`query:${parsedName.data}`, () =>
+      handler(raw, event),
     );
   } catch (error) {
     log.error("[pond ipc] query failed", name, error);
