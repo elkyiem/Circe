@@ -7,7 +7,7 @@ import {
 } from "../../shared/web-canvas-contracts";
 import type { WebCanvasRenderInput } from "../../shared/web-canvas-contracts";
 import { getPrefs } from "../core/prefs";
-import { safeHandle } from "../ipc/helpers";
+import { libraryHandle, safeHandle } from "../ipc/helpers";
 import { savesQueries } from "../ipc/queries/saves";
 import { resolveMainOut, resolvePreload } from "../lib/resolve-preload";
 import { libraryId } from "../paths";
@@ -50,48 +50,53 @@ function register() {
     if ("image" in result) job.complete(result.image);
     else job.fail(new Error(result.error));
   });
-  safeHandle(CANVAS_RENDER_IPC.query, async (event, name: string, params) => {
-    const job = jobFor(event.sender.id);
-    if (name === "settings.getPrefs")
-      return {
-        ...(await getPrefs()),
-        preferences: job.input.preferences,
-        viewer: job.input.viewer,
-      };
-    if (name === "saves.getMany") {
-      const { ids } = z
-        .object({ ids: z.array(z.string()).max(5000) })
-        .parse(params);
-      const allowed = new Set(
-        job.input.canvas.items.flatMap((item) =>
-          item.kind === "save" ? [item.saveId] : [],
-        ),
-      );
-      if (ids.some((id) => !allowed.has(id)))
-        throw new Error("This Save is outside the Canvas snapshot.");
-      return savesQueries[name]({ ids });
-    }
-    if (name === "canvases.capture") {
-      const rect = z
-        .strictObject({
-          x: z.number().min(0),
-          y: z.number().min(0),
-          width: z.number().positive().max(1280),
-          height: z.number().positive().max(900),
-        })
-        .parse(params);
-      if (rect.x + rect.width > 1280 || rect.y + rect.height > 900)
-        throw new Error("The capture rectangle is outside the render window.");
-      const image = await job.window.webContents.capturePage({
-        x: Math.round(rect.x),
-        y: Math.round(rect.y),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      });
-      return Uint8Array.from(image.toPNG());
-    }
-    throw new Error("This operation is unavailable in the Canvas renderer.");
-  });
+  libraryHandle(
+    CANVAS_RENDER_IPC.query,
+    async (event, name: string, params) => {
+      const job = jobFor(event.sender.id);
+      if (name === "settings.getPrefs")
+        return {
+          ...(await getPrefs()),
+          preferences: job.input.preferences,
+          viewer: job.input.viewer,
+        };
+      if (name === "saves.getMany") {
+        const { ids } = z
+          .object({ ids: z.array(z.string()).max(5000) })
+          .parse(params);
+        const allowed = new Set(
+          job.input.canvas.items.flatMap((item) =>
+            item.kind === "save" ? [item.saveId] : [],
+          ),
+        );
+        if (ids.some((id) => !allowed.has(id)))
+          throw new Error("This Save is outside the Canvas snapshot.");
+        return savesQueries[name]({ ids });
+      }
+      if (name === "canvases.capture") {
+        const rect = z
+          .strictObject({
+            x: z.number().min(0),
+            y: z.number().min(0),
+            width: z.number().positive().max(1280),
+            height: z.number().positive().max(900),
+          })
+          .parse(params);
+        if (rect.x + rect.width > 1280 || rect.y + rect.height > 900)
+          throw new Error(
+            "The capture rectangle is outside the render window.",
+          );
+        const image = await job.window.webContents.capturePage({
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+        return Uint8Array.from(image.toPNG());
+      }
+      throw new Error("This operation is unavailable in the Canvas renderer.");
+    },
+  );
 }
 
 /** A dedicated trusted window renders only the validated snapshot, never the visible owner window. */
