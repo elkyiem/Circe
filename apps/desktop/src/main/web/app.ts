@@ -58,6 +58,8 @@ const Login = BrowserLoginOptionsSchema.extend({
 }).strict();
 
 export interface WebHost {
+  /** Runs a request in the Library browsers show. The event stream stays outside: it outlives a Library. */
+  inLibrary?: <T>(run: () => Promise<T>) => Promise<T>;
   connections?: ReturnType<typeof createWebConnections>;
   replay?: (
     input: ReturnType<typeof WebReplayRequestSchema.parse>,
@@ -158,6 +160,7 @@ function isZodError(error: Error): error is z.ZodError {
 }
 
 export function createWebApp(host: WebHost) {
+  const inLibrary = host.inLibrary ?? (<T>(run: () => Promise<T>) => run());
   const app = new Hono<WebAppEnv>();
   const instance = randomUUID();
   app.use("*", async (c, next) => {
@@ -192,7 +195,7 @@ export function createWebApp(host: WebHost) {
       return;
     }
     try {
-      await libraryAccess.run(next);
+      await libraryAccess.run(() => inLibrary(next));
     } catch (error) {
       if (error instanceof LibraryTransitionError)
         return c.json({ error: error.message }, 503);

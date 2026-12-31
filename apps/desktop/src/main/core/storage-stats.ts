@@ -3,10 +3,10 @@ import { readdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import log from "electron-log/main.js";
 import pLimit from "p-limit";
+import { visitedLibrary } from "../database/guest";
 import { isLibrarySidecar } from "../lib/library-sidecars";
 import { createMemoCache } from "../lib/memo-cache";
-import { resolvePaths } from "../paths";
-import { libraryAccess } from "./library-access";
+import { libraryRoot, savesRoot, thumbnailCacheRoot } from "../paths";
 
 interface LibraryBreakdown {
   items: number;
@@ -45,14 +45,13 @@ const KNOWN_BUCKETS: ReadonlyArray<{
 
 const CACHE_TTL_MS = 30_000;
 
-let snapshotCache: {
-  key: string;
-  value: ReturnType<typeof createMemoCache<StorageSnapshot>>;
-} | null = null;
+const snapshotCache = createMemoCache<StorageSnapshot>(computeSnapshot, {
+  ttlMs: CACHE_TTL_MS,
+});
 
 /** Clearing a cache changes the totals at once, so the next snapshot must not reuse the last one. */
 export function invalidateStorageSnapshot(): void {
-  snapshotCache?.value.invalidate();
+  snapshotCache.invalidate();
 }
 
 export function measureDirectory(dir: string): Promise<number> {
@@ -60,34 +59,15 @@ export function measureDirectory(dir: string): Promise<number> {
 }
 
 export async function getStorageSnapshot(): Promise<StorageSnapshot> {
-  return libraryAccess.run(async () => {
-    const paths = resolvePaths();
-    const key = JSON.stringify([
-      paths.libraryRoot,
-      paths.indexDb,
-      paths.thumbnailCache,
-    ]);
-    if (snapshotCache?.key !== key) {
-      snapshotCache = {
-        key,
-        value: createMemoCache(() => computeSnapshot(paths), {
-          ttlMs: CACHE_TTL_MS,
-        }),
-      };
-    }
-    return snapshotCache.value.get();
-  });
+  /** The cache holds the first window's Library, so another Library is measured afresh. */
+  if (visitedLibrary()) return computeSnapshot();
+  return snapshotCache.get();
 }
 
-type StoragePaths = Pick<
-  ReturnType<typeof resolvePaths>,
-  "libraryRoot" | "savesDir" | "thumbnailCache" | "indexDb"
->;
-
-async function computeSnapshot(paths: StoragePaths): Promise<StorageSnapshot> {
-  const root = paths.libraryRoot;
+async function computeSnapshot(): Promise<StorageSnapshot> {
+  const root = libraryRoot();
   const [breakdown, device] = await Promise.all([
-    computeLibraryBreakdown(paths),
+    computeLibraryBreakdown(),
     getDeviceDiskInfo(root),
   ]);
   return {
@@ -111,11 +91,9 @@ async function computeSnapshot(paths: StoragePaths): Promise<StorageSnapshot> {
   };
 }
 
-async function computeLibraryBreakdown(
-  paths: StoragePaths,
-): Promise<LibraryBreakdown> {
-  const root = paths.libraryRoot;
-  const itemsAbs = paths.savesDir;
+async function computeLibraryBreakdown(): Promise<LibraryBreakdown> {
+  const root = libraryRoot();
+  const itemsAbs = savesRoot();
   const buckets: Omit<LibraryBreakdown, "total"> = {
     items: 0,
     videoCache: 0,
@@ -147,8 +125,8 @@ async function computeLibraryBreakdown(
     !entries.some((e) => e.abs === itemsAbs) && itemsAbs.startsWith(root)
       ? sumDirSizes(itemsAbs)
       : 0,
-    sumDirSizes(paths.thumbnailCache),
-    indexDbSize(paths.indexDb),
+    sumDirSizes(thumbnailCacheRoot()),
+    indexDbSize(),
   ]);
   entries.forEach((entry, index) => {
     const known = KNOWN_BUCKETS.find((k) => k.dir === entry.name);
@@ -184,8 +162,9 @@ async function getDeviceDiskInfo(path: string): Promise<DeviceDiskInfo> {
   }
 }
 
-async function indexDbSize(dbPath: string): Promise<number> {
+async function indexDbSize(): Promise<number> {
   try {
+    const dbPath = (await import("../paths")).resolvePaths().indexDb;
     const sizes = await Promise.all(
       [dbPath, `${dbPath}-wal`, `${dbPath}-shm`].map(safeFileSize),
     );

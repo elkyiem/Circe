@@ -38,7 +38,13 @@ let library = "test";
 const ports = nativeOperations(
   async () => ({
     ...DEFAULT_PREFS,
-    agent: { ...DEFAULT_PREFS.agent, mcpEdit: true },
+    agent: {
+      ...DEFAULT_PREFS.agent,
+      mcpAccess: {
+        defaults: { ...DEFAULT_PREFS.agent.mcpAccess.defaults, edit: true },
+        libraries: {},
+      },
+    },
   }),
   async () => [],
 );
@@ -163,7 +169,11 @@ describe.skipIf(!nativeAvailable())("agent link intake", () => {
       expect(await add(intent, [url])).toMatchObject({
         results: [{ id, outcome: "existing", status: "complete" }],
       });
-      expect(row()).toMatchObject({ notes: "My note", tags: ["Blue"] });
+      /** Rules run on a timer, so on a slow machine they may have added their own tag by now. */
+      expect(row()).toMatchObject({
+        notes: "My note",
+        tags: expect.arrayContaining(["Blue"]),
+      });
       await executeBatch([
         {
           kind: "trash",
@@ -290,11 +300,21 @@ describe.skipIf(!nativeAvailable())("agent link intake", () => {
           .filter((row) => urls.includes(row.url));
       const client = nativeOperations(
         async () => {
-          const agent = { ...DEFAULT_PREFS.agent, mcpEdit: true };
+          const agent = {
+            ...DEFAULT_PREFS.agent,
+            mcpAccess: {
+              defaults: {
+                ...DEFAULT_PREFS.agent.mcpAccess.defaults,
+                edit: true,
+              },
+              libraries: {},
+            },
+          };
           if (saved().length) {
             if (change === "library") library = "other";
-            else if (change === "mcpSearch") agent.mcpSearch = false;
-            else agent.mcpEdit = false;
+            else if (change === "mcpSearch")
+              agent.mcpAccess.defaults.search = false;
+            else agent.mcpAccess.defaults.edit = false;
           }
           return { ...DEFAULT_PREFS, agent };
         },

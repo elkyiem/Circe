@@ -1,3 +1,4 @@
+import { TEXT_SIZE_PRESETS } from "@pond/schema/db";
 import {
   AppearanceRow,
   customColorsVisible,
@@ -155,6 +156,29 @@ export const appearanceSection = defineCustomSection({
     group.prefs("preferences", {
       title: "Font",
       items: [
+        {
+          control: "select",
+          key: "textSize",
+          prefsKey: "window",
+          title: "Text Size",
+          description: "Scales interface text, icons, and rows together.",
+          keywords: [
+            "font",
+            "type",
+            "text",
+            "size",
+            "zoom",
+            "readability",
+            "accessibility",
+          ],
+          align: "end",
+          popupWidth: "fit",
+          hideIndicators: true,
+          options: TEXT_SIZE_PRESETS.map((size) => ({
+            value: size,
+            label: `${size}\u00A0px`,
+          })),
+        },
         {
           control: "range",
           key: "fontRoundness",

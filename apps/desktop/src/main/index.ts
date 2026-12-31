@@ -13,7 +13,8 @@ import { registerCombineImagesWindowIpc } from "./core/combine-images-window";
 import { ensureDefaultLibrary } from "./core/ensure-default-library";
 import { startMachinePace } from "./core/machine-pace";
 import { getPrefs, subscribePrefs } from "./core/prefs";
-import { getDb } from "./db";
+import { tellWindowsOfPrefs } from "./core/prefs-windows";
+import { openLibrary, setLibraryHost } from "./db";
 import {
   deepLinkArg,
   handleDeepLink,
@@ -31,7 +32,7 @@ import { syncInterfaceLocale } from "./interface-locale";
 import { registerIpc } from "./ipc";
 import { loadQueryRegistry } from "./ipc/queries";
 import { ensureIngestToken } from "./keychain";
-import { broadcast } from "./lib/broadcast";
+import { broadcastEverywhere } from "./lib/broadcast";
 import { applyChromiumMemoryLimits } from "./lib/chromium-memory";
 import { armExitWatchdog } from "./lib/exit-watchdog";
 import { LibraryMetadataError } from "./lib/library-id";
@@ -58,7 +59,7 @@ import { flushOpenFiles, queueOpenFile } from "./open-files";
 import { resolvePaths } from "./paths";
 import type { PondPaths } from "./paths";
 import { registerProtocol, registerScheme } from "./protocol";
-import { applySavedProxy, proxySessions } from "./proxy";
+import { applySavedProxyToSessions, proxySessions } from "./proxy";
 import { parseServerArgs } from "./server-mode";
 import { configureSessionDefaults } from "./session-config";
 import {
@@ -75,13 +76,14 @@ import { queueTrayRefresh } from "./tray";
 import { setUpdateInstallPreparation } from "./update-restart";
 import {
   beginQuit,
+  commandWindow,
   createWindow,
-  focusedOrMain,
   getMainWindow,
   handleActivate,
   hasTray,
   initTray,
   isCloseToTrayEnabled,
+  openCommandWindow,
   openLibraryWindow,
   setCloseToTray,
 } from "./window";
@@ -155,6 +157,8 @@ if (wantsMcp) {
   app.setPath("sessionData", sessionData.path);
   process.once("exit", sessionData.remove);
 }
+/** An MCP server only visits the Library; the window and the server keep it. */
+if (!wantsMcp) setLibraryHost(serverMode ? "server" : "app");
 if (wantsMcp || serverMode) {
   app.disableHardwareAcceleration();
   app.dock?.hide();
@@ -350,21 +354,17 @@ void app
       const { registerAutoUpdater } = await import("./updater");
       registerAutoUpdater();
     }
-    subscribePrefs((prefs) => broadcast(IPC.prefsChanged, prefs));
+    subscribePrefs(tellWindowsOfPrefs);
     syncHardwareAcceleration({
       userData: app.getPath("userData"),
       getPrefs,
       subscribePrefs,
     });
-    void applySavedProxy({
-      getPrefs,
-      setProxy: (config) => {
-        proxySessions.track(session.defaultSession);
-        return proxySessions.apply(config);
+    void applySavedProxyToSessions(getPrefs, session.defaultSession).catch(
+      (cause: unknown) => {
+        log.warn("[pond] couldn't apply the saved proxy", cause);
       },
-    }).catch((cause: unknown) => {
-      log.warn("[pond] couldn't apply the saved proxy", cause);
-    });
+    );
     registerCombineImagesWindowIpc();
     const menuPrefs = await getPrefs();
     syncInterfaceLocale({
@@ -374,13 +374,20 @@ void app
       onChange: (locale) => {
         rebuildAppMenu();
         queueTrayRefresh();
-        broadcast(IPC.interfaceLocaleChanged, locale);
+        broadcastEverywhere(IPC.interfaceLocaleChanged, locale);
       },
     });
     installAppMenu({
       shortcuts: menuPrefs.shortcuts,
-      focusedOrMain,
-      openLibraryWindow,
+      focusedOrMain: commandWindow,
+      openLibraryInNewWindow: () => {
+        void import("./library-windows")
+          .then(({ pickLibraryForNewWindow }) => pickLibraryForNewWindow())
+          .catch((cause: unknown) =>
+            log.warn("[pond] opening a Library window failed", cause),
+          );
+      },
+      openLibraryWindow: openCommandWindow,
     });
 
     ipcMain.on(IPC.menuRecents, (_event, entries: Array<RecentMenuEntry>) => {
@@ -413,7 +420,7 @@ void app
         /** The renderer starts in its own process meanwhile, so the handlers it calls load in parallel with it. */
         setImmediate(loadWindowHandlers);
         win.once("ready-to-show", () => {
-          getDb().catch((cause: unknown) => {
+          openLibrary().catch((cause: unknown) => {
             log.warn("[pond] early index open failed; retrying", cause);
           });
         });
@@ -433,7 +440,7 @@ void app
 
     const [tokenResult, dbResult] = await Promise.allSettled([
       ensureIngestToken(),
-      getDb(),
+      openLibrary(),
     ]);
     if (tokenResult.status === "rejected") {
       log.error("[pond] ingest token init failed", tokenResult.reason);
@@ -442,6 +449,12 @@ void app
       log.error("[pond] db init failed", dbResult.reason);
     } else {
       markSaveLinksReady();
+      /** After the first window and its Library are up, so nothing here can hold them back. */
+      void import("./library-windows")
+        .then(({ restoreLibraryWindows }) => restoreLibraryWindows())
+        .catch((cause: unknown) =>
+          log.warn("[pond] reopening the Library windows failed", cause),
+        );
     }
 
     void loadServices()

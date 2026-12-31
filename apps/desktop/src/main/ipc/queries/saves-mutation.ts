@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { isManualSensitiveDecision } from "@pond/schema/content-safety";
 import { saves } from "@pond/schema/db";
+import type { Save } from "@pond/schema/db";
 import { EXTERNAL_SOURCE_IDS } from "@pond/schema/sources";
 import type { Transaction } from "@pond/schema/tx";
 import { classifyLibraryFile } from "@shared/file-format";
@@ -21,8 +22,8 @@ import { DUPLICATE_RELATIONS } from "../../../shared/duplicate-contracts";
 import type { QueryResult } from "../../../shared/query-contracts";
 import type { OkFailure } from "../../../shared/query-contracts-shared";
 import {
-  embeddingInputFingerprint,
-  readEmbeddingInputSave,
+  clearTextEmbeddings,
+  recordTextEmbedding,
 } from "../../core/embedding-input";
 import { executeBatch, withMutationScope } from "../../core/executor";
 import { extractImageMetadata } from "../../core/image-metadata";
@@ -56,7 +57,7 @@ import {
 import type { QueryHandlerMap } from "./params";
 
 async function analyzeSaveMetadata(
-  row: typeof saves.$inferSelect,
+  row: Pick<Save, "id" | "files" | "metadataVersion">,
   force: boolean,
 ): Promise<boolean> {
   const file = row.files.find((entry) => {
@@ -197,44 +198,35 @@ export const savesMutationQueries = {
         .catch(null),
       embeddingModel: NullableStringParam,
       embeddingInput: NullableStringParam,
+      content: NullableStringParam,
     }),
     async (params): Promise<QueryResult<"saves.setEmbedding">> => {
       if (!params.id) return SAVE_NOT_FOUND;
-      const db = await getDb();
-      const current = readEmbeddingInputSave(db, params.id);
-      /** Text that changed while the vector was built leaves no input recorded, so the Save is embedded again. */
-      const embeddingInput =
-        current &&
-        params.embeddingModel !== null &&
-        params.embeddingInput === embeddingInputFingerprint(current)
-          ? params.embeddingInput
-          : null;
-      /** A vector built before a Note was locked came from its words; one built since matches what the row holds now. */
-      if (
-        params.embedding !== null &&
-        embeddingInput === null &&
-        (await (
-          await import("../../core/note-lock/locked-notes")
-        ).isLockedNoteId(params.id))
-      ) {
-        return { ok: true, embeddingInput };
-      }
-      await db
-        .update(saves)
-        .set({
-          embedding: params.embedding,
-          embeddingModel: params.embeddingModel,
-          embeddingInput,
-        })
-        .where(eq(saves.id, params.id));
-      syncVec(
-        db.$raw,
-        "text",
-        params.id,
-        parseJsonVector(params.embedding),
-        params.embeddingModel,
+      const { embeddingInput } = await recordTextEmbedding(
+        await getDb(),
+        params,
       );
       return { ok: true, embeddingInput };
+    },
+  ),
+
+  /** Where the main process builds the vectors, a window asks it to build them again. */
+  "saves.rebuildTextEmbeddings": query(
+    z.object({ ids: z.array(z.string()).optional().catch(undefined) }),
+    async (params): Promise<QueryResult<"saves.rebuildTextEmbeddings">> => {
+      const db = await getDb();
+      const cleared = clearTextEmbeddings(db.$raw, params.ids);
+      /** The Library's copies go too, or the worker would take the same vectors straight back. */
+      const { removeLibraryTextVector, vectorSlot } =
+        await import("../../core/text-embedding/library-vector");
+      for (const id of cleared) {
+        const slot = vectorSlot(db, id);
+        if (slot) await removeLibraryTextVector(slot);
+      }
+      const { restartTextEmbeddingPass } =
+        await import("../../core/text-embedding/text-embedding-service");
+      restartTextEmbeddingPass();
+      return { ok: true, cleared: cleared.length };
     },
   ),
 
@@ -295,7 +287,17 @@ export const savesMutationQueries = {
 
   async "saves.backfillColors"() {
     const db = await getDb();
-    const rows = await db.select().from(saves);
+    const rows = await db
+      .select({
+        id: saves.id,
+        files: saves.files,
+        coverIndex: saves.coverIndex,
+        mediaType: saves.mediaType,
+        dominantColors: saves.dominantColors,
+        blurhash: saves.blurhash,
+        phash: saves.phash,
+      })
+      .from(saves);
     const { analyzeSaveColors } = await import("../../core/save-colors");
     let updated = 0;
     for (const row of rows) if (await analyzeSaveColors(row, false)) updated++;
@@ -304,7 +306,13 @@ export const savesMutationQueries = {
 
   async "saves.backfillMetadata"() {
     const db = await getDb();
-    const rows = await db.select().from(saves);
+    const rows = await db
+      .select({
+        id: saves.id,
+        files: saves.files,
+        metadataVersion: saves.metadataVersion,
+      })
+      .from(saves);
     let updated = 0;
     for (const row of rows)
       if (await analyzeSaveMetadata(row, false)) updated++;

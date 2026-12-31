@@ -19,14 +19,22 @@ import { updateLibraryIdentity } from "../../core/library-identity";
 import { logoCropSource } from "../../core/library-logo";
 import { relocateLibrary } from "../../core/library-ops";
 import {
+  listLibraryStatus,
+  readClosedLibraryStatus,
+  readOpenLibraryStatus,
+} from "../../core/open-library-status";
+import { getPrefs } from "../../core/prefs";
+import {
   listRecentLibraries,
   removeRecentLibrary,
   setRecentLibraryIcon,
 } from "../../core/recent-libraries";
 import { LibraryMetadataError, readLibraryId } from "../../lib/library-id";
 import { readLibraryPointer } from "../../lib/library-pointer";
-import { isSamePath } from "../../lib/path-identity";
-import { libraryRoot as libraryRootDir } from "../../paths";
+import { isSamePath, normalizeLibraryPath } from "../../lib/path-identity";
+import { besideLibraryOfWindow } from "../../lib/window-libraries";
+import { libraryWindows, openLibraryInNewWindow } from "../../library-windows";
+import { libraryRoot as libraryRootDir, resolvePaths } from "../../paths";
 import { recentLibrariesFile } from "./library-location-paths";
 import {
   announceLibraryOpening,
@@ -97,6 +105,19 @@ export const libraryLocationOpenQueries = {
     return listRecentLibraries(recentLibrariesFile(), libraryRootDir());
   },
 
+  async "library.status"(): Promise<QueryResult<"library.status">> {
+    const { indexesDir } = resolvePaths();
+    return listLibraryStatus(
+      await listRecentLibraries(recentLibrariesFile(), libraryRootDir()),
+      {
+        fetches: async () => (await getPrefs()).system.fetchOnThisDevice,
+        open: () => readOpenLibraryStatus(),
+        closed: (root, fetches) =>
+          readClosedLibraryStatus(root, indexesDir, fetches),
+      },
+    );
+  },
+
   async "library.identity.pickIcon"(): Promise<
     QueryResult<"library.identity.pickIcon">
   > {
@@ -162,6 +183,12 @@ export const libraryLocationOpenQueries = {
     shell.showItemInFolder(path);
     return { ok: true as const };
   }),
+
+  "library.openInNewWindow": query(
+    PathParams,
+    async (params): Promise<QueryResult<"library.openInNewWindow">> =>
+      openLibraryInNewWindow(params.path),
+  ),
 
   async "library.switchCancel"() {
     cancelLibrarySwitch();
@@ -250,9 +277,18 @@ export const libraryLocationOpenQueries = {
 
   "library.switchTo": query(
     PathParams,
-    async (params): Promise<QueryResult<"library.switchTo">> => {
+    async (params, event): Promise<QueryResult<"library.switchTo">> => {
       const dest = params.path.trim();
       if (!dest) return { ok: false as const, reason: "no_path" as const };
+
+      if (event && besideLibraryOfWindow(event.sender.id) !== undefined) {
+        /** A second window changes the Library it shows itself. The first window's stays. */
+        return libraryWindows.switchWindow(event.sender.id, dest);
+      }
+      if (libraryWindows.bringForward(normalizeLibraryPath(dest))) {
+        /** One Library never has two windows: the one that shows it comes forward. */
+        return { ok: false as const, reason: "cancelled" as const };
+      }
 
       const pointer = readLibraryPointer() ?? "";
       const cached = libraryRootDir();

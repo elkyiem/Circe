@@ -5,7 +5,7 @@ import type { SyncSchedule } from "@shared/sync-schedule";
 import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AnimateHeight } from "@/shared/components/animate-height";
-import { THIS_DEVICE } from "@/shared/lib/platform";
+import { hostDeviceName } from "@/shared/lib/platform";
 import { savePrefsSection, usePrefs } from "@/shared/state/prefs";
 import styles from "./styles.module.css";
 
@@ -32,7 +32,7 @@ function DeviceFetchItem() {
     <Settings.Item>
       <Settings.ItemDetails>
         <Settings.ItemTitle id="device-fetch-title">
-          Fetch on {THIS_DEVICE}
+          Fetch on {hostDeviceName()}
         </Settings.ItemTitle>
         <Settings.ItemDescription id="device-fetch-description">
           Set separately on each computer. When off, manual and extension saves

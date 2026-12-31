@@ -33,8 +33,18 @@ interface FetchMediaOptions extends TransferOptions {
   challengeFetcher?: MediaFetcher;
 }
 
-/** `too_large` is permanent too; it is kept apart so the failure can say why. */
-type BlobMiss = "transient" | "permanent" | "challenged" | "too_large";
+/**
+ * `too_large` is permanent too; it is kept apart so the failure can say why.
+ * `not_media` is a web page where a media file should be: a wrong link, or a block that names itself in no header.
+ */
+type BlobMiss =
+  | "transient"
+  | "permanent"
+  | "challenged"
+  | "too_large"
+  | "not_media";
+
+const WEB_PAGE_MIMES = new Set(["text/html", "application/xhtml+xml"]);
 
 function classifyHttpStatus(status: number): BlobMiss {
   if (status === 408 || status === 425 || status === 429) return "transient";
@@ -135,7 +145,51 @@ async function downloadMedia(
   }
 }
 
+/**
+ * X serves a photo's original only in the format it was uploaded in, so a stored link can name one X refuses.
+ * The other original comes next, then the large size in the stored format, which X serves for every photo.
+ */
+function twimgOriginalFallbacks(url: string): Array<string> {
+  const stored = URL.parse(url);
+  const format = stored?.searchParams.get("format");
+  if (
+    !stored ||
+    !format ||
+    stored.hostname !== "pbs.twimg.com" ||
+    !stored.pathname.startsWith("/media/") ||
+    stored.searchParams.get("name") !== "orig"
+  ) {
+    return [];
+  }
+  const variant = (as: string, name: string): string => {
+    const next = new URL(stored);
+    next.searchParams.set("format", as);
+    next.searchParams.set("name", name);
+    return next.toString();
+  };
+  return [
+    ...["jpg", "png"].flatMap((as) =>
+      as === format ? [] : [variant(as, "orig")],
+    ),
+    variant(format, "large"),
+  ];
+}
+
+/** Only a variant X says is gone gives way to the next, so a busy server never costs a Save its original. */
 async function fetchMediaToStagedFile(
+  media: MediaBatchRequest,
+  index: number,
+  options: MediaBatchOptions,
+): Promise<StagedFetchOutcome> {
+  let outcome = await fetchUrlToStagedFile(media, index, options);
+  for (const url of twimgOriginalFallbacks(media.url)) {
+    if (!("miss" in outcome) || outcome.miss !== "permanent") break;
+    outcome = await fetchUrlToStagedFile({ ...media, url }, index, options);
+  }
+  return outcome;
+}
+
+async function fetchUrlToStagedFile(
   media: MediaBatchRequest,
   index: number,
   options: MediaBatchOptions,
@@ -168,6 +222,13 @@ async function fetchMediaToStagedFile(
   if (!downloaded) return { miss: classifyMiss(res) };
   const responseMime =
     res.headers.get("content-type")?.split(";")[0]?.trim() ?? null;
+  if (
+    !media.directFile &&
+    WEB_PAGE_MIMES.has(responseMime?.toLowerCase() ?? "")
+  ) {
+    log.warn("[pond blob] web page instead of media", mediaUrl);
+    return { miss: "not_media" };
+  }
   const capturedMime = media.mimeType?.split(";")[0]?.trim() || null;
   const mime = responseMime ?? capturedMime;
 
@@ -333,13 +394,21 @@ async function isReadableIco(buf: Buffer): Promise<boolean> {
   return true;
 }
 
+/** `absent` means the server answered and has no usable image there. A refusal such as 403 is permanent but not absent. */
+type SmallImageOutcome =
+  | { file: TxSaveFile }
+  | { miss: BlobMiss; absent?: boolean };
+
+const ABSENT: SmallImageOutcome = { miss: "permanent", absent: true };
+
 async function fetchSmallImageToTxFile(
   imageUrl: string,
   baseName: string,
-): Promise<MediaFetchOutcome> {
+  fetcher: typeof fetch = fetch,
+): Promise<SmallImageOutcome> {
   let res: Response;
   try {
-    res = await fetch(imageUrl, {
+    res = await fetcher(imageUrl, {
       redirect: "follow",
       signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
     });
@@ -349,6 +418,7 @@ async function fetchSmallImageToTxFile(
   }
   if (!res.ok) {
     log.warn(`[pond blob] ${baseName} non-2xx`, res.status, imageUrl);
+    if (res.status === 404 || res.status === 410) return ABSENT;
     return { miss: classifyHttpStatus(res.status) };
   }
 
@@ -359,7 +429,7 @@ async function fetchSmallImageToTxFile(
       contentLength,
       imageUrl,
     );
-    return { miss: "permanent" };
+    return ABSENT;
   }
 
   let buf: Buffer;
@@ -375,18 +445,18 @@ async function fetchSmallImageToTxFile(
       buf.byteLength,
       imageUrl,
     );
-    return { miss: "permanent" };
+    return ABSENT;
   }
 
   const mime = res.headers.get("content-type")?.split(";")[0]?.trim() ?? null;
   if (mime && !mime.startsWith("image/")) {
     log.warn(`[pond blob] ${baseName} not an image, skipping`, mime, imageUrl);
-    return { miss: "permanent" };
+    return ABSENT;
   }
 
   if (!(await isReadableImage(buf))) {
     log.warn(`[pond blob] ${baseName} not a readable image`, imageUrl);
-    return { miss: "permanent" };
+    return ABSENT;
   }
 
   const ext = extensionFor(mime, imageUrl);
@@ -407,8 +477,9 @@ export function fetchAvatarToTxFile(
 
 export function fetchSourceIconToTxFile(
   iconUrl: string,
-): Promise<MediaFetchOutcome> {
-  return fetchSmallImageToTxFile(iconUrl, "source-icon");
+  fetcher?: typeof fetch,
+): Promise<SmallImageOutcome> {
+  return fetchSmallImageToTxFile(iconUrl, "source-icon", fetcher);
 }
 
 /**

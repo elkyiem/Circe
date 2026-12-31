@@ -10,11 +10,14 @@ import { POND_PROTOCOL } from "../../shared/constants";
 import type { ReasonResult } from "../../shared/query-contracts-shared";
 import { isAuxiliaryKind, POSTER_KIND } from "../../shared/save-file-names";
 import type { SaveFileFailure } from "../../shared/saves-contracts-shared";
+import { inSenderLibrary } from "../core/window-library";
+import { outsideLibrary } from "../database/guest";
 import { getDb } from "../db";
 import { labelWork } from "../lib/main-thread-work";
 import { canonicalPondSaveId } from "../lib/pond-url";
 import { isPondPageUrl } from "../lib/trusted-url";
 import { saveFile, savesRoot } from "../paths";
+import { refuseChannelInSecondWindow } from "./second-window-access";
 import { toWireSave } from "./wire";
 
 export function isTrustedSender(event: {
@@ -42,8 +45,45 @@ export function safeHandle<Args extends Array<unknown>, R>(
       );
       throw new Error("untrusted sender");
     }
-    return labelWork(`ipc:${channel}`, () => handler(event, ...args));
+    /** A call starts in no Library; a Library channel then enters the one the window shows. */
+    return outsideLibrary(() =>
+      labelWork(`ipc:${channel}`, () => handler(event, ...args)),
+    );
   });
+}
+
+/** What a call says of the window it came from. */
+interface WindowCall {
+  sender: { id: number };
+}
+
+/** Makes `handler` run in the Library the calling window shows, so a call still running when another opens stays where it started. */
+export function inWindowLibrary<
+  Call extends WindowCall,
+  Args extends Array<unknown>,
+  R,
+>(
+  handler: (event: Call, ...args: Args) => R | Promise<R>,
+): (event: Call, ...args: Args) => Promise<R> {
+  return (event, ...args) =>
+    inSenderLibrary<R>(event.sender.id, async () => handler(event, ...args));
+}
+
+/** `safeHandle` for a channel that reads or edits the Library. */
+export function libraryHandle<Args extends Array<unknown>, R>(
+  channel: string,
+  handler: (event: IpcMainInvokeEvent, ...args: Args) => R | Promise<R>,
+  bus: IpcMain = electron.ipcMain,
+): void {
+  const inLibrary = inWindowLibrary(handler);
+  safeHandle(
+    channel,
+    (event, ...args: Args) => {
+      refuseChannelInSecondWindow(event.sender.id, channel);
+      return inLibrary(event, ...args);
+    },
+    bus,
+  );
 }
 
 type SaveFileRef = { kind: string; path: string };

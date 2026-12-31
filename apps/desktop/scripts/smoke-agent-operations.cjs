@@ -75,6 +75,16 @@ void app.whenReady().then(async () => {
     await build({
       configFile: false,
       logLevel: "error",
+      plugins: [
+        {
+          name: "asset-paths",
+          enforce: "pre",
+          load: (id) =>
+            id.endsWith("?asset")
+              ? `export default ${JSON.stringify(id.slice(0, -"?asset".length))};`
+              : null,
+        },
+      ],
       ssr: { noExternal: ["@pond/schema"] },
       build: {
         ssr: entry,

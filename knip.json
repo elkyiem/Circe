@@ -16,7 +16,8 @@
         "src/main/core/duplicates/fingerprint-worker.ts",
         "src/renderer/src/browser/index.tsx",
         "vite.browser.config.ts",
-        "src/main/core/document-text/document-text-worker.ts"
+        "src/main/core/document-text/document-text-worker.ts",
+        "src/main/core/text-embedding/text-embedding-service.ts"
       ],
       "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,cjs,ts}"],
       "ignoreDependencies": [
@@ -60,8 +61,10 @@
       "entry": [
         "scripts/*.{mjs,cjs,ts}",
         "tools/**/*.ts",
+        "tools/evals/{run,cases/*,bin/*}.mjs",
         "apps/ios/scripts/*.mjs"
-      ]
+      ],
+      "ignore": ["tools/evals/fixture/**"]
     }
   },
   "ignoreExportsUsedInFile": {

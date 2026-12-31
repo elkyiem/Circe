@@ -8,6 +8,7 @@ import type {
   SavesIdsInput,
   SavesRetrievalInput,
 } from "./saves-contracts-shared";
+import type { SelectionSummary } from "./selection-summary";
 import type { LibrarySidebarCounts } from "./sidebar-counts";
 import type { SplitPostSummary } from "./split-posts";
 import type { WireSave } from "./wire";
@@ -18,6 +19,7 @@ export interface SavesReadQueryInputs {
   "saves.queryIds": LibraryQueryRequest;
   "saves.queryRelated": LibraryQueryRequest;
   "saves.queryCount": { query: Query };
+  "saves.selectionSummary": SavesIdsInput;
   "saves.splitPosts": EmptyInput;
   "saves.get": SavesIdInput;
   "saves.list": { limit?: number };
@@ -26,6 +28,8 @@ export interface SavesReadQueryInputs {
     cursor?: { savedAt: number; id: string } | null;
     /** Leaves out Saves in Trash and those still downloading or failed. */
     completeOnly?: boolean;
+    /** Leaves out each Save's download tasks, for callers that don't read them. */
+    withoutTasks?: boolean;
   };
   "saves.searchFts": {
     q: string;
@@ -71,6 +75,7 @@ export interface SavesReadQueryResults {
   /** Saves close in meaning to the search that its words don't find, closest first. Not `ready` while the model loads. */
   "saves.queryRelated": { ids: Array<string>; ready: boolean };
   "saves.queryCount": { count: number };
+  "saves.selectionSummary": SelectionSummary;
   "saves.splitPosts": Array<SplitPostSummary>;
   "saves.get": WireSave | null;
   "saves.list": Array<WireSave>;
@@ -120,6 +125,7 @@ export interface SavesReadQueryResults {
     title: string | null;
     text: string;
     input: string | null;
+    content: string | null;
   };
   "saves.publicImageUrl": OkResult<{ url: string | null }>;
   "saves.fontStatus": { activated: boolean; path?: string };

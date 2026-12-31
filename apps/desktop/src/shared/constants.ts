@@ -79,6 +79,7 @@ export const IPC = {
   menuAction: "pond:menu-action",
   navigationSwipe: "pond:navigation-swipe",
   libraryId: "pond:library-id",
+  mediaLibrary: "pond:media-library",
   librarySwitch: "pond:library-switch",
   libraryArrival: "pond:library-arrival",
   interfaceLocale: "pond:interface-locale",

@@ -378,6 +378,7 @@ export const libraryMenus = {
   viewPresetInventoryLabel: "목록형",
 
   workspaceShowInFileManagerLabel: "{fileManager}에서 보기",
+  workspaceOpenInNewWindowLabel: "새 창에서 열기",
   workspaceRemoveFromListLabel: "목록에서 제거",
   workspaceLibraryActionsLabel: "{name} 동작",
   workspaceCurrentLibraryLabel: "현재 라이브러리",
@@ -426,6 +427,7 @@ export const libraryMenus = {
   sidebarSectionFishLabel: "Fish",
   sidebarSectionCanvasesLabel: "캔버스",
   sidebarSectionFoldersLabel: "폴더",
+  sidebarSectionExploreLabel: "탐색",
   sidebarGroupLibraryLabel: "라이브러리",
   sidebarGroupHarvestingLabel: "수집",
   sidebarDestinationAllLabel: "전체",

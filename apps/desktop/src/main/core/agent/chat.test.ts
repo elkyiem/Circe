@@ -1,4 +1,5 @@
 import { DEFAULT_PREFS } from "@pond/schema/db";
+import type { ModelMessage } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type {
@@ -10,12 +11,21 @@ import { DEFAULT_FISH_ID } from "../../../shared/fish-contracts";
 import type { Fish, FishPresence } from "../../../shared/fish-contracts";
 import { routineTools } from "../fish/routine-tools";
 import { LibraryTransitionError, libraryAccess } from "../library-access";
-import { sendMessage as send, stopAllMessages, stopMessage } from "./chat";
+import {
+  anyActiveMessages,
+  hasActiveMessages,
+  sendMessage as send,
+  stopAllMessages,
+  stopLibraryMessages,
+  stopMessage,
+} from "./chat";
 import type { ChatDependencies } from "./chat";
 import type { ToolSpec } from "./complete";
+import { createModelCatalog } from "./model-catalog";
 import type { LibraryScope } from "./tools";
 
 interface ChatTestState {
+  library: ReturnType<ChatDependencies["library"]>;
   prefs: typeof DEFAULT_PREFS;
   reply: ChatDependencies["completeWithTools"];
   key: string | null;
@@ -52,7 +62,10 @@ const koi: Fish = {
   createdAt: 0,
   updatedAt: 0,
 };
+const FIRST_LIBRARY = { id: "first", secondWindow: false };
+
 const mock: ChatTestState = {
+  library: FIRST_LIBRARY,
   fish: koi,
   presence: [],
   scopes: [],
@@ -72,6 +85,7 @@ const mock: ChatTestState = {
   question: undefined,
 };
 const dependencies: ChatDependencies = {
+  library: () => mock.library,
   conversationExists: async () => true,
   getPrefs: async () => mock.prefs,
   fishForChat: async () => mock.fish,
@@ -201,8 +215,18 @@ const spy = {
   broadcast: vi.spyOn(dependencies, "broadcast"),
   loadFiles: vi.spyOn(dependencies, "loadLocalAttachments"),
   prepare: vi.spyOn(dependencies, "prepareTools"),
+  loadCatalog: vi.spyOn(dependencies, "loadModelCatalog"),
 };
 const sendMessage = (input: AssistantSend) => send(input, dependencies);
+const visionCatalog = (ids: Array<string>) =>
+  Response.json({
+    data: ids.map((id) => ({
+      id: `openai/${id}`,
+      name: id,
+      type: "language",
+      tags: ["vision"],
+    })),
+  });
 const request: AssistantSend = {
   chatId: "chat",
   requestId: "request",
@@ -297,6 +321,7 @@ it.each([false, true])(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mock.library = FIRST_LIBRARY;
   mock.history = [];
   mock.question = undefined;
   mock.fish = koi;
@@ -424,6 +449,52 @@ describe("Assistant requests", () => {
       reasoning: "provider-default",
     });
   });
+  it("replies from an old catalog, and waits only when it lacks the model", async () => {
+    let time = 0;
+    const downloads: Array<PromiseWithResolvers<Response>> = [];
+    const loadModelCatalog = createModelCatalog(
+      () => {
+        const download = Promise.withResolvers<Response>();
+        downloads.push(download);
+        return download.promise;
+      },
+      () => time,
+    );
+    mock.files = [
+      {
+        id: "image",
+        name: "image.png",
+        mediaType: "image/png",
+        size: 4,
+        data: Buffer.from("test"),
+      },
+    ];
+    const deps = { ...dependencies, loadModelCatalog };
+    const first = loadModelCatalog();
+    downloads[0]?.resolve(visionCatalog(["old-model"]));
+    await first;
+    time = 300_001;
+
+    expect(
+      await send({ ...request, modelId: "old-model" }, deps),
+    ).not.toHaveProperty("error");
+    expect(downloads).toHaveLength(2);
+
+    const reply = send({ ...request, modelId: "new-model" }, deps);
+    downloads[1]?.resolve(visionCatalog(["old-model", "new-model"]));
+    expect(await reply).not.toHaveProperty("error");
+    expect(downloads).toHaveLength(2);
+  });
+  it.each(["ollama", "lmstudio", "openrouter"] as const)(
+    "doesn't load the catalog for %s, which it doesn't cover",
+    async (provider) => {
+      mock.prefs.agent.enabledKeys = { [provider]: true };
+      expect(await sendMessage({ ...request, provider })).toMatchObject({
+        accepted: true,
+      });
+      expect(spy.loadCatalog).not.toHaveBeenCalled();
+    },
+  );
   it("checks provider keys before adding a user message", async () => {
     mock.key = null;
     expect(await sendMessage(request)).toHaveProperty("error");
@@ -540,6 +611,65 @@ describe("Assistant requests", () => {
     expect(
       spy.append.mock.calls.filter(([row]) => row.metadata?.stopped),
     ).toHaveLength(2);
+  });
+});
+
+/** A reply that waits for its stop, or never ends when `deaf`. */
+function pendingReply(deaf = false) {
+  const started = Promise.withResolvers<void>();
+  const reply: ChatDependencies["completeWithTools"] = async (input) => {
+    input.onText("Partial reply");
+    started.resolve();
+    const stopped = Promise.withResolvers<string>();
+    if (!deaf) {
+      input.abortController.signal.addEventListener(
+        "abort",
+        () => stopped.reject(new Error("aborted")),
+        { once: true },
+      );
+    }
+    return stopped.promise;
+  };
+  return { reply, started: started.promise };
+}
+
+describe("two Libraries", () => {
+  it("stops the first window's replies and leaves a second window's, then stops those with their window", async () => {
+    const first = pendingReply();
+    mock.reply = first.reply;
+    const inFirst = sendMessage(request);
+    await first.started;
+
+    /** A Fish has the same chat id in every Library, so both replies run at once. */
+    const second = pendingReply();
+    mock.reply = second.reply;
+    mock.library = { id: "second", secondWindow: true };
+    const inSecond = sendMessage({ ...request, requestId: "in-second" });
+    await second.started;
+    mock.library = FIRST_LIBRARY;
+
+    stopAllMessages();
+    expect(await inFirst).toMatchObject({ stopped: true });
+    expect(hasActiveMessages()).toBe(false);
+    expect(anyActiveMessages()).toBe(true);
+
+    await stopLibraryMessages("first");
+    expect(anyActiveMessages()).toBe(true);
+    await stopLibraryMessages("second");
+    expect(anyActiveMessages()).toBe(false);
+    expect(await inSecond).toMatchObject({ stopped: true });
+  });
+
+  it("does not wait past its limit for a reply that ignores its stop", async () => {
+    const deaf = pendingReply(true);
+    mock.reply = deaf.reply;
+    mock.library = { id: "deaf", secondWindow: true };
+    void sendMessage({ ...request, requestId: "deaf" });
+    await deaf.started;
+    mock.library = FIRST_LIBRARY;
+
+    await stopLibraryMessages("deaf", 20);
+    expect(anyActiveMessages()).toBe(true);
   });
 });
 
@@ -947,6 +1077,49 @@ describe("separate messages", () => {
   });
 });
 
+/** Turns that each call a tool, as the model sees them. */
+const turnsOf = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, index): Array<ModelMessage> => {
+    const turn = from + index;
+    const call = { toolCallId: `call-${turn}`, toolName: "readSave" };
+    return [
+      { role: "user", content: `Ask ${turn}` },
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", ...call, input: {} }],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            ...call,
+            output: { type: "text", value: "Found" },
+          },
+        ],
+      },
+      { role: "assistant", content: `Answer ${turn}` },
+    ];
+  });
+
+/** A chat the fish opened, as stored rows and as the model's transcript. */
+function chatOf(turns: number) {
+  const opening = { role: "assistant", content: "Opening" } as const;
+  const rows = [
+    opening,
+    ...Array.from({ length: turns }, (_, turn) => [
+      { role: "user", content: `Ask ${turn}` } as const,
+      { role: "assistant", content: `Answer ${turn}` } as const,
+    ]).flat(),
+  ].map((row, index) => ({
+    ...row,
+    id: `row-${index}`,
+    chatId: "chat",
+    metadata: null,
+  }));
+  return { rows, transcript: [opening, ...turnsOf(0, turns).flat()] };
+}
+
 describe("routines", () => {
   it("sets up a routine from chat and records it on the reply", async () => {
     mock.reply = async (input) => {
@@ -987,5 +1160,47 @@ describe("routines", () => {
     });
     const tools = spy.complete.mock.calls.at(-1)?.[0].tools ?? [];
     expect(tools.map((tool) => tool.name)).not.toContain("createRoutine");
+  });
+
+  const routine = { trigger: "schedule", name: "Ping" } as const;
+
+  it("sends a routine run only the latest 30 turns, tool calls with their results", async () => {
+    const { rows, transcript } = chatOf(40);
+    mock.history = rows;
+    await send(
+      { ...request, content: "Now", routine },
+      { ...dependencies, loadModelTranscript: async () => transcript },
+    );
+    const now = { role: "user", content: "Now" };
+    const sent = spy.complete.mock.calls.at(-1)?.[0];
+    expect(sent?.canonicalMessages).toEqual([...turnsOf(11, 40).flat(), now]);
+    expect(sent?.canonicalMessages?.[0]).toEqual({
+      role: "user",
+      content: "Ask 11",
+    });
+    expect(sent?.messages).toEqual([
+      ...rows.slice(1 + 11 * 2).map(({ role, content }) => ({ role, content })),
+      now,
+    ]);
+    expect(mock.memoryOpenings).toEqual(["Ask 0"]);
+  });
+
+  it.each([
+    { name: "an ordinary message in a long chat", turns: 40 },
+    { name: "a routine run in a short chat", turns: 5, routine },
+  ])("sends the whole chat for $name", async ({ turns, routine }) => {
+    const { rows, transcript } = chatOf(turns);
+    mock.history = rows;
+    await send(
+      { ...request, content: "Now", routine },
+      { ...dependencies, loadModelTranscript: async () => transcript },
+    );
+    const now = { role: "user", content: "Now" };
+    const sent = spy.complete.mock.calls.at(-1)?.[0];
+    expect(sent?.canonicalMessages).toEqual([...transcript, now]);
+    expect(sent?.messages).toEqual([
+      ...rows.map(({ role, content }) => ({ role, content })),
+      now,
+    ]);
   });
 });

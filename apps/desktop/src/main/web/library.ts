@@ -2,10 +2,10 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { WebLibraryRequestSchema } from "../../shared/web-library-contracts";
 import type { WebLibraryRequest } from "../../shared/web-library-contracts";
+import { changeOpenLibrary } from "../core/library-transition";
 import { libraryBackupQueries } from "../ipc/queries/library-backups";
 import { libraryLocationMaintenanceQueries } from "../ipc/queries/library-location-maintenance";
 import { libraryLocationOpenQueries } from "../ipc/queries/library-location-open";
-import { serializeLocationChange } from "../ipc/queries/library-location-runtime";
 import { libraryId, libraryRoot } from "../paths";
 import { WebRequestError } from "./errors";
 import type { createHostLocations, HostLocationScope } from "./host-locations";
@@ -19,7 +19,7 @@ export function runWebLibrary(
   locations: HostLocations,
 ) {
   const request = WebLibraryRequestSchema.parse(input);
-  return serializeLocationChange(async () => {
+  return changeOpenLibrary(async () => {
     if (expectedLibrary !== libraryId())
       throw new WebRequestError(
         "The active Library changed. Reload before editing.",

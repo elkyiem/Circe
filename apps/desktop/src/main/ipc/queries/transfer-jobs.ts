@@ -3,9 +3,15 @@ import { dialog, shell } from "electron";
 import { z } from "zod";
 import { messages } from "../../../shared/i18n";
 import type { OkResult } from "../../../shared/query-contracts-shared";
+import { inSecondWindowLibrary } from "../../core/open-library";
 import { transferDelivery } from "../../core/transfer-delivery";
 import type { TransferDelivery } from "../../core/transfer-delivery";
-import { transferJobStore } from "../../core/transfer-jobs";
+import {
+  cancelOwnTransferJob,
+  dismissOwnTransferJob,
+  ownTransferJobs,
+} from "../../core/transfer-jobs";
+import type { createTransferJobStore } from "../../core/transfer-jobs";
 import { retryTransferJob } from "../../core/transfer-operations";
 import { query, StringParam } from "./params";
 import type { QueryHandlerMap } from "./params";
@@ -14,7 +20,10 @@ const t = messages("dialogs");
 
 export function createTransferJobQueries(dependencies: {
   delivery(): TransferDelivery | null;
-  store: typeof transferJobStore;
+  store(): Pick<
+    ReturnType<typeof createTransferJobStore>,
+    "list" | "cancel" | "dismiss"
+  >;
   retry(id: string): Promise<OkResult>;
   chooseFile(filename: string): Promise<string | null>;
   copyFile(source: string, destination: string): Promise<void>;
@@ -74,8 +83,13 @@ export function createTransferJobQueries(dependencies: {
 }
 
 export const transferJobsQueries = createTransferJobQueries({
-  delivery: transferDelivery,
-  store: transferJobStore,
+  /** Browsers show the first window's Library, so a second window's jobs never go through their owner. */
+  delivery: () => (inSecondWindowLibrary() ? null : transferDelivery()),
+  store: () => ({
+    list: ownTransferJobs,
+    cancel: cancelOwnTransferJob,
+    dismiss: dismissOwnTransferJob,
+  }),
   retry: retryTransferJob,
   chooseFile: async (filename) => {
     const chosen = await dialog.showSaveDialog({

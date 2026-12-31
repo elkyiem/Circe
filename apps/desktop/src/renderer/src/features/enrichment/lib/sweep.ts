@@ -1,10 +1,7 @@
 import { isManualSensitiveDecision } from "@pond/schema/content-safety";
 import { withoutAgentHeld } from "@shared/derived-text";
-import {
-  enrichmentCooldownFactor,
-  enrichmentRestMs,
-  enrichmentSuspended,
-} from "@shared/machine-pace";
+import { enrichmentRestMs, enrichmentSuspended } from "@shared/machine-pace";
+import type { WireSyncAction } from "@shared/wire";
 import log from "electron-log/renderer";
 import { z } from "zod";
 import { enrichmentMonitor } from "@/features/enrichment/state/enrichment-monitor";
@@ -37,6 +34,12 @@ export function createEnrichmentPreferenceAccess(
   getPrefs: () => PrefsSnapshot,
 ) {
   return {
+    /** The Library says what gets prepared, and each computer says whether it does the preparing. */
+    enabled(enricher: Enricher, prefs = getPrefs()): boolean {
+      return (
+        prefs?.system.processOnThisDevice !== false && enricher.enabled(prefs)
+      );
+    },
     eligible(enricher: Enricher, save: Save, prefs = getPrefs()): boolean {
       return enricher.eligible(asReplaceable(save), prefs?.ai);
     },
@@ -47,7 +50,10 @@ export function createEnrichmentPreferenceAccess(
 }
 
 function mediaUnderstandingPreferenceKey(prefs: PrefsSnapshot): string {
-  return JSON.stringify(prefs?.ai ?? null);
+  return JSON.stringify([
+    prefs?.ai ?? null,
+    prefs?.system.processOnThisDevice ?? null,
+  ]);
 }
 
 export function subscribeMediaUnderstandingRefresh(dependencies: {
@@ -188,18 +194,20 @@ function keyFor(enricher: Enricher, save: Save): string {
   return `${enricher.id}:${save.id}`;
 }
 
+let workedMs = 0;
+
 /**
- * Rest between runs so the CPU/GPU returns to idle instead of pinning at ~100% for the whole backlog; requestIdleCallback fires immediately on an idle machine, so heavy runs would otherwise go back-to-back.
- * @remarks Rest is ~50% of the run's own duration, clamped so quick runs still pause and long runs don't stall the backlog. Battery, a background window, and fair heat stretch that rest.
+ * Rests between runs so the CPU and GPU return to idle instead of staying near 100% for a whole
+ * backlog. requestIdleCallback fires at once on an idle machine, so it can't pace them.
  */
-function cooldown(lastRunMs: number): Promise<void> {
-  if (suspended()) return Promise.resolve();
-  const ms = enrichmentRestMs(
-    lastRunMs,
-    enrichmentCooldownFactor(readMachinePace()),
-  );
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+async function cooldown(lastRunMs: number): Promise<void> {
+  workedMs += lastRunMs;
+  if (suspended()) return;
+  const rest = enrichmentRestMs(workedMs, readMachinePace());
+  if (rest === 0) return;
+  workedMs = 0;
+  await new Promise((resolve) => {
+    setTimeout(resolve, rest);
   });
 }
 
@@ -213,13 +221,28 @@ function dependenciesSatisfied(
     const dep = ENRICHERS_BY_ID.get(depId);
     if (!dep) continue;
     if (
-      dep.enabled(prefs) &&
+      enrichmentPreferenceAccess.enabled(dep, prefs) &&
       enrichmentPreferenceAccess.eligible(dep, save, prefs)
     ) {
       return false;
     }
   }
   return true;
+}
+
+/** The fields still showing an unsaved result, as they were before it. An edit made meanwhile stays. */
+function undone(
+  before: Save,
+  now: Save,
+  unsaved: Partial<Save>,
+): Partial<Save> {
+  const shown = new Map(Object.entries(now));
+  const pending = new Map(Object.entries(unsaved));
+  return Object.fromEntries(
+    Object.entries({ ...unsaved, ...before }).filter(
+      ([key]) => pending.has(key) && shown.get(key) === pending.get(key),
+    ),
+  );
 }
 
 async function persist(enricher: Enricher, save: Save): Promise<void> {
@@ -246,6 +269,7 @@ async function persist(enricher: Enricher, save: Save): Promise<void> {
   ) {
     return;
   }
+  if (optimistic && current) upsertSave({ ...current, ...optimistic });
   if (derived && Object.keys(derived).length > 0) {
     try {
       const saved = await window.pond.query("saves.patchDerived", {
@@ -255,22 +279,14 @@ async function persist(enricher: Enricher, save: Save): Promise<void> {
       });
       z.object({ ok: z.literal(true) }).parse(saved);
     } catch (error) {
+      const fresh = pool.get(save.id);
+      /** The Library never took the result, so a later sweep must find the Save undone. */
+      if (fresh && current && optimistic)
+        upsertSave({ ...fresh, ...undone(current, fresh, optimistic) });
       throw new Error(
         `Could not persist ${enricher.id}: ${error instanceof Error ? error.message : "host write failed"}`,
         { cause: error },
       );
-    }
-  }
-  if (optimistic) {
-    const fresh = pool.get(save.id);
-    if (
-      enricher.id === "sensitive-content" &&
-      isManualSensitiveDecision(fresh?.sensitiveModel)
-    ) {
-      return;
-    }
-    if (fresh) {
-      upsertSave({ ...fresh, ...optimistic });
     }
   }
   if (result.derived) finishReplacement(save.id, result.derived);
@@ -285,9 +301,9 @@ async function loadPage(saveIds: ReadonlyArray<string>): Promise<void> {
 }
 
 /** Resolves the row at run time, so nothing heavier than a key waits in the backlog and media is decoded only inside this run. */
-async function runItem(item: BacklogItem): Promise<boolean> {
+async function runItem(item: BacklogItem): Promise<number | null> {
   const enricher = ENRICHERS_BY_ID.get(item.enricherId);
-  if (!enricher) return false;
+  if (!enricher) return null;
   await whenIdle();
   const current = pool.get(item.saveId);
   const prefs = getPrefsSnapshot();
@@ -296,11 +312,11 @@ async function runItem(item: BacklogItem): Promise<boolean> {
     missingDuringSweep.has(item.saveId) ||
     failed.has(item.key) ||
     !current ||
-    !enricher.enabled(prefs) ||
+    !enrichmentPreferenceAccess.enabled(enricher, prefs) ||
     !enrichmentPreferenceAccess.eligible(enricher, current, prefs) ||
     !dependenciesSatisfied(enricher, current, prefs)
   ) {
-    return false;
+    return null;
   }
   const startedAt = performance.now();
   let elapsed: number;
@@ -334,7 +350,7 @@ async function runItem(item: BacklogItem): Promise<boolean> {
     recordRun(enricher, elapsed);
   }
   await cooldown(elapsed);
-  return true;
+  return elapsed;
 }
 
 const drain = createBacklogDrain(backlog, {
@@ -373,7 +389,7 @@ function queueEligible(
 ): void {
   const saves = candidates.filter((s) => saveNeedsEnrichment(s, missingIds));
   for (const enricher of ENRICHERS) {
-    if (!enricher.enabled(prefs)) continue;
+    if (!enrichmentPreferenceAccess.enabled(enricher, prefs)) continue;
     let eligible = 0;
     for (const save of saves) {
       if (!enrichmentPreferenceAccess.eligible(enricher, save, prefs)) continue;
@@ -536,6 +552,16 @@ function retryEverything(): void {
   scheduleScan();
 }
 
+/** A download can finish for a Save the pool doesn't hold, and nothing else would queue it before the next full scan. */
+function changedOutsidePool({ action, data, modelId }: WireSyncAction) {
+  return (
+    action === "U" &&
+    data !== null &&
+    ("files" in data || "status" in data) &&
+    !pool.get(modelId)
+  );
+}
+
 export function startEnrichmentSweep(): () => void {
   if (sweepStarted) return () => {};
   sweepStarted = true;
@@ -560,8 +586,10 @@ export function startEnrichmentSweep(): () => void {
   });
   /** The pool ignores edits to Saves it doesn't hold, and an MCP client or a synced Mac can make them while the window is hidden. */
   const detachSync = window.pond.onSyncAction((action) => {
-    if (action.modelName !== "save" || !suspended()) return;
-    scheduleScan([action.modelId]);
+    if (action.modelName !== "save") return;
+    if (suspended() || changedOutsidePool(action)) {
+      scheduleScan([action.modelId]);
+    }
   });
   const fullScanTimer = setInterval(() => {
     if (suspended()) return;

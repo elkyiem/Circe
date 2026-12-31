@@ -643,15 +643,26 @@ function pickPublishedAt(tweet: TweetNode): string | undefined {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
 }
 
+function decodeXText(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
 function pickFullText(tweet: TweetNode): string {
   const note = tweet.note_tweet?.note_tweet_results?.result;
   if (note?.text && note.text.trim().length > 0) {
-    return expandShortUrls(tweet, note.text, note.entity_set?.urls);
+    return decodeXText(
+      expandShortUrls(tweet, note.text, note.entity_set?.urls),
+    );
   }
-  return expandShortUrls(
-    tweet,
-    tweet.details?.full_text ?? tweet.legacy?.full_text ?? "",
-    tweet.url_entities ?? tweet.legacy?.entities?.urls,
+  return decodeXText(
+    expandShortUrls(
+      tweet,
+      tweet.details?.full_text ?? tweet.legacy?.full_text ?? "",
+      tweet.url_entities ?? tweet.legacy?.entities?.urls,
+    ),
   );
 }
 
@@ -774,11 +785,15 @@ function pickBestVariant(
   return best?.url ?? null;
 }
 
+/** X serves an original only in the format it was uploaded in, never as WebP, so a WebP link asks for the JPEG. */
 export function upgradeTwimg(url: string): string {
   try {
     const u = new URL(url);
     if (u.hostname === "pbs.twimg.com") {
       u.searchParams.set("name", "orig");
+      if (u.searchParams.get("format") === "webp") {
+        u.searchParams.set("format", "jpg");
+      }
       return u.toString();
     }
   } catch {

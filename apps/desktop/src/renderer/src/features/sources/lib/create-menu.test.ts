@@ -34,6 +34,7 @@ describe("source create menu", () => {
       "Bluesky",
       "Marked",
       "LinkedIn",
+      "Facebook",
       "mymind",
       "New Watch",
       "Twitter",
@@ -45,6 +46,7 @@ describe("source create menu", () => {
       "YouTube",
       "RSS Feed",
       "New Folder",
+      "New Folder From Link",
     ]);
   });
 

@@ -7,6 +7,7 @@ import {
 } from "../lib/library-placement";
 import { libraryRoot } from "../paths";
 import { libraryAccess } from "./library-access";
+import { inShownLibrary } from "./open-library";
 import { reconcileLibrary } from "./scan";
 
 const WATCH_INTERVAL_MS = 5000;
@@ -14,11 +15,16 @@ const WATCH_INTERVAL_MS = 5000;
 function noop(): void {}
 
 /** Notice when the open library folder disappears or is replaced while Pond is running. */
-export function startLibraryDisplacementWatch(): () => void {
+export function startLibraryDisplacementWatch(
+  /** The watch belongs to the app and is made outside any Library, so each look at the Saves enters the one shown. */
+  look: () => Promise<void> = async () => {
+    await reconcileLibrary();
+  },
+): () => void {
   let stop: () => void = noop;
   const start = () => {
     stop();
-    stop = watchOpenLibrary();
+    stop = watchOpenLibrary(look);
   };
   /** A web host opens another Library in place. Rebind after paths and the anchor change. */
   const detach = libraryAccess.onReopen(start);
@@ -29,14 +35,15 @@ export function startLibraryDisplacementWatch(): () => void {
   };
 }
 
-function watchOpenLibrary(): () => void {
+function watchOpenLibrary(look: () => Promise<void>): () => void {
+  const reconcile = () => inShownLibrary(look);
   let watcher: FSWatcher | null = null;
   let awaitingReturn = false;
   let warned = false;
   const stopNotices = onLibraryDisplaced(() => {
     if (!libraryAccess.isOpen()) return;
     awaitingReturn = true;
-    void reconcileLibrary().catch((cause: unknown) =>
+    void reconcile().catch((cause: unknown) =>
       log.warn("[pond library] couldn't mark saves with missing files", cause),
     );
   });
@@ -47,7 +54,7 @@ function watchOpenLibrary(): () => void {
     const placement = refreshLibraryPlacement(root);
     if (placement === "present" && awaitingReturn) {
       awaitingReturn = false;
-      void reconcileLibrary().catch((cause: unknown) =>
+      void reconcile().catch((cause: unknown) =>
         log.warn(
           "[pond library] couldn't restore saves after the folder returned",
           cause,

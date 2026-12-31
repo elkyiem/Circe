@@ -95,7 +95,10 @@ export interface SavesMutationQueryInputs {
     embedding: Array<number> | null;
     embeddingModel: string | null;
     embeddingInput: string | null;
+    /** The fingerprint `saves.embeddingInput` gave with the text, so the Library can keep the vector. */
+    content?: string | null;
   };
+  "saves.rebuildTextEmbeddings": { ids?: Array<string> };
   "saves.patchDerived": {
     id: string;
     patch: SavesDerivedPatch;
@@ -170,6 +173,7 @@ export interface SavesMutationQueryResults {
   "saves.resumeIngest": OkResult<{ resumed: number }>;
   "saves.setPhash": OkResult;
   "saves.setEmbedding": OkResult<{ embeddingInput: string | null }>;
+  "saves.rebuildTextEmbeddings": OkResult<{ cleared: number }>;
   "saves.patchDerived": OkResult;
   "saves.ensureTextCover": OkResult<{ captured: number }>;
   "saves.mergeDuplicates": OkResult<{ trashed: number }>;

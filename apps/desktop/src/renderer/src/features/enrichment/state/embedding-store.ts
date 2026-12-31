@@ -20,19 +20,27 @@ const OneRowSchema = z.object({
   embeddingModel: z.string().nullable().catch(null),
 });
 
+/** The vector the index holds now. Where the main process builds vectors, a copy kept here goes stale. */
+export async function readEmbedding(
+  id: string,
+): Promise<EmbeddingEntry | undefined> {
+  const row = OneRowSchema.parse(
+    await window.pond.query("saves.getEmbedding", { id }),
+  );
+  if (!row.embedding || !row.embeddingModel) return undefined;
+  return {
+    vec: Float32Array.from(row.embedding),
+    model: row.embeddingModel,
+  };
+}
+
 export async function embeddingFor(
   id: string,
 ): Promise<EmbeddingEntry | undefined> {
   const cached = store.state.byId.get(id);
   if (cached) return cached;
-  const row = OneRowSchema.parse(
-    await window.pond.query("saves.getEmbedding", { id }),
-  );
-  if (!row.embedding || !row.embeddingModel) return undefined;
-  const entry = {
-    vec: Float32Array.from(row.embedding),
-    model: row.embeddingModel,
-  };
+  const entry = await readEmbedding(id);
+  if (!entry) return undefined;
   store.setState((s) => {
     const byId = new Map(s.byId);
     byId.set(id, entry);
@@ -47,6 +55,8 @@ export async function setEmbedding(
   vec: Float32Array,
   model: string,
   input: string | null,
+  /** The fingerprint read with the text, so the Library can keep the vector for other computers. */
+  content: string | null = null,
 ): Promise<string | null> {
   /** A failed write reaches the sweep, which runs in the host's own window and records it. */
   const result = await window.pond.query("saves.setEmbedding", {
@@ -54,6 +64,7 @@ export async function setEmbedding(
     embedding: Array.from(vec),
     embeddingModel: model,
     embeddingInput: input,
+    content,
   });
   if (!result.ok) throw new Error("The vector wasn't saved.");
   store.setState((s) => {

@@ -1,6 +1,7 @@
 import { LEGACY_WATCHED_FOLDER_ID, PrefsSchema } from "@pond/schema/db";
-import type { SyncAccounts } from "@pond/schema/db";
+import type { DeepPartial, Prefs, SyncAccounts } from "@pond/schema/db";
 import { describe, expect, it } from "vitest";
+
 import {
   mergeAppSlice,
   mergePondSlice,
@@ -9,6 +10,15 @@ import {
   splitPrefsPatch,
   withoutFolderPrefs,
 } from "./prefs-scope";
+
+type LegacyPrefs = DeepPartial<Prefs> & {
+  window?: DeepPartial<Prefs["window"]> & { textZoom?: number };
+};
+
+function legacyWindowPrefs(textZoom: number): DeepPartial<Prefs> {
+  const prefs: LegacyPrefs = { window: { textZoom } };
+  return prefs;
+}
 
 it("keeps All and Trash visible in the sidebar", () => {
   const prefs = PrefsSchema.parse({
@@ -112,6 +122,13 @@ describe("splitPrefsPatch", () => {
     expect(mergeAppSlice({}, patch).system.fetchOnThisDevice).toBe(false);
   });
 
+  it("defaults to processing on each computer and keeps the switch out of the Library", () => {
+    expect(mergePrefs({}, {}).system.processOnThisDevice).toBe(true);
+    const patch = { system: { processOnThisDevice: false } };
+    expect(splitPrefsPatch(patch)).toEqual({ app: patch, pond: {} });
+    expect(mergeAppSlice({}, patch).system.processOnThisDevice).toBe(false);
+  });
+
   it("routes appearance (preferences) to the library slice", () => {
     const { app, pond } = splitPrefsPatch({
       preferences: { lightPresetId: "mint" },
@@ -121,9 +138,30 @@ describe("splitPrefsPatch", () => {
     expect(app).toEqual({ window: { restorePosition: false } });
   });
 
+  it("defaults text size and clamps invalid saved values", () => {
+    expect(PrefsSchema.parse({}).window.textSize).toBe(13);
+    expect(
+      PrefsSchema.parse({ window: { textSize: 16 } }).window.textSize,
+    ).toBe(16);
+    expect(
+      PrefsSchema.parse({ window: { textSize: 500 } }).window.textSize,
+    ).toBe(13);
+  });
+
+  it("migrates the first pass's percentage text size before defaults fill in", () => {
+    expect(mergeAppSlice(legacyWindowPrefs(100)).window.textSize).toBe(13);
+    expect(mergeAppSlice(legacyWindowPrefs(125)).window.textSize).toBe(16);
+    expect(mergeAppSlice(legacyWindowPrefs(150)).window.textSize).toBe(18);
+
+    const currentWins: LegacyPrefs = {
+      window: { textSize: 15, textZoom: 150 },
+    };
+    expect(mergeAppSlice(currentWins).window.textSize).toBe(15);
+  });
+
   it("keeps feedback and sidebar behavior in the app slice", () => {
     const { app, pond } = splitPrefsPatch({
-      window: { interfaceZoom: 150 },
+      window: { interfaceZoom: 150, textSize: 16 },
       sidebar: { badgeStyle: "none" },
       feedback: {
         sounds: { saveDeletion: false },
@@ -131,7 +169,7 @@ describe("splitPrefsPatch", () => {
       },
     });
     expect(app).toMatchObject({
-      window: { interfaceZoom: 150 },
+      window: { interfaceZoom: 150, textSize: 16 },
       sidebar: { badgeStyle: "none" },
       feedback: {
         sounds: { saveDeletion: false },

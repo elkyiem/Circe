@@ -427,6 +427,7 @@ export const libraryMenus = {
   viewPresetInventoryLabel: "Inventory",
 
   workspaceShowInFileManagerLabel: "Show in {fileManager}",
+  workspaceOpenInNewWindowLabel: "Open in New Window",
   workspaceRemoveFromListLabel: "Remove from List",
   workspaceLibraryActionsLabel: "{name} Actions",
   workspaceCurrentLibraryLabel: "Current Library",
@@ -475,6 +476,7 @@ export const libraryMenus = {
   sidebarSectionFishLabel: "Fish",
   sidebarSectionCanvasesLabel: "Canvases",
   sidebarSectionFoldersLabel: "Folders",
+  sidebarSectionExploreLabel: "Explore",
   sidebarGroupLibraryLabel: "Library",
   sidebarGroupHarvestingLabel: "Harvesting",
   sidebarDestinationAllLabel: "All",

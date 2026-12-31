@@ -11,6 +11,10 @@ import type {
   SaveLookup,
 } from "@pond/schema/native";
 import type {
+  SavedPostsPage,
+  SavedPostsPageResult,
+} from "@pond/schema/saved-posts";
+import type {
   BrowserAgent,
   ExtensionCookie,
   SessionImportResponse,
@@ -84,6 +88,7 @@ export interface NativePorts {
     cookies: Array<ExtensionCookie>,
     browser?: BrowserAgent,
   ) => Promise<SessionRefreshResponse>;
+  savedPostsPage?: (page: SavedPostsPage) => Promise<SavedPostsPageResult>;
   importSharedFiles?: (paths: Array<string>) => Promise<{ ids: Array<string> }>;
   navigate?: (target: AppNavigation) => Promise<void>;
   /** Writes memory for a `Pond --mcp` server, checking the person's setting first. */
@@ -99,6 +104,7 @@ const NOT_THE_EXTENSION: ReadonlySet<string> = new Set([
   "app.navigate",
   "memory.remember",
   "operations.list",
+  "operations.saveFile",
   "operations.preview",
   "operations.run",
   "files.import",
@@ -110,6 +116,7 @@ export function lastNativeContactAt(): number | null {
 }
 
 export interface OperationPorts {
+  saveFile: (libraryId: string, filePath: string) => Promise<JsonValue>;
   list: () => Promise<JsonValue>;
   preview: (request: ApiOperationRequest) => Promise<JsonValue>;
   run: (request: NativeOperationRun) => Promise<JsonValue>;
@@ -123,11 +130,22 @@ export type OperationOutcome =
 async function operationOutcome(
   req: Extract<
     NativeRequest,
-    { type: "operations.list" | "operations.preview" | "operations.run" }
+    {
+      type:
+        | "operations.saveFile"
+        | "operations.list"
+        | "operations.preview"
+        | "operations.run";
+    }
   >,
   ports: OperationPorts,
 ): Promise<OperationOutcome> {
   try {
+    if (req.type === "operations.saveFile")
+      return {
+        ok: true,
+        data: await ports.saveFile(req.libraryId, req.filePath),
+      };
     if (req.type === "operations.list") {
       return { ok: true, data: await ports.list() };
     }
@@ -164,6 +182,9 @@ export async function dispatchNative(
           ok: true,
           data: await ports.capture(req.draft, req.cookies, req.fishId),
         };
+      case "capture.queue":
+        if (!ports.capture) return { ok: false, error: "capture_unavailable" };
+        return { ok: true, data: await ports.capture(req.draft) };
       case "capture.status":
         if (!ports.captureStatus) {
           return { ok: false, error: "capture_unavailable" };
@@ -223,6 +244,13 @@ export async function dispatchNative(
         );
         return { ok: true, data };
       }
+      case "saved-posts.page": {
+        if (!ports.savedPostsPage) {
+          return { ok: false, error: "saved_posts_unavailable" };
+        }
+        const { type: _type, ...page } = req;
+        return { ok: true, data: await ports.savedPostsPage(page) };
+      }
       case "app.navigate": {
         if (!ports.navigate) {
           return { ok: false, error: "navigate_unavailable" };
@@ -247,6 +275,7 @@ export async function dispatchNative(
         }
         return { ok: true, data: await ports.rememberMemory(input.data) };
       }
+      case "operations.saveFile":
       case "operations.list":
       case "operations.preview":
       case "operations.run": {

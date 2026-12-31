@@ -40,6 +40,9 @@ export async function probe(): Promise<ProbeResult> {
                 : "Your Circé connection expired or was revoked. Open Connection to pair again.",
       };
     }
+    if (result.error === "offline" && result.queue) {
+      return { state: "offline", reason: "closed" };
+    }
     if (isUnreachable(result.error)) {
       return { state: "offline", reason: result.error };
     }

@@ -18,6 +18,7 @@ import type {
 } from "../../shared/enrichment-contracts";
 import { getDb } from "../db";
 import { safeHandle } from "../ipc/helpers";
+import { embeddingQueries } from "../ipc/queries/embedding";
 import { mediaProcessingQueries } from "../ipc/queries/media-processing";
 import {
   createMediaUnderstandingQueries,
@@ -37,6 +38,7 @@ import { libraryId } from "../paths";
 import { invalidateEnrichmentTask } from "./enrichment-tasks";
 import { executeTransaction, withMutationScope } from "./executor";
 import { libraryAccess } from "./library-access";
+import { inShownLibrary } from "./open-library";
 import { persistSave } from "./persist-save";
 import { getPrefs } from "./prefs";
 import { reconcileLibrary } from "./scan";
@@ -81,6 +83,8 @@ const reads = {
   "saves.patchDerived": savesQueries["saves.patchDerived"],
   /** The text a Save embeds, with a PDF's own words, is composed in main. */
   "saves.embeddingInput": savesQueries["saves.embeddingInput"],
+  "saves.rebuildTextEmbeddings": savesQueries["saves.rebuildTextEmbeddings"],
+  ...embeddingQueries,
   "tags.list": tagsQueries["tags.list"],
   "video.sampleFrames": videoQueries["video.sampleFrames"],
   "media.decodeAudio": mediaProcessingQueries["media.decodeAudio"],
@@ -100,6 +104,10 @@ function current(sender: number): Owner {
   )
     throw new Error("This enrichment owner is no longer active.");
   return owner;
+}
+/** The window's calls come from Electron, outside any Library, and work on the one it was started for. */
+function inOwnerLibrary<T>(run: () => Promise<T>): Promise<T> {
+  return libraryAccess.run(() => inShownLibrary(run));
 }
 function publish(next: EnrichmentStatus): void {
   state = EnrichmentStatusSchema.parse(next);
@@ -128,7 +136,7 @@ function register(): void {
   safeHandle(ENRICHMENT_IPC.query, (event, name: string, params) => {
     const active = current(event.sender.id);
     const parsed = QueryName.parse(name);
-    return libraryAccess.run(async () => {
+    return inOwnerLibrary(async () => {
       if (owner !== active) throw new Error("This enrichment owner stopped.");
       const input = z.record(z.string(), z.unknown()).parse(params ?? {});
       if (parsed === "saves.understandMedia")
@@ -154,7 +162,7 @@ function register(): void {
       })
       .strict()
       .parse(raw);
-    return libraryAccess.run(() =>
+    return inOwnerLibrary(() =>
       withMutationScope(async () => {
         if (owner !== active) throw new Error("This enrichment owner stopped.");
         const rows = await savesQueries["saves.getMany"]({ ids: [input.id] });

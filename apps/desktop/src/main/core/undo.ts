@@ -5,7 +5,9 @@ import type { UndoLatestResult, UndoStepOutcome } from "@shared/wire";
 import log from "electron-log/main.js";
 import { IPC } from "../../shared/constants";
 import type { HistoryState } from "../../shared/history-contracts";
+import { besideLibrary } from "../db";
 import { broadcast } from "../lib/broadcast";
+import { resolvePaths } from "../paths";
 import { executeBatch, mutationsSettled, withMutationScope } from "./executor";
 
 const MAX_HISTORY = 200;
@@ -39,11 +41,12 @@ export function createUndoHistory(
   createId: () => string = randomUUID,
   /** Resolves once changes already in flight have recorded their steps, so Undo never reverses the step before the latest. */
   settled: () => Promise<void> = async () => {},
+  initialRevision = 0,
 ) {
   const undoStack: Array<UndoStep> = [];
   const redoStack: Array<UndoStep> = [];
   let epoch = 0;
-  let revision = 0;
+  let revision = initialRevision;
   /** How many changes were ever recorded, to tell when one lands while a step commits. */
   let recorded = 0;
   let commandTail = Promise.resolve();
@@ -211,37 +214,73 @@ export function createUndoHistory(
     revision: (): number => revision,
   };
 }
-const history = createUndoHistory(
-  async (transactions) => {
-    await executeBatch(transactions);
-  },
-  (state) => broadcast(IPC.historyChanged, state),
-  randomUUID,
-  mutationsSettled,
-);
+type UndoHistory = ReturnType<typeof createUndoHistory>;
+
+/**
+ * Each Library has its own history. The window's Undo is the open Library's, so a change
+ * made in a Library this process only visits never replays in the open one.
+ */
+const histories = new Map<string, UndoHistory>();
+/** A new history counts on from the ones forgotten, so a stale browser tab never matches its revision. */
+let lastRevision = 0;
+
+function history(): UndoHistory {
+  const id = resolvePaths().libraryId;
+  let found = histories.get(id);
+  if (!found) {
+    found = createUndoHistory(
+      async (transactions) => {
+        await executeBatch(transactions);
+      },
+      (state) => broadcast(IPC.historyChanged, state),
+      randomUUID,
+      mutationsSettled,
+      lastRevision,
+    );
+    histories.set(id, found);
+  }
+  return found;
+}
+
 export function recordForUndo(transaction: Transaction): string | null {
-  return history.record([transaction]);
+  return history().record([transaction]);
 }
 export function recordBatchForUndo(
   transactions: Array<Transaction>,
   effects?: UndoEffects,
 ): string | null {
-  return history.record(transactions, effects);
+  return history().record(transactions, effects);
 }
 export const undoLatest = (expectedRevision?: number) =>
-  withMutationScope(() => history.undoLatest(expectedRevision));
+  withMutationScope(() => history().undoLatest(expectedRevision));
 export const redoLatest = (expectedRevision?: number) =>
-  withMutationScope(() => history.redoLatest(expectedRevision));
+  withMutationScope(() => history().redoLatest(expectedRevision));
 export const undo = (expectedRevision?: number) =>
-  withMutationScope(() => history.undo(expectedRevision));
+  withMutationScope(() => history().undo(expectedRevision));
 export const redo = (expectedRevision?: number) =>
-  withMutationScope(() => history.redo(expectedRevision));
+  withMutationScope(() => history().redo(expectedRevision));
 export const undoStep = (id: string) =>
-  withMutationScope(() => history.undoStep(id));
+  withMutationScope(() => history().undoStep(id));
 export const redoStep = (id: string) =>
-  withMutationScope(() => history.redoStep(id));
-export const canUndo = history.canUndo;
-export const canRedo = history.canRedo;
-export const undoRevision = history.revision;
+  withMutationScope(() => history().redoStep(id));
+export const canUndo: UndoHistory["canUndo"] = () => history().canUndo();
+export const canRedo: UndoHistory["canRedo"] = () => history().canRedo();
+export const undoRevision: UndoHistory["revision"] = () => history().revision();
 
-export const clearUndoHistory = history.clear;
+/**
+ * Forgets the steps of the Library the first window shows, and of any this process only
+ * visited: the Library changed under them. A Library a second window shows keeps its own.
+ */
+export function clearUndoHistory(): void {
+  for (const libraryId of histories.keys()) {
+    if (!besideLibrary(libraryId)) forgetUndoHistory(libraryId);
+  }
+}
+
+/** Forgets one Library's steps: its window closed. */
+export function forgetUndoHistory(libraryId: string): void {
+  const forgotten = histories.get(libraryId);
+  forgotten?.clear();
+  lastRevision = Math.max(lastRevision, forgotten?.revision() ?? 0);
+  histories.delete(libraryId);
+}

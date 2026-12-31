@@ -24,6 +24,10 @@ export const EXTENSION_REQUEST_ACCESS = {
   "operations.list": false,
   "operations.preview": false,
   "operations.run": false,
+  "operations.saveFile": false,
+  "saved-posts.page": true,
+  /** Only the local helper keeps a Save while Pond is closed. A paired extension asks for a retry. */
+  "capture.queue": false,
 } satisfies Record<NativeRequest["type"], boolean>;
 
 /** A separate unpacked build leaves an installed Pond extension and native host untouched. */

@@ -12,6 +12,7 @@ import {
 } from "./export-saves";
 import { copyPackageToLibrary, packageLibrary } from "./library-transfer-files";
 import { runLibraryTransfer } from "./library-transfers";
+import { inShownLibrary } from "./open-library";
 import { exportPondPackage, importPondPackage } from "./pond-package";
 import { retryShareLinkTransfer } from "./share-links";
 import { exportSharePage, loadSharePageViewer } from "./share-page";
@@ -36,7 +37,7 @@ export function copySaveSelectionToLibrary(
     }
   });
 }
-export function mergeLibraryFrom(source: string) {
+function mergeLibraryFrom(source: string) {
   return runLibraryTransfer(async () => {
     if ((await realpath(source)) === (await realpath(libraryRoot()))) {
       throw new Error("Choose a different library.");
@@ -49,6 +50,24 @@ export function mergeLibraryFrom(source: string) {
       await rm(temporary, { recursive: true, force: true });
     }
   });
+}
+/**
+ * Merges another Library into the one the window shows. Merge Library is asked for from the
+ * queue that changes of the open Library run in, outside any Library, and unlike those it
+ * closes nothing: it reads and writes the shown Library's index the whole way.
+ */
+export function mergeIntoShownLibrary(source: string) {
+  return inShownLibrary(() =>
+    runTransferJob(
+      {
+        kind: "merge_library",
+        origin: libraryRoot(),
+        destination: libraryRoot(),
+        source,
+      },
+      () => mergeLibraryFrom(source),
+    ),
+  );
 }
 async function executeRequest(request: TransferRequest) {
   if ((await realpath(request.origin)) !== (await realpath(libraryRoot()))) {

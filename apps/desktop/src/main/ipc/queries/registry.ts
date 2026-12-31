@@ -15,6 +15,7 @@ import { libraryAccess } from "../../core/library-access";
 import { currentLibraryId } from "../../core/prefs-scope";
 import { labelWork } from "../../lib/main-thread-work";
 import { agentControlOperations } from "../agent-controls";
+import { refuseQueryInSecondWindow } from "../second-window-access";
 import { accountsQueries } from "./accounts";
 import { agentQueries } from "./agent";
 import { agentOperationsForQueries } from "./agent-operations";
@@ -25,6 +26,7 @@ import { canvasesQueries } from "./canvases";
 import { conversionQueries } from "./conversion";
 import { downloaderQueries } from "./downloader";
 import { downloadsQueries } from "./downloads";
+import { embeddingQueries } from "./embedding";
 import { enrichmentQueries } from "./enrichment";
 import { excerptsQueries } from "./excerpts";
 import { exploreQueries } from "./explore";
@@ -70,6 +72,7 @@ const queryRegistry = {
   ...bulkQueries,
   ...openWithQueries,
   ...canvasesQueries,
+  ...embeddingQueries,
   ...excerptsQueries,
   ...exploreQueries,
   ...memoryQueries,
@@ -148,6 +151,7 @@ export async function runQuery(
   ) {
     throw new Error("This action is unavailable in this window.");
   }
+  refuseQueryInSecondWindow(event.sender.id, parsedName.data);
   const handler = queryRegistry[parsedName.data];
   if (!handler) throw new Error(`unknown query: ${name}`);
   const startedAt = performance.now();

@@ -50,7 +50,7 @@ import { createManualSave } from "../core/manual-import";
 import { importMymindExport } from "../core/mymind-import";
 import { readSave } from "../core/pipeline/workers/apply";
 import { exportPondPackage, importPondPackage } from "../core/pond-package";
-import { runTransferJob, transferJobStore } from "../core/transfer-jobs";
+import { ownTransferJobs, runTransferJob } from "../core/transfer-jobs";
 import { retryTransferJob } from "../core/transfer-operations";
 import { getDb } from "../db";
 import { broadcast } from "../lib/broadcast";
@@ -166,7 +166,7 @@ export function createWebFiles(root: string) {
     imports: packageImports,
     operations: {
       libraryRoot,
-      list: () => transferJobStore().list(),
+      list: ownTransferJobs,
       run: runTransferJob,
       retry: retryTransferJob,
       exportFiles: exportSavesToDirectory,

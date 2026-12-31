@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SOURCE_SYNC_PREFS } from "@pond/schema/db";
-import type { ConnectedAccount, Source } from "@pond/schema/db";
+import type { ConnectedAccount, ListKind, Source } from "@pond/schema/db";
 import Database from "better-sqlite3";
 import { app, BrowserWindow, session } from "electron";
 import log from "electron-log/main.js";
@@ -39,6 +39,7 @@ import {
   stopSourceForSignIn,
   withSourceTaskLease,
 } from "../pipeline/source-admission";
+import { claimDueTasks } from "../pipeline/task-queue";
 import { invalidatePrefs, setPrefs } from "../prefs";
 import {
   harvestInstagramLikedList,
@@ -304,19 +305,34 @@ const IN_PAGE_WALKS: Array<InPageWalk> = [
   },
 ];
 
-const turn = () =>
-  new Promise<void>((resolve) => {
-    setImmediate(() => setImmediate(resolve));
-  });
+const readingDisk = () =>
+  process.getActiveResourcesInfo().some((name) => name.startsWith("FSReq"));
 
-/** Moves the clock in short steps, so a watchdog can't fire while a run waits for the disk. */
+/** Lets the run go as far as it can, including any real file work, which the fake clock doesn't cover. */
+async function turn(): Promise<void> {
+  do {
+    await new Promise<void>((resolve) => {
+      setImmediate(() => setImmediate(resolve));
+    });
+  } while (readingDisk());
+}
+
+/** Goes up when a test starts and when it ends, so work left over from a test that timed out can tell. */
+let phase = 0;
+
+/**
+ * Moves the clock only between turns, so a watchdog can't fire while a run waits for the disk. A test that timed out
+ * stops here for good; otherwise it would start another run in the middle of the next test.
+ */
 async function drive<T>(work: Promise<T>): Promise<T> {
+  const started = phase;
   let running = true;
   const done = work.finally(() => {
     running = false;
   });
   while (running) {
     await turn();
+    if (phase !== started) return new Promise<never>(() => {});
     await vi.advanceTimersByTimeAsync(500);
   }
   return done;
@@ -336,6 +352,40 @@ const savedCount = async () =>
     .prepare("SELECT COUNT(*) FROM saves WHERE deleted_at IS NULL")
     .pluck()
     .get();
+
+/** Fetches that found something to queue. */
+const queued = async () =>
+  (await getDb()).$raw
+    .prepare("SELECT COUNT(*) FROM queue_generations")
+    .pluck()
+    .get();
+
+const posts = (count: number, from = 0) =>
+  Array.from({ length: count }, (_, n) => `${1_000_000 + from + n}`);
+
+/** Fails the second stored group, as if Pond had quit after the first. The trigger goes with the connection. */
+const quitAfterFirstGroup = async () =>
+  (await getDb()).$raw.exec(
+    `CREATE TEMP TRIGGER quit BEFORE INSERT ON main.saves
+    WHEN EXISTS (SELECT 1 FROM main.sync_actions)
+    BEGIN SELECT RAISE(ABORT, 'Pond quit'); END`,
+  );
+
+/** Saves an earlier fetch finished. */
+async function seedSaves(
+  { id, source }: ConnectedAccount,
+  sourceIds: ReadonlyArray<string>,
+  savedAt = 1000,
+  listKind: ListKind = "saved",
+): Promise<void> {
+  (await getDb()).$raw
+    .prepare(
+      `INSERT INTO saves (id, source, source_id, url, account_id, status, list_kinds, saved_at)
+      SELECT 'save-' || value, ?, value, 'https://example.com/' || value, ?, 'complete', json_array(?), ?
+      FROM json_each(?)`,
+    )
+    .run(source, id, listKind, savedAt, JSON.stringify(sourceIds));
+}
 
 /** The minute tick, then whatever fetch it started. */
 async function tick(isOnline = () => true): Promise<void> {
@@ -366,6 +416,8 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
   let answered = ANSWERED_REQUESTS;
   /** The computer's connection dropped, so nothing reaches a Source. */
   let dropped = false;
+  /** Addresses that never answer while the rest of the site does. */
+  let unreachable: RegExp | null = null;
   let refusal = 500;
   let permits: Database.Statement | undefined;
 
@@ -392,7 +444,9 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
   function send(url: string): Response {
     sent.push(url);
     if (sent.length > Number(permits?.get(source))) ungoverned.push(url);
-    if (dropped) throw new TypeError("Failed to fetch");
+    if (dropped || unreachable?.test(url)) {
+      throw new TypeError("Failed to fetch");
+    }
     if (sent.length > answered) {
       return new Response("", { status: refusal });
     }
@@ -486,6 +540,7 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
   beforeEach(() => {
     invalidatePaths();
     resolvePaths(mkdtempSync(join(directory, "library-")));
+    phase += 1;
     current = { live: true };
     partition = `persist:pond-test-${++tests}`;
     const network = sender();
@@ -494,6 +549,7 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
     ungoverned = [];
     answered = ANSWERED_REQUESTS;
     dropped = false;
+    unreachable = null;
     refusal = 500;
     cookies = [];
     site = null;
@@ -572,16 +628,6 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
   });
 
   it.each<[string, Source, () => Promise<{ ok: boolean }>]>([
-    [
-      "Twitter bookmarks",
-      "twitter",
-      () => harvestTwitterBookmarks({ knownIds: [] }, opts()),
-    ],
-    [
-      "Threads saved",
-      "threads",
-      () => harvestThreadsList("saved", { knownIds: [] }, opts()),
-    ],
     [
       "Substack subscriptions",
       "substack",
@@ -881,6 +927,8 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
   });
 
   const pagesRead = () => sent.filter((url) => url.includes("/feed/saved/"));
+  const listPages = () =>
+    sent.filter((url) => /\/feed\/saved\/|\/graphql\//.test(url));
 
   describe("a list longer than the Source allows at once", () => {
     const HOUR = 3_600_000;
@@ -957,6 +1005,7 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
     });
 
     afterEach(async () => {
+      phase += 1;
       await drive(until(() => inFlight.size === 0));
       await resumeAll();
       await resumeSource("instagram");
@@ -965,15 +1014,17 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
 
     /** Reads until the hourly budget runs out. Most of it is spent already, so a test needs few pages to get there. */
     async function readFirstPart({
-      forceFull = false,
       spent = 100,
+      ...options
+    }: Parameters<typeof syncAccount>[1] & {
+      spent?: number;
     } = {}): Promise<number> {
       const insert = (await getDb()).$raw.prepare(
         `INSERT INTO source_request_ledger (source, requested_at, permits)
         VALUES ('instagram', ?, 1)`,
       );
       for (let n = 1; n <= spent; n += 1) insert.run(Date.now() - n * 1000);
-      await drive(syncAccount(account.id, { forceFull }));
+      await drive(syncAccount(account.id, options));
       const read = pagesRead().length;
       expect(read).toBeGreaterThan(100 - spent);
       expect(read).toBeGreaterThan(10);
@@ -1259,7 +1310,7 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
       const { resumeCursor } = await getAccountSync(account.id);
       dropped = true;
       const waits: Array<number> = [];
-      for (;;) {
+      for (let drop = 0; drop < 10; drop++) {
         await waitUntilDue();
         const from = Date.now();
         await tick();
@@ -1362,7 +1413,8 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
       pages = 1000;
       const list = answer;
       await readFirstPart();
-      answer = (page) => ({ ...list(page % 90), next_max_id: `c${page + 1}` });
+      /** Long enough that no one part gives up on its own; what the parts read again has to add up. */
+      answer = (page) => ({ ...list(page % 50), next_max_id: `c${page + 1}` });
       expect(await partsRead(8)).toBeLessThan(8);
     });
 
@@ -1400,6 +1452,591 @@ describe.skipIf(!sqliteAvailable)("list sync requests", () => {
       expect(pagesRead()).toHaveLength(pages);
       expect(pagesRead().length).toBeGreaterThan(read);
       expect(await savedCount()).toBe(pages * POSTS_PER_PAGE);
+    });
+
+    it("goes on after a scheduled fetch that ran out before the posts it knows", async () => {
+      await patchAccountSync(account.id, {
+        lastFullSyncAt: "2026-01-01T00:00:00.000Z",
+      });
+      pages = 60;
+      const known = Array.from({ length: 20 }, (_, page) => `p${page + 40}n0`);
+      await seedSaves(account, known);
+      await readFirstPart({ trigger: "cron", maxItems: 10 });
+      expect(await savedCount()).toBeLessThan(pages);
+      await waitUntilDue();
+      await tick();
+      expect(await savedCount()).toBe(pages);
+      expect(pagesRead()).toHaveLength(42);
+      expect(await getAccountSync(account.id)).toMatchObject({
+        resumeCursor: null,
+        continuation: null,
+      });
+    });
+  });
+
+  async function restart(): Promise<void> {
+    closeDb();
+    invalidatePrefs();
+    await track(source);
+    pass(3_600_000);
+  }
+
+  describe("a fetch for new posts", () => {
+    const POSTS_PER_PAGE = 20;
+    /** Every list newest first, as the site shows it. */
+    let saved: Array<string> = [];
+    let liked: Array<string> = [];
+    /** The site parks Pond after this many more pages. */
+    let pagesAllowed = Number.POSITIVE_INFINITY;
+    let account: ConnectedAccount;
+
+    /** One page of a list, in each site's own shape. */
+    function listReply(url: string) {
+      const list = url.includes("/Likes") ? liked : saved;
+      const at = Number(/["=]c(\d+)/.exec(decodeURIComponent(url))?.[1] ?? 0);
+      const ids = list.slice(at, at + POSTS_PER_PAGE);
+      const next =
+        at + POSTS_PER_PAGE < list.length ? `c${at + POSTS_PER_PAGE}` : null;
+      const user = { username: "maker", screen_name: "maker", name: "Maker" };
+      if (source === "instagram") {
+        return {
+          items: ids.map((code) => ({
+            media: { code, media_type: 1, user, caption: `Post ${code}` },
+          })),
+          more_available: next !== null,
+          next_max_id: next,
+        };
+      }
+      if (source === "threads") {
+        return {
+          edges: ids.map((code) => ({
+            node: { code, user, caption: `Post ${code}` },
+          })),
+          page_info: { has_next_page: next !== null, end_cursor: next },
+        };
+      }
+      const entries = ids.map((id) => ({
+        entryId: `tweet-${id}`,
+        content: {
+          entryType: "TimelineTimelineItem",
+          itemContent: {
+            __typename: "TimelineTweet",
+            tweet_results: {
+              result: {
+                __typename: "Tweet",
+                rest_id: id,
+                legacy: { id_str: id, full_text: `Post ${id}` },
+                core: { user_results: { result: { core: user } } },
+              },
+            },
+          },
+        },
+      }));
+      const cursor = { entryId: "cursor-bottom", content: { value: next } };
+      const instructions = [
+        {
+          type: "TimelineAddEntries",
+          entries: next ? [...entries, cursor] : entries,
+        },
+      ];
+      return { data: { bookmark_timeline_v2: { timeline: { instructions } } } };
+    }
+
+    async function connect(
+      next: Source,
+      listKinds: Array<ListKind> = ["saved"],
+    ): Promise<void> {
+      await track(next);
+      site = {
+        name: next,
+        source: next,
+        read: async () => ({ ok: true }),
+        globals: {
+          __pondBookmarksRequest: { url: "/graphql/a/Bookmarks" },
+          __pondLikesRequest: { url: "/graphql/a/Likes" },
+          scrollBy(this: typeof globalThis) {
+            const request = { url: "/graphql/query", method: "GET" };
+            Object.assign(this, { __pondThreadsSavedRequest: request });
+          },
+        },
+        reply: () => {
+          pagesAllowed -= 1;
+          if (pagesAllowed === 0) setSourceCooldown(next, 3_600_000);
+          return listReply(sent.at(-1) ?? "");
+        },
+      };
+      account = await createAccount({
+        source: next,
+        handle: "reader",
+        identityKey: "42",
+        sync: {
+          ...DEFAULT_SOURCE_SYNC_PREFS,
+          lastFullSyncAt: "2026-01-01T00:00:00.000Z",
+          tweetLinksRepairedAt: "2026-01-01T00:00:00.000Z",
+          importScope: { listKinds },
+        },
+      });
+    }
+
+    /** A long import saves the newest part first, so the oldest posts have the latest `savedAt`. */
+    async function importInTwoParts(ids: Array<string>): Promise<void> {
+      await seedSaves(account, ids.slice(0, 400), 1000);
+      await seedSaves(account, ids.slice(400), 2000);
+    }
+
+    /** What an every-few-hours fetch runs. */
+    const scheduled = () =>
+      drive(syncAccount(account.id, { trigger: "cron", maxItems: 150 }));
+
+    beforeEach(() => {
+      stepClock();
+      answered = Number.POSITIVE_INFINITY;
+      cookies = [
+        { name: "sessionid", domain: ".instagram.com" },
+        { name: "ds_user_id", domain: ".instagram.com" },
+        { name: "sessionid", domain: ".threads.com" },
+        { name: "auth_token", domain: ".x.com" },
+      ].map((cookie) => ({ ...cookie, value: "42" }));
+      saved = [];
+      liked = [];
+      pagesAllowed = Number.POSITIVE_INFINITY;
+    });
+
+    it.each<Source>(["instagram", "twitter", "threads"])(
+      "stops after two known pages of a large %s import",
+      async (next) => {
+        await connect(next);
+        saved = posts(2000);
+        await importInTwoParts(saved);
+        await drive(syncAccount(account.id));
+        expect(listPages()).toHaveLength(2);
+        expect(await queued()).toBe(0);
+      },
+    );
+
+    it("stops after two known pages when every Save has the same date", async () => {
+      await connect("instagram");
+      saved = posts(2000);
+      await seedSaves(account, saved, 1000);
+      /** Full statistics let the planner read by date, which leaves the order of equal dates to the Save ID. */
+      (await getDb()).$raw.exec("PRAGMA analysis_limit = 0; ANALYZE");
+      await drive(syncAccount(account.id));
+      expect(listPages()).toHaveLength(2);
+      expect(await queued()).toBe(0);
+    });
+
+    it.each<Source>(["instagram", "twitter", "threads"])(
+      "saves all 300 new %s posts from one scheduled fetch",
+      async (next) => {
+        await connect(next);
+        saved = posts(360);
+        await seedSaves(account, saved.slice(300));
+        await scheduled();
+        expect(await savedCount()).toBe(360);
+        expect(listPages()).toHaveLength(17);
+      },
+    );
+
+    it("saves every new post after Pond quits while it reads the list", async () => {
+      await connect("instagram");
+      saved = posts(310);
+      await seedSaves(account, saved.slice(250));
+      const reading = scheduled();
+      await until(() => listPages().length > 3);
+      cancelAllSyncs();
+      await reading;
+      expect(await savedCount()).toBe(60);
+      await restart();
+      await scheduled();
+      expect(await savedCount()).toBe(310);
+    });
+
+    it.each<Source>(["instagram", "twitter", "threads"])(
+      "saves the rest after Pond quits while it stores new %s posts",
+      async (next) => {
+        await connect(next);
+        saved = posts(310);
+        await seedSaves(account, saved.slice(250));
+        await quitAfterFirstGroup();
+        await scheduled();
+        const stored = Number(await savedCount());
+        expect(stored).toBeGreaterThan(60);
+        expect(stored).toBeLessThan(310);
+        await restart();
+        await scheduled();
+        expect(await savedCount()).toBe(310);
+      },
+    );
+
+    it.each<Source>(["instagram", "twitter", "threads"])(
+      "downloads the newest posts of a first %s import first",
+      async (next) => {
+        await connect(next);
+        await patchAccountSync(account.id, { lastFullSyncAt: null });
+        saved = posts(300);
+        await drive(syncAccount(account.id));
+        expect(await savedCount()).toBe(300);
+        const claimed = await claimDueTasks({
+          owner: "test",
+          limit: 5,
+          availableInteractive: 0,
+          availableBackground: 5,
+          availableByOp: { harvest_metadata: 5 },
+        });
+        const sourceId = (await getDb()).$raw
+          .prepare("SELECT source_id FROM saves WHERE id = ?")
+          .pluck();
+        expect(claimed.map((task) => sourceId.get(task.saveId))).toEqual(
+          saved.slice(0, 5),
+        );
+      },
+    );
+
+    it.each<Source>(["instagram", "twitter", "threads"])(
+      "saves the rest after Pond quits while it stores a first %s import",
+      async (next) => {
+        await connect(next);
+        await patchAccountSync(account.id, { lastFullSyncAt: null });
+        saved = posts(300);
+        await quitAfterFirstGroup();
+        await drive(syncAccount(account.id));
+        const stored = Number(await savedCount());
+        expect(stored).toBeGreaterThan(0);
+        expect(stored).toBeLessThan(300);
+        await restart();
+        await scheduled();
+        expect(await savedCount()).toBe(300);
+      },
+    );
+
+    async function continueWhenDue(): Promise<void> {
+      const { continuation } = await getAccountSync(account.id);
+      const at = Date.parse(continuation?.at ?? "");
+      expect(at).toBeGreaterThan(Date.now());
+      pass(at - Date.now() + 1);
+      await tick();
+    }
+
+    describe.each<Source>(["twitter", "threads"])("cut short on %s", (next) => {
+      beforeEach(async () => {
+        await connect(next);
+        saved = posts(360);
+        await seedSaves(account, saved.slice(300));
+        pagesAllowed = 4;
+        await scheduled();
+        expect(await savedCount()).toBe(60 + 4 * POSTS_PER_PAGE);
+      });
+
+      it("goes on by itself until it reaches the posts it knows", async () => {
+        expect(await getAccountSync(account.id)).toMatchObject({
+          resumeCursor: "new:saved:c80",
+          continuation: { full: false },
+        });
+        await continueWhenDue();
+        expect(await savedCount()).toBe(360);
+        expect(listPages()).toHaveLength(17);
+        expect(await getAccountSync(account.id)).toMatchObject({
+          resumeCursor: null,
+          continuation: null,
+        });
+      });
+
+      it("goes on from its new place when it is cut short again", async () => {
+        pagesAllowed = 3;
+        await continueWhenDue();
+        expect(await getAccountSync(account.id)).toMatchObject({
+          resumeCursor: "new:saved:c140",
+        });
+        await continueWhenDue();
+        expect(await savedCount()).toBe(360);
+        expect(listPages()).toHaveLength(17);
+      });
+
+      it("goes on after Pond quits before the rest is due", async () => {
+        await restart();
+        await tick();
+        expect(await savedCount()).toBe(360);
+      });
+
+      it("keeps its place when you fetch new posts yourself", async () => {
+        const { resumeCursor, continuation } = await getAccountSync(account.id);
+        expect(continuation).not.toBeNull();
+        pass(Date.parse(continuation?.at ?? "") - Date.now() + 1);
+        saved.unshift(...posts(POSTS_PER_PAGE, 9000));
+        await drive(syncAccount(account.id));
+        expect(await getAccountSync(account.id)).toMatchObject({
+          resumeCursor,
+          continuation,
+        });
+      });
+    });
+
+    it.each([
+      { cancelled: false, title: "while the rest waits" },
+      { cancelled: true, title: "after you cancel the rest" },
+    ])("reads the whole list for Fetch Older Saves $title", async (run) => {
+      await connect("twitter", ["saved", "liked"]);
+      saved = posts(140);
+      await seedSaves(account, saved.slice(0, 100));
+      liked = posts(200, 5000);
+      await seedSaves(account, liked.slice(160), 1000, "liked");
+      pagesAllowed = 5;
+      await scheduled();
+      const { continuation } = await getAccountSync(account.id);
+      pass(Date.parse(continuation?.at ?? "") - Date.now() + 1);
+      if (run.cancelled) await stopSync(account.id);
+      await drive(syncAccount(account.id, { forceFull: true }));
+      expect(await savedCount()).toBe(340);
+      expect(await getAccountSync(account.id)).toMatchObject({
+        resumeCursor: null,
+        continuation: null,
+      });
+    });
+
+    it("reads bookmarks turned on while a fetch of X Likes is cut short", async () => {
+      await connect("twitter", ["liked"]);
+      saved = posts(140);
+      await seedSaves(account, saved.slice(0, 40));
+      liked = posts(200, 5000);
+      await seedSaves(account, liked.slice(160), 1000, "liked");
+      pagesAllowed = 3;
+      const running = scheduled();
+      await until(() => listPages().length > 0);
+      await patchAccountSync(account.id, {
+        importScope: { listKinds: ["saved", "liked"] },
+        lastFullSyncAt: null,
+        resumeCursor: null,
+        continuation: null,
+      });
+      await running;
+      pass(5 * 3_600_000);
+      await drive(syncAccount(account.id));
+      expect(await savedCount()).toBe(340);
+    });
+
+    /** Reads bookmarks and part of Likes, then loses the connection. */
+    async function dropDuringFirstLikes(): Promise<void> {
+      await connect("twitter", ["saved", "liked"]);
+      await patchAccountSync(account.id, { lastFullSyncAt: null });
+      saved = posts(100);
+      liked = posts(200, 5000);
+      pagesAllowed = 8;
+      await drive(syncAccount(account.id));
+      const { resumeCursor } = await getAccountSync(account.id);
+      expect(resumeCursor).toBe("liked:c60");
+      dropped = true;
+      await continueWhenDue();
+      expect(await getAccountSync(account.id)).toMatchObject({
+        resumeCursor,
+        lastFullSyncAt: null,
+        continuation: { tries: 1 },
+      });
+    }
+
+    it("finishes the Likes of a first import after the connection drops", async () => {
+      await dropDuringFirstLikes();
+      dropped = false;
+      await continueWhenDue();
+      expect(await savedCount()).toBe(300);
+      expect((await getAccountSync(account.id)).lastFullSyncAt).not.toBeNull();
+    });
+
+    it("goes back to bookmarks when X Likes never load", async () => {
+      await dropDuringFirstLikes();
+      for (const _ of [2, 3, 4, 5]) await continueWhenDue();
+      expect((await getAccountSync(account.id)).continuation).toBeNull();
+      dropped = false;
+      unreachable = /likes/i;
+      saved = [...posts(5, 9000), ...saved];
+      await scheduled();
+      pass(12 * 3_600_000);
+      await scheduled();
+      expect(await savedCount()).toBe(165);
+    });
+
+    it.each([
+      { cancelled: false, title: "waits" },
+      { cancelled: true, title: "is cancelled" },
+    ])(
+      "starts Fetch Older Saves at the top while the rest of an Instagram fetch $title",
+      async (run) => {
+        await connect("instagram");
+        saved = posts(360);
+        await seedSaves(account, saved.slice(300));
+        pagesAllowed = 4;
+        await scheduled();
+        const { continuation } = await getAccountSync(account.id);
+        pass(Date.parse(continuation?.at ?? "") - Date.now() + 1);
+        if (run.cancelled) await stopSync(account.id);
+        saved = [...posts(POSTS_PER_PAGE, 9000), ...saved];
+        await drive(syncAccount(account.id, { forceFull: true }));
+        expect(await savedCount()).toBe(380);
+        expect(await getAccountSync(account.id)).toMatchObject({
+          resumeCursor: null,
+          continuation: null,
+        });
+      },
+    );
+
+    it("finishes Fetch Older Saves over several clicks when you cancel each one", async () => {
+      await connect("instagram");
+      saved = posts(200);
+      for (let click = 0; click < 4; click += 1) {
+        pagesAllowed = 3;
+        await drive(syncAccount(account.id, { forceFull: true }));
+        await stopSync(account.id);
+        pass(2 * 3_600_000);
+      }
+      expect(await savedCount()).toBe(200);
+      expect(listPages()).toHaveLength(10);
+    });
+
+    it("continues a place that an older Pond stored over a newer one's", async () => {
+      await connect("instagram");
+      saved = posts(400);
+      pagesAllowed = 10;
+      await drive(syncAccount(account.id, { forceFull: true }));
+      expect(await savedCount()).toBe(200);
+      /** Pond 2.12.10 replaces `resumeCursor` and leaves this field as it was. */
+      await patchAccountSync(account.id, { newPostsCursor: "c80" });
+      pagesAllowed = 10;
+      await continueWhenDue();
+      expect(await savedCount()).toBe(400);
+    });
+
+    it("keeps fetching after a change of what to import and a dropped connection", async () => {
+      await connect("twitter");
+      saved = posts(360);
+      await seedSaves(account, saved.slice(300));
+      pagesAllowed = 4;
+      await scheduled();
+      let change: Promise<unknown> | undefined;
+      const unsubscribe = subscribeToSyncStatus(({ state }) => {
+        if (state !== "running") return;
+        change ??= patchAccountSync(account.id, {
+          importScope: { listKinds: ["saved", "liked"] },
+          lastFullSyncAt: null,
+          resumeCursor: null,
+          continuation: null,
+        });
+      });
+      dropped = true;
+      await continueWhenDue();
+      unsubscribe();
+      await change;
+      expect((await getAccountSync(account.id)).continuation).toBeNull();
+      dropped = false;
+      pass(5 * 3_600_000);
+      await scheduled();
+      expect(await savedCount()).toBe(360);
+    });
+
+    it.each<Source>(["twitter", "threads"])(
+      "doesn't hold back %s when it's cut short before any new post",
+      async (next) => {
+        await connect(next);
+        saved = posts(100);
+        await seedSaves(account, saved);
+        pagesAllowed = 1;
+        await scheduled();
+        expect(await getAccountSync(account.id)).toMatchObject({
+          resumeCursor: null,
+          continuation: null,
+        });
+      },
+    );
+
+    it("says how to get new posts that X refused partway", async () => {
+      await connect("twitter");
+      saved = posts(360);
+      await seedSaves(account, saved.slice(300));
+      refusal = 401;
+      answered = 4;
+      const messages: Array<string | undefined> = [];
+      const unsubscribe = subscribeToSyncStatus(({ message }) =>
+        messages.push(message),
+      );
+      await scheduled();
+      unsubscribe();
+      expect(messages.at(-1)).toContain("Use Fetch Older Saves to get them.");
+      expect((await getAccountSync(account.id)).continuation).toBeNull();
+    });
+
+    it("goes on with X Likes that were cut short", async () => {
+      await connect("twitter", ["saved", "liked"]);
+      saved = posts(100);
+      await seedSaves(account, saved);
+      liked = posts(200, 5000);
+      await seedSaves(account, liked.slice(160), 1000, "liked");
+      pagesAllowed = 5;
+      await scheduled();
+      expect(await getAccountSync(account.id)).toMatchObject({
+        resumeCursor: "new:liked:c60",
+      });
+      const before = listPages().length;
+      await continueWhenDue();
+      expect(await savedCount()).toBe(300);
+      expect(
+        listPages()
+          .slice(before)
+          .every((url) => url.includes("/Likes")),
+      ).toBe(true);
+    });
+
+    it("saves a new Like beside a large list of bookmarks", async () => {
+      await connect("twitter", ["saved", "liked"]);
+      saved = posts(2000);
+      await importInTwoParts(saved);
+      const [like, ...older] = posts(41, 5000);
+      liked = [`${like}`, ...older];
+      await seedSaves(account, older, 1000, "liked");
+      await scheduled();
+      expect(await savedCount()).toBe(2041);
+      expect(listPages()).toHaveLength(5);
+    });
+
+    it("knows a split post and a trashed one however long ago they were saved", async () => {
+      await connect("instagram");
+      saved = posts(2000);
+      await importInTwoParts(saved);
+      const { $raw } = await getDb();
+      const [, split, , trashed] = saved;
+      const raw = JSON.stringify({ split: { sourceId: split } });
+      $raw
+        .prepare(
+          `UPDATE saves SET source_id = source_id || ' 3f9a1c', raw_json = ?, raw_slim = ?
+          WHERE source_id = ?`,
+        )
+        .run(raw, raw, split);
+      $raw
+        .prepare("UPDATE saves SET deleted_at = 1 WHERE source_id = ?")
+        .run(trashed);
+      await scheduled();
+      expect(await savedCount()).toBe(1999);
+      expect(listPages()).toHaveLength(2);
+      expect(await queued()).toBe(0);
+    });
+
+    it("heals a failed Save on the first page of a large list", async () => {
+      await connect("instagram");
+      saved = posts(2000);
+      await importInTwoParts(saved);
+      const { $raw } = await getDb();
+      $raw
+        .prepare("UPDATE saves SET status = 'failed' WHERE source_id = ?")
+        .run(saved[2]);
+      const messages: Array<string | undefined> = [];
+      const unsubscribe = subscribeToSyncStatus(({ message }) =>
+        messages.push(message),
+      );
+      await scheduled();
+      unsubscribe();
+      expect(messages.at(-1)).toBe("Queued 0 new + recovered 1.");
+      expect(
+        $raw
+          .prepare("SELECT status, title FROM saves WHERE source_id = ?")
+          .get(saved[2]),
+      ).toEqual({ status: "ingesting", title: `Post ${saved[2]}` });
     });
   });
 

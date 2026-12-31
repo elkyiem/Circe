@@ -116,7 +116,13 @@ exports.circeIntentCases = [
         await expectIntent(query, ids, "Recreate");
 
         // The group and its tags exist exactly once, created on first use.
-        const groups = await intentGroups(query);
+        // The page fills the group after it tags the Saves.
+        const groups = await eventually(
+          () => intentGroups(query),
+          (found) =>
+            found[0]?.tagNames.length >= INTENTS.length ? found : null,
+          "the Intent group holds its tags",
+        );
         assert.equal(groups.length, 1, JSON.stringify(groups));
         const members = groups[0].tagNames.map(lower);
         for (const name of INTENTS)

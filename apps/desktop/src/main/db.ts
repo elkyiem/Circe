@@ -1,3 +1,15 @@
 export type { Db } from "./database/client";
-export { closeDb, drainDb, getDb, getGlobalDb } from "./database/lifecycle";
+export {
+  besideLibrary,
+  besideLibraryRoots,
+  closeDb,
+  drainDb,
+  getDb,
+  getGlobalDb,
+  openLibrary,
+  openLibraryIndex,
+  setLibraryHost,
+  shownLibrary,
+  setWriteScope,
+} from "./database/lifecycle";
 export { initializePondSchema } from "./database/pond-schema";

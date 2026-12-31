@@ -27,6 +27,7 @@ import { syncLibraryRootMetadata } from "./core/library-ops";
 import { stopLibraryTransfers } from "./core/library-transfers";
 import { startNoteLockSession } from "./core/note-lock/auto-lock";
 import { sweepLockedNotes } from "./core/note-lock/lock-note";
+import { inOpenLibrary, inShownLibrary } from "./core/open-library";
 import { flushGovernor } from "./core/pipeline/rate-governor";
 import {
   releaseReconcilerForQuit,
@@ -38,27 +39,12 @@ import { disposeQueueWorkerHost } from "./core/pipeline/worker-host";
 import { getPrefs } from "./core/prefs";
 import { closePreviewWindows } from "./core/preview-windows";
 import { closeQuickCapture } from "./core/quick-capture-overlay";
-import {
-  disposeHiddenWindow,
-  restoreInterruptedScreenshotThemes,
-} from "./core/refresh/harvest-window";
+import { disposeHiddenWindow } from "./core/refresh/harvest-window";
 import { disposeRenderCardWindow } from "./core/render-card";
 import { disposePostRenderHost } from "./core/render-post";
-import {
-  startStorageWatcher,
-  stopStorageWatcher,
-} from "./core/storage-watcher";
-import { recoverInterruptedSyncs, subscribeToSyncStatus } from "./core/sync";
-import { startLaunchSync } from "./core/sync/launch";
-import {
-  registerCacheMaintenanceCron,
-  registerInboxSnoozeCron,
-  registerListContinuationCron,
-  registerShareLinkExpiryCron,
-  registerSyncCron,
-  registerTrashCron,
-  registerYtDlpUpdateCron,
-} from "./crons";
+import { stopStorageWatcher } from "./core/storage-watcher";
+import { subscribeToSyncStatus } from "./core/sync";
+import { announceSyncStop } from "./core/sync/sync-status";
 import { toggleFileRing } from "./ipc/file-ring-overlay";
 import { loadQueryRegistry } from "./ipc/queries";
 import { waitForLibraryLocationChanges } from "./ipc/queries/library-locations";
@@ -71,15 +57,22 @@ import {
   stopLibraryBackgroundWork,
   watchLibraryFolder,
 } from "./library-services";
+import { startUpkeep } from "./library-upkeep";
 import { openAppGroupContainer } from "./native/app-group";
 import { writeNativeHostManifests } from "./native/manifests";
-import { safariSocketPath } from "./native/paths";
+import {
+  queuedSavesPath,
+  safariQueuedSavesPath,
+  safariSocketPath,
+} from "./native/paths";
+import { watchQueuedSaves } from "./native/queued-saves";
 import { startNativeServer, stopNativeServer } from "./native/server";
 import { libraryRoot, resolvePaths } from "./paths";
 import { runtimeControls } from "./runtime";
+import { startScheduledFetching } from "./scheduled-fetching";
 import { queueTrayRefresh } from "./tray";
 import type { RunningWebHost } from "./web";
-import { getMainWindow, initTray, summonMainWindow } from "./window";
+import { focusedLibraryWindow, initTray, openCommandWindow } from "./window";
 
 const SERVER_CLOSE_MS = 3000;
 
@@ -89,6 +82,7 @@ let webServer: RunningWebHost | null = null;
 
 /** Circé serves the Library to browsers when launched with CIRCE_WEB=1. */
 const webHostRequested = isCirceHostEnv(process.env);
+const stopQueuedSaves: Array<() => void> = [];
 
 export async function startBackgroundServices(
   rendererReady: Promise<void>,
@@ -127,33 +121,19 @@ export async function startBackgroundServices(
     registerNativeHosts(),
   ]);
 
-  await restoreInterruptedScreenshotThemes().catch((cause: unknown) =>
-    log.warn("[pond] screenshot theme restore failed", cause),
-  );
-  await recoverInterruptedSyncs().catch((cause: unknown) =>
-    log.warn("[pond] interrupted-sync recovery failed", cause),
-  );
-  await sweepLockedNotes().catch((cause: unknown) =>
+  await startUpkeep();
+  await inOpenLibrary(sweepLockedNotes).catch((cause: unknown) =>
     log.warn("[pond] locked Note sweep failed", cause),
   );
-  registerTrashCron();
-  registerInboxSnoozeCron();
-  registerShareLinkExpiryCron();
-  registerYtDlpUpdateCron();
-  registerSyncCron();
-  registerListContinuationCron();
-  registerCacheMaintenanceCron();
-  await startStorageWatcher().catch((cause: unknown) =>
-    log.warn("[pond] storage watcher failed to start", cause),
+  await startScheduledFetching();
+  /** A capture left unfinished belongs to the Library it was accepted in, and resumes there. */
+  void inOpenLibrary(() => captures.recover()).catch((cause: unknown) =>
+    log.warn("[pond] capture recovery failed", cause),
   );
-  void startLaunchSync().catch((cause: unknown) =>
-    log.warn("[pond] launch sync failed to start", cause),
-  );
-  void captures
-    .recover()
-    .catch((cause: unknown) =>
-      log.warn("[pond] capture recovery failed", cause),
-    );
+  /** Saves the browser extension sent while Pond was closed. */
+  takeQueuedSaves(queuedSavesPath());
+  /** Safari's handler can only write inside the App Group container, which `startNativeServers` has asked for by now. */
+  if (safariServer) takeQueuedSaves(safariQueuedSavesPath());
   void startAutoImport().catch((cause: unknown) =>
     log.warn("[pond] auto-import failed to start", cause),
   );
@@ -170,6 +150,21 @@ export async function startBackgroundServices(
     );
 
   subscribeToSyncStatus((status) => broadcast(IPC.syncStatus, status));
+}
+
+function takeQueuedSaves(folder: string): void {
+  void watchQueuedSaves(folder, (draft) =>
+    /** A queued Save is for the Library the window shows, and stays in it while it is captured. */
+    inShownLibrary(async () => {
+      await captures.accept(draft);
+    }),
+  )
+    .then((stop) => {
+      stopQueuedSaves.push(stop);
+    })
+    .catch((cause: unknown) =>
+      log.warn("[pond] queued saves failed to start", folder, cause),
+    );
 }
 
 /** Circé runs sandboxed and still serves the Local API. */
@@ -258,11 +253,12 @@ async function registerSummonHotkey() {
     {
       "app.summon": run(async () => {
         const { shortcuts } = await getPrefs();
-        const win = getMainWindow();
+        /** The shortcut is for the Library window in use: the one with the keyboard, else the one focused last. */
+        const win = focusedLibraryWindow();
         if (
           summonShortcutTarget(
             shortcuts.overrides,
-            Boolean(win && !win.isDestroyed() && win.isFocused()),
+            win !== null,
             process.platform === "darwin",
           ) === "renderer"
         ) {
@@ -272,7 +268,7 @@ async function registerSummonHotkey() {
           );
           return;
         }
-        await summonMainWindow();
+        await openCommandWindow();
       }),
       "app.file-ring": run(toggleFileRing),
       "app.quick-capture": run(toggleQuickCapture),
@@ -293,6 +289,7 @@ function withDeadline(work: Promise<void>, ms: number): Promise<void> {
 
 /** Windows ends the session without emitting before-quit, so this flushes what cannot be rebuilt. */
 export function flushForSessionEnd(): void {
+  announceSyncStop();
   void releaseReconcilerForQuit().catch((cause: unknown) =>
     log.warn("[pond] queue release failed", cause),
   );
@@ -308,6 +305,7 @@ export function flushForSessionEnd(): void {
 export async function stopBackgroundServices(
   closeHeadlessServer: () => Promise<void>,
 ): Promise<void> {
+  announceSyncStop();
   stopLibraryBackgroundWork();
   try {
     const { stopEnrichmentOwner } = await import("./core/enrichment-owner");
@@ -367,6 +365,7 @@ export async function stopBackgroundServices(
     );
     nativeServer = null;
     safariServer = null;
+    for (const stop of stopQueuedSaves.splice(0)) stop();
   } catch (error) {
     log.warn("[pond] native host close failed", error);
   }

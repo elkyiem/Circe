@@ -10,7 +10,11 @@ import {
   createQueueGeneration,
   releaseQueueGeneration,
 } from "../pipeline/queue-generations";
-import { walkTurnedAway, withKnownEnd } from "../pipeline/source-admission";
+import {
+  walkTurnedAway,
+  walkUnanswered,
+  withKnownEnd,
+} from "../pipeline/source-admission";
 import {
   harvestTwitterBookmarkFolder,
   harvestTwitterBookmarks,
@@ -35,11 +39,11 @@ import { collectionCheckDue, listHarvestPlan } from "./import-scope";
 import {
   formatListResume,
   parseListResume,
+  placeToKeep,
   resumeArgs,
   stoppedAt,
 } from "./list-resume";
 import {
-  loadAllKnownIds,
   loadSyncBaseline,
   patchAccountSync,
   persistWatermark,
@@ -58,7 +62,6 @@ export async function syncTwitter(
   account: ConnectedAccount,
   signal: AbortSignal,
   ev: SyncRunEvent,
-  maxItems?: number,
   forceFull = false,
   continuing = false,
 ): Promise<void> {
@@ -72,7 +75,7 @@ export async function syncTwitter(
   await patchAccountSync(accountId, { knownCount: baseline.total });
   const healing = loadSyncRecovery(db, source);
   log.info(
-    `[pond sync:twitter] starting for @${account.handle ?? accountId}; ${baseline.total} tweets already in library (${healing.healable.size} to heal, ${healing.revivable.size} deleted before ingest finished, ${baseline.full ? "full" : `incremental ${knownIds.size}-id window`})`,
+    `[pond sync:twitter] starting for @${account.handle ?? accountId}; ${baseline.total} tweets already in library (${healing.healable.size} to heal, ${healing.revivable.size} deleted before ingest finished, ${baseline.full ? "full" : `incremental, ${knownIds.size} known ids`})`,
   );
   emit({
     accountId,
@@ -90,13 +93,6 @@ export async function syncTwitter(
     account.sync,
     baseline.full,
   );
-  /** Reading a list to its end reaches saves older than the recent window, which must count as known. */
-  if (
-    !baseline.full &&
-    (repairLinks || (checkCollections && plan.collections))
-  ) {
-    for (const id of await loadAllKnownIds(account)) knownIds.add(id);
-  }
   const bookmarkArgs = {
     knownIds: readAll ? [] : Array.from(knownIds),
   };
@@ -112,9 +108,10 @@ export async function syncTwitter(
       emit({ accountId, source, state: "running", message });
     },
   };
-  const resume = baseline.full
-    ? parseListResume(account.sync.resumeCursor)
-    : null;
+  const resume =
+    baseline.full || continuing
+      ? parseListResume(account.sync.resumeCursor, baseline.full)
+      : null;
   const harvest: BookmarksHarvestResult = plan.collections
     ? await harvestFolders(plan.collections, folderArgs, harvestOpts)
     : plan.primary && resume?.kind !== "liked"
@@ -131,45 +128,7 @@ export async function syncTwitter(
   }
 
   if (!harvest.ok) {
-    if (harvest.reason === "auth_required") {
-      await patchAccountSync(accountId, { lastError: "auth_required" });
-      emit({
-        accountId,
-        source,
-        state: "auth_required",
-        message: "Sign in to Twitter to enable background sync.",
-        lastError: "auth_required",
-      });
-      ev.outcome = "auth_required";
-      return;
-    }
-    if (harvest.reason === "rate_limited") {
-      const waitMin = harvest.retryAfterSec
-        ? Math.max(1, Math.round(harvest.retryAfterSec / 60))
-        : null;
-      await patchAccountSync(accountId, { lastError: "rate_limited" });
-      emit({
-        accountId,
-        source,
-        state: "paused",
-        message: waitMin
-          ? `Twitter asked us to slow down. Paused ~${waitMin} min to protect your account.`
-          : "Twitter asked us to slow down. Paused to protect your account.",
-        lastError: "rate_limited",
-      });
-      ev.outcome = "rate_limited";
-      return;
-    }
-    await patchAccountSync(accountId, { lastError: harvest.reason });
-    emit({
-      accountId,
-      source,
-      state: "error",
-      message: `Couldn't read bookmarks: ${harvest.reason}.`,
-      lastError: harvest.reason,
-    });
-    ev.outcome = "error";
-    ev.error = { name: "HarvestError", message: harvest.reason };
+    await failRun(account, ev, "bookmarks", harvest);
     return;
   }
 
@@ -192,12 +151,26 @@ export async function syncTwitter(
             withKnownEnd(await harvestTwitterLikes(args, options)),
         },
       );
+  /**
+   * The connection dropped before this run read any of the rest of Likes, so it keeps the place for the next try.
+   * Only a continued run does, because its tries run out; otherwise Likes that never load would hold back Bookmarks.
+   */
+  if (
+    continuing &&
+    !plan.collections &&
+    resume?.kind === "liked" &&
+    likes?.ok === false &&
+    likes.reason === "timeout" &&
+    walkUnanswered()
+  ) {
+    await failRun(account, ev, "Likes", likes);
+    return;
+  }
   const likesStart = resumeArgs("liked", resume).resumeCursor;
   const stop =
     bookmarksStop ?? (likes && stoppedAt("liked", likes, likesStart));
   /** A walk keeps what it read when the sign-in ends partway, so its result doesn't say so. */
   const turnedAway = walkTurnedAway();
-  const unfinished = baseline.full ? stop : null;
   const gaps: Array<string> = [];
   if (likes && !likes.ok) {
     log.warn(`[pond sync:twitter] likes harvest failed: ${likes.reason}`);
@@ -253,28 +226,24 @@ export async function syncTwitter(
     });
   }
 
-  const allFresh = entries.filter((e) => !knownIds.has(e.tweetId));
-  /** A capped run can't move its place in the list, so a walk that reads the whole list queues all it read. */
-  const fresh =
-    maxItems && maxItems > 0 && !baseline.full && !resume
-      ? allFresh.slice(0, maxItems)
-      : allFresh;
+  const fresh = entries.filter((e) => !knownIds.has(e.tweetId));
   const recovery = pickRecovery(
     entries,
     healing,
     { sourceId: (e) => e.tweetId, seed: buildTwitterBookmarkSeed },
-    new Set(allFresh.map((e) => e.tweetId)),
+    new Set(fresh.map((e) => e.tweetId)),
   );
-  if (maxItems && allFresh.length > fresh.length) {
-    log.info(
-      `[pond sync:twitter] test cap active. Enqueueing ${fresh.length} of ${allFresh.length} fresh bookmarks`,
-    );
-  }
-  /** The place stays put when a capped run left posts unqueued, or while an older walk is still waiting to go on. */
+  const unfinished = placeToKeep(stop, {
+    full: baseline.full,
+    continuing,
+    fresh: fresh.length,
+  });
+  /** The place stays put while an older walk is still waiting to go on. */
   const keepsPlace =
-    fresh.length < allFresh.length ||
-    (!baseline.full && Boolean(account.sync.continuation));
-  const resumeCursor = keepsPlace ? undefined : formatListResume(unfinished);
+    !continuing && !baseline.full && Boolean(account.sync.continuation);
+  const resumeCursor = keepsPlace
+    ? undefined
+    : formatListResume(unfinished, baseline.full);
   const planNext = async (created: number) =>
     resumeCursor === undefined
       ? undefined
@@ -285,7 +254,7 @@ export async function syncTwitter(
           created,
           turnedAway,
           first: entries[0]?.tweetId ?? null,
-          reread: entries.length - allFresh.length,
+          reread: entries.length - fresh.length,
           known: Math.max(knownIds.size, baseline.total) + created,
         });
   const total = fresh.length + recovery.length;
@@ -313,7 +282,7 @@ export async function syncTwitter(
       uncollected,
     );
     const continuation = await planNext(0);
-    if (unfinished) gaps.push(remainNote(continuation));
+    if (unfinished) gaps.push(remainNote(continuation, baseline.full));
     const lastSyncedAt = await persistWatermark(accountId, {
       full: baseline.full && !unfinished,
       newestId: null,
@@ -360,7 +329,12 @@ export async function syncTwitter(
       if (entry.listKinds) item.listKinds = entry.listKinds;
       return item;
     }),
-    { trigger: "sync:twitter", accountId, generationId },
+    {
+      trigger: "sync:twitter",
+      accountId,
+      generationId,
+      storeOldestFirst: !baseline.full,
+    },
   ).finally(() => releaseQueueGeneration(generationId));
   const succeeded = bulk.created + bulk.existing;
   ev.enqueue = { succeeded, failed: bulk.failed };
@@ -377,7 +351,7 @@ export async function syncTwitter(
   );
 
   const continuation = await planNext(bulk.created);
-  if (unfinished) gaps.push(remainNote(continuation));
+  if (unfinished) gaps.push(remainNote(continuation, baseline.full));
   const lastSyncedAt = await persistWatermark(accountId, {
     full: baseline.full && !unfinished,
     newestId: resume ? null : (fresh[0]?.tweetId ?? null),
@@ -400,6 +374,54 @@ export async function syncTwitter(
     lastSyncedAt,
     lastError: null,
   });
+}
+
+/** Ends a run that couldn't read its list. The stored place stays as it was. */
+async function failRun(
+  { id: accountId, source }: ConnectedAccount,
+  ev: SyncRunEvent,
+  list: "bookmarks" | "Likes",
+  failure: Extract<BookmarksHarvestResult, { ok: false }>,
+): Promise<void> {
+  if (failure.reason === "auth_required") {
+    await patchAccountSync(accountId, { lastError: "auth_required" });
+    emit({
+      accountId,
+      source,
+      state: "auth_required",
+      message: "Sign in to Twitter to enable background sync.",
+      lastError: "auth_required",
+    });
+    ev.outcome = "auth_required";
+    return;
+  }
+  if (failure.reason === "rate_limited") {
+    const waitMin = failure.retryAfterSec
+      ? Math.max(1, Math.round(failure.retryAfterSec / 60))
+      : null;
+    await patchAccountSync(accountId, { lastError: "rate_limited" });
+    emit({
+      accountId,
+      source,
+      state: "paused",
+      message: waitMin
+        ? `Twitter asked us to slow down. Paused ~${waitMin} min to protect your account.`
+        : "Twitter asked us to slow down. Paused to protect your account.",
+      lastError: "rate_limited",
+    });
+    ev.outcome = "rate_limited";
+    return;
+  }
+  await patchAccountSync(accountId, { lastError: failure.reason });
+  emit({
+    accountId,
+    source,
+    state: "error",
+    message: `Couldn't read ${list}: ${failure.reason}.`,
+    lastError: failure.reason,
+  });
+  ev.outcome = "error";
+  ev.error = { name: "HarvestError", message: failure.reason };
 }
 
 /** Walks folders one at a time; a missing folder is skipped, while a sign-out or rate limit stops the run. */

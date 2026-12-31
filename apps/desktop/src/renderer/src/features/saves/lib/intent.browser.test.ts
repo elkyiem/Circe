@@ -31,7 +31,6 @@ const membershipChange: WireSyncAction = {
   modelId: "intent",
   action: "I",
   data: null,
-  prevData: null,
   actor: "user",
   actorReason: null,
   createdAt: 0,

@@ -63,7 +63,7 @@ export function createLibraryAccess() {
       }
     },
     async transition<T>(dependencies: {
-      prepare: () => Promise<void>;
+      prepare: () => Promise<void> | void;
       operation: () => Promise<T>;
       keepClosed: () => boolean;
       drainTimeoutMs?: number;

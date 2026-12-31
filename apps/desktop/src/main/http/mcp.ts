@@ -2,6 +2,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import log from "electron-log/main.js";
 import { Hono } from "hono";
 import { createPondServer, loadPondSkills } from "../core/agent/mcp/server";
+import { inShownLibrary } from "../core/open-library";
 
 /**
  * Pond's MCP server over Streamable HTTP, for hosts that reach servers by URL
@@ -32,6 +33,6 @@ export function mcpRoutes(version: string): Hono {
     { onerror: (error) => log.warn("[pond http] MCP request failed", error) },
   );
   const routes = new Hono();
-  routes.all("/", (c) => handler.fetch(c.req.raw));
+  routes.all("/", (c) => inShownLibrary(async () => handler.fetch(c.req.raw)));
   return routes;
 }

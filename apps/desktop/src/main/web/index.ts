@@ -7,7 +7,8 @@ import { z } from "zod";
 import { IPC } from "../../shared/constants";
 import { ENRICHMENT_IPC } from "../../shared/enrichment-contracts";
 import { stringifyWebValue } from "../../shared/web-serialization";
-import { registerSyncActionListener } from "../core/executor";
+import type { WireSyncAction } from "../../shared/wire";
+import { inShownLibrary } from "../core/open-library";
 import { getPrefs, setVideoDownloadPrefs } from "../core/prefs";
 import { registerTransferDelivery } from "../core/transfer-delivery";
 import {
@@ -20,8 +21,7 @@ import {
   undoStep,
 } from "../core/undo";
 import { libraryLocationOpenQueries } from "../ipc/queries/library-location-open";
-import { toWireSyncAction } from "../ipc/wire";
-import { subscribeBroadcast } from "../lib/broadcast";
+import { subscribeBroadcast } from "../lib/broadcast-listeners";
 import { resolveMainOut } from "../lib/resolve-preload";
 import { libraryId, libraryRoot } from "../paths";
 import { webAgentStream } from "./agent";
@@ -184,6 +184,7 @@ export async function startWebHost() {
   );
   if (fixtures) await setVideoDownloadPrefs({ autoDownload: true }, "twitter");
   const config: WebHost = {
+    inLibrary: inShownLibrary,
     replay: async (input, scope, signal) =>
       Response.json(await replay.request(input, scope, signal)),
     copyLibrary: async (input, expected, session) =>
@@ -296,10 +297,12 @@ export async function startWebHost() {
         if (name) listener({ name, data: stringifyWebValue(payload) });
       }),
     media: serveWebMedia,
+    /** The executor and the text embedding worker both announce changes on this channel. */
     subscribe: (listener) =>
-      registerSyncActionListener((action) =>
-        listener(toWireSyncAction(action)),
-      ),
+      subscribeBroadcast((channel, payload) => {
+        if (channel === IPC.syncAction)
+          listener(z.custom<WireSyncAction>().parse(payload));
+      }),
   };
   if (fixtures) {
     config.fixture = (kind) => enqueueFixture(kind, `http://127.0.0.1:${port}`);

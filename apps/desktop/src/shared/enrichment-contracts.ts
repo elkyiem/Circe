@@ -87,19 +87,9 @@ function inferenceSchema<
     z.object({ op: z.literal("clipImage"), image }).strict(),
     z
       .object({
-        op: z.literal("clipAesthetic"),
-        image,
-        labels: z.array(z.string().max(1000)).max(1000),
-      })
-      .strict(),
-    z
-      .object({
         op: z.literal("sensitiveContent"),
         images: z.array(image).min(1).max(32),
       })
-      .strict(),
-    z
-      .object({ op: z.literal("embedText"), text: z.string().max(100_000) })
       .strict(),
     z
       .object({

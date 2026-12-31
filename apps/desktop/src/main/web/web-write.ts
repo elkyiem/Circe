@@ -25,6 +25,9 @@ const OWN_LOCK_WRITES = new Set<WebQueryName>([
   "excerpts.moveToSource",
   "excerpts.undo",
   "excerpts.updateFromSource",
+  /** Adding a folder stops the watchers first, and a scan that is importing commits through the queue. */
+  "autoImport.addLink",
+  "autoImport.cancelLink",
 ]);
 
 /** Runs a browser's write in the mutation queue, unless the write queues its own commits. */

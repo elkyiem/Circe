@@ -1,6 +1,7 @@
 import type { Prefs } from "@pond/schema/db";
 import { z } from "zod";
 import { DEFAULT_INGEST_PORT } from "../shared/constants";
+import { outsideLibrary } from "./database/guest";
 
 interface RuntimeServer {
   port: number;
@@ -70,7 +71,8 @@ export function createRuntimeControls(deps: RuntimeDependencies) {
     const port = policy.port ?? (prefs.api.port || DEFAULT_INGEST_PORT);
     const bind = policy.port ? "loopback" : prefs.api.bindAddress;
     try {
-      httpServer = await deps.startHttpServer(port, bind);
+      /** The server outlives the Library whose window restarts it. */
+      httpServer = await outsideLibrary(() => deps.startHttpServer(port, bind));
     } catch (error) {
       httpError = listenFailure(
         ListenErrorSchema.safeParse(error).data?.code,

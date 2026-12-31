@@ -6,7 +6,9 @@ import type { MenuActionEvent, MenuActionId } from "../../shared/constants";
 import { resolveShortcuts } from "../../shared/shortcuts";
 import type { ShortcutId, ShortcutPreferences } from "../../shared/shortcuts";
 import { routeCombineImagesZoom } from "../core/combine-images-window";
+import { libraryStillOpen } from "../core/open-library";
 import { reconcileLibrary } from "../core/scan";
+import { inFocusedLibrary } from "../core/window-library";
 import { menuAccelerator } from "../lib/menu-accelerator";
 import { libraryRoot } from "../paths";
 import { openRemoteLibraryWindow } from "../remote-library/window";
@@ -18,7 +20,10 @@ import { selectAllInTextField } from "./select-all";
 import type { AppMenuContext } from "./types";
 
 export interface AppMenuRuntimeDeps {
+  /** The Library window a command is for, brought forward: the one focused last. */
   focusedOrMain: () => BrowserWindow | null;
+  /** Asks for a Library and opens it in a window of its own. */
+  openLibraryInNewWindow: () => void;
   /** Resolves after a recreated Library window finishes loading, so callers can send it IPC. */
   openLibraryWindow: () => Promise<void>;
   shortcuts: ShortcutPreferences;
@@ -88,21 +93,27 @@ export function createAppMenuContext(deps: AppMenuRuntimeDeps): AppMenuContext {
     openExternalUrl: (url: string) => () => {
       void shell.openExternal(url);
     },
+    openLibraryInNewWindow: deps.openLibraryInNewWindow,
     openLibraryWindow: () => void deps.openLibraryWindow(),
     openRecent: (id: string) => async () => {
       await deps.openLibraryWindow();
       deps.focusedOrMain()?.webContents.send(IPC.menuOpenSave, id);
     },
     rescanLibrary: () => {
-      void reconcileLibrary().catch((cause: unknown) =>
-        log.warn("[pond menu] rescan failed", cause),
+      void inFocusedLibrary(() =>
+        reconcileLibrary().catch((cause: unknown) => {
+          /** Opening another Library stops this scan on purpose. */
+          if (libraryStillOpen()) log.warn("[pond menu] rescan failed", cause);
+        }),
       );
     },
     reloadLibrary: () => {
       deps.focusedOrMain()?.webContents.reload();
     },
     revealLibrary: () => {
-      void shell.openPath(libraryRoot());
+      void inFocusedLibrary(async () => libraryRoot()).then((root) =>
+        shell.openPath(root),
+      );
     },
     sendMenuAction,
     showLogs: () => {
@@ -117,7 +128,7 @@ export function createAppMenuContext(deps: AppMenuRuntimeDeps): AppMenuContext {
 async function verifyLibrary() {
   try {
     const { verifyLibraryIntegrity } = await import("../core/library-ops");
-    await verifyLibraryIntegrity();
+    await inFocusedLibrary(verifyLibraryIntegrity);
   } catch (error) {
     log.warn("[pond menu] verify failed", error);
   }

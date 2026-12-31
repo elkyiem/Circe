@@ -8,7 +8,7 @@ import { videoQueries } from "../ipc/queries/video";
 import { extractFrameAt } from "../lib/ffmpeg-frame";
 import { isPathInside } from "../lib/path-identity";
 import { libraryId, libraryRoot } from "../paths";
-import { servePondMedia } from "../protocol";
+import { servePondUrl } from "../protocol";
 import { WebRequestError } from "./errors";
 import { indexedMediaPath } from "./media";
 
@@ -150,7 +150,7 @@ export function createWebVideo() {
       const root = await realpath(join(libraryRoot(), "_video_cache"));
       const path = await realpath(join(root, filename));
       if (!isPathInside(root, path)) return new Response(null, { status: 404 });
-      const response = await servePondMedia(
+      const response = await servePondUrl(
         new Request(`pond://_video_cache/${filename}`, {
           method: request.method,
           headers: request.headers,

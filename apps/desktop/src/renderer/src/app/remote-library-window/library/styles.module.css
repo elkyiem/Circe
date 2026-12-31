@@ -51,6 +51,10 @@
 }
 
 .notice {
+  display: flex;
+  gap: var(--ds-space-md);
+  align-items: center;
+  min-height: 28px;
   padding: var(--ds-space-md) var(--ds-space-2xl);
   margin: 0;
   font-size: var(--ds-text-small);
@@ -63,6 +67,16 @@
   flex: 1;
   min-height: 0;
   border-top: var(--ds-border-width) solid var(--ds-border-subtle);
+}
+
+.sidebar {
+  display: flex;
+  flex: 0 0 220px;
+  flex-direction: column;
+  gap: var(--ds-space-xl);
+  padding: var(--ds-space-xl) var(--ds-space-lg);
+  overflow-y: auto;
+  border-right: var(--ds-border-width) solid var(--ds-border-subtle);
 }
 
 .list {
@@ -176,6 +190,13 @@
   border-radius: var(--ds-radius-md);
 }
 
+.detail-head {
+  display: flex;
+  gap: var(--ds-space-md);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
 .detail-title {
   margin: 0;
   font-size: var(--ds-text-title);
@@ -200,4 +221,79 @@
   color: var(--ds-foreground-secondary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.tags {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-sm);
+  align-self: stretch;
+}
+
+.tags .label {
+  margin: 0;
+}
+
+/* A long row of chips wraps onto the next line. */
+.chips {
+  flex-wrap: wrap;
+}
+
+.add {
+  display: flex;
+}
+
+.add > * {
+  flex: 1;
+}
+
+.error {
+  margin: 0;
+  font-size: var(--ds-text-small);
+  line-height: var(--ds-leading-small);
+  color: var(--ds-danger-foreground);
+}
+
+/* The panel scrolls, so nothing in it gives up height when the controls outgrow the window. */
+.details > * {
+  flex-shrink: 0;
+}
+
+.places {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-sm);
+  align-items: flex-start;
+}
+
+.all {
+  display: block;
+  padding: 0;
+  font: inherit;
+  font-size: var(--ds-text-small);
+  line-height: var(--ds-leading-small);
+  color: var(--ds-foreground-primary);
+  text-align: start;
+  cursor: default;
+  background: none;
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+}
+
+.all:focus-visible {
+  outline: 2px solid var(--ds-foreground-primary);
+  outline-offset: 2px;
+}
+
+.all[aria-pressed="true"] {
+  font-weight: var(--ds-weight-semibold);
+}
+
+.limit {
+  padding: var(--ds-space-2xl) 0;
+  margin: 0;
+  font-size: var(--ds-text-small);
+  line-height: var(--ds-leading-small);
+  color: var(--ds-foreground-secondary);
+  text-align: center;
 }

@@ -102,6 +102,7 @@ export const SIDEBAR_SECTIONS = [
   "fish",
   "canvases",
   "folders",
+  "explore",
 ] as const;
 
 export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number];
@@ -160,8 +161,15 @@ const sidebar = z.object({
       fish: z.boolean().catch(true),
       canvases: z.boolean().catch(true),
       folders: z.boolean().catch(true),
+      explore: z.boolean().catch(true),
     })
-    .catch({ smartFolders: true, fish: true, canvases: true, folders: true }),
+    .catch({
+      smartFolders: true,
+      fish: true,
+      canvases: true,
+      folders: true,
+      explore: true,
+    }),
   destinations: z
     .object({
       all: z.boolean().catch(true),
@@ -276,6 +284,27 @@ export const WINDOW_MATERIALS = [
 
 export type WindowMaterial = (typeof WINDOW_MATERIALS)[number];
 
+export const TEXT_SIZE_MIN = 11;
+export const TEXT_SIZE_DEFAULT = 13;
+export const TEXT_SIZE_MAX = 18;
+export const TEXT_SIZE_PRESETS: ReadonlyArray<number> = Array.from(
+  { length: TEXT_SIZE_MAX - TEXT_SIZE_MIN + 1 },
+  (_, index) => TEXT_SIZE_MIN + index,
+);
+
+/** How far Text Size scales text, icons and rows from their default. Rounded so CSS and row math agree. */
+export function textSizeScale(textSize: number): number {
+  return Number((textSize / TEXT_SIZE_DEFAULT).toFixed(4));
+}
+
+/** Body text size in pixels. Text Size saved as a percentage by the first pass becomes the nearest body size. */
+export function textSizeFromLegacyZoom(textZoom: number): number {
+  return Math.min(
+    TEXT_SIZE_MAX,
+    Math.max(TEXT_SIZE_MIN, Math.round((textZoom / 100) * TEXT_SIZE_DEFAULT)),
+  );
+}
+
 export const WindowPrefsSchema = z.object({
   closeToTray: z.boolean().catch(false),
   launchHidden: z.boolean().catch(false),
@@ -287,6 +316,12 @@ export const WindowPrefsSchema = z.object({
   appIcon: z.string().min(1).catch(DEFAULT_APP_ICON),
   appIconMatchesLibrary: z.boolean().catch(false),
   interfaceZoom: z.number().int().min(50).max(200).catch(100),
+  textSize: z
+    .number()
+    .int()
+    .min(TEXT_SIZE_MIN)
+    .max(TEXT_SIZE_MAX)
+    .catch(TEXT_SIZE_DEFAULT),
   translucent: z.boolean().catch(true),
   translucentMaterial: z.enum(WINDOW_MATERIALS).catch("sidebar"),
   translucentTint: z.number().int().min(0).max(100).catch(60),
@@ -300,11 +335,34 @@ export type InterfaceLanguage = (typeof INTERFACE_LANGUAGES)[number];
 const system = z.object({
   language: z.enum(INTERFACE_LANGUAGES).catch("system"),
   fetchOnThisDevice: z.boolean().catch(true),
+  processOnThisDevice: z.boolean().catch(true),
   proxyMode: z.enum(["system", "direct", "manual"]).catch("system"),
   proxyUrl: z.string().catch(""),
   hardwareAcceleration: z.boolean().catch(true),
   dockVisibility: z.enum(["automatic", "always"]).catch("automatic"),
 });
+
+/**
+ * Where a folder that isn't on this computer gets its files: an iCloud Shared
+ * Album open to anyone with its link, or a Google Drive folder Pond signs in to read.
+ */
+export const RemoteFolderSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("icloud-album"),
+    album: z.string().min(1),
+    /** An album from before iOS 27, which Apple serves from other servers. */
+    legacy: z.boolean().catch(false),
+    /** The album's name when Pond last read it. */
+    name: z.string().nullable().catch(null),
+  }),
+  z.object({
+    kind: z.literal("google-drive"),
+    folder: z.string().min(1),
+    name: z.string().nullable().catch(null),
+  }),
+]);
+
+export type RemoteFolder = z.infer<typeof RemoteFolderSchema>;
 
 export const WatchedFolderSchema = z.object({
   /** Stays the same for the folder's life, so rules and history can point at it. */
@@ -314,6 +372,13 @@ export const WatchedFolderSchema = z.object({
   mode: z.enum(["copy", "move"]).catch("copy"),
   /** The nickname shown in place of the folder's name. */
   label: z.string().trim().min(1).max(80).nullable().catch(null),
+  /** Set on a folder added from a link. Its `path` is then that link, not a folder on disk. */
+  remote: RemoteFolderSchema.optional().catch(undefined),
+  /**
+   * The Library the folder was added in, the only one it imports into. Absent on a folder
+   * saved before folders had an owner, until a Library takes it.
+   */
+  libraryId: z.string().min(1).optional().catch(undefined),
 });
 
 export type WatchedFolder = z.infer<typeof WatchedFolderSchema>;
@@ -527,6 +592,16 @@ export const AgentRunControlsSchema = z.object({
 });
 export type AgentRunControls = z.infer<typeof AgentRunControlsSchema>;
 
+const noAccess = { search: false, export: false, remember: false, edit: false };
+const libraryAccess = z
+  .object({
+    search: z.boolean(),
+    export: z.boolean(),
+    remember: z.boolean(),
+    edit: z.boolean(),
+  })
+  .catch(noAccess);
+
 const agent = z.object({
   userProfile: z.string().max(8000).optional(),
   responseInstructions: z.string().max(8000).optional(),
@@ -543,14 +618,19 @@ const agent = z.object({
   enabledKeys: z.record(z.string(), z.boolean()).catch({}),
   addedProviders: z.array(z.string()).catch([]),
   connectedLocalProviders: z.record(z.string(), z.boolean()).optional(),
-  mcpSearch: z.boolean().catch(true),
   mcpOpen: z.boolean().catch(true),
-  mcpExport: z.boolean().catch(true),
-  /** Off until the person turns it on: an agent that writes memory shapes what every other agent reads. */
-  mcpRemember: z.boolean().catch(false),
   /** Circé: client names whose agent may write the person's context and rules, and correct them. Empty until the person names one. */
   mcpTrustedClients: z.array(z.string().trim().min(1).max(48)).catch([]),
-  mcpEdit: z.boolean().catch(false),
+  mcpAccess: z
+    .object({
+      defaults: libraryAccess,
+      libraries: z.record(z.string(), libraryAccess),
+    })
+    .catch({ defaults: noAccess, libraries: {} })
+    .default({
+      defaults: { ...noAccess, search: true, export: true },
+      libraries: {},
+    }),
 });
 
 const ai = z.object({

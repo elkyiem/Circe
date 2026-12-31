@@ -14,6 +14,11 @@ import { onTabSaved, saveFromSite } from "./capture";
 import { registerConnectionMessages } from "./connection";
 import { libraryTargets, probeLibrary } from "./library";
 import { createMenus, handleCommand, handleMenuClick } from "./menus";
+import {
+  endSavedPosts,
+  startSavedPosts,
+  takeSavedPostsPage,
+} from "./saved-posts";
 import { startSavedState } from "./saved-state";
 import { startSessionConnect, startSessionFollow } from "./session";
 import { syncSettings } from "./settings";
@@ -79,6 +84,15 @@ export default defineBackground(() => {
     handleOverlayResult(data, sender.tab),
   );
 
+  onMessage("savedPostsStart", ({ data, sender }) =>
+    startSavedPosts(data, sender.tab?.id),
+  );
+  onMessage("savedPostsPage", ({ data, sender }) =>
+    takeSavedPostsPage(data, sender.tab?.id),
+  );
+  onMessage("savedPostsEnd", ({ data, sender }) =>
+    endSavedPosts(data, sender.tab?.id),
+  );
   onMessage("gesture", ({ data, sender }) => handleGesture(data, sender.tab));
   onMessage("probe", () => probeLibrary());
   onMessage("libraryTargets", () => libraryTargets());

@@ -10,7 +10,7 @@ import {
 export { ApiOperationRequestSchema, ApiOperationRunSchema };
 
 /** Bumped on every change to the HTTP contract: minor for additions, major for breaks. */
-export const API_VERSION = "2.3.0";
+export const API_VERSION = "2.4.0";
 
 export const API_ERROR_CODES = [
   "invalid_json",
@@ -29,6 +29,9 @@ export const API_ERROR_CODES = [
   "library_mismatch",
   "stale_preview",
   "library_unavailable",
+  "library_busy",
+  "library_not_found",
+  "library_held",
   "internal",
 ] as const;
 export const ApiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -224,6 +227,10 @@ export const ApiSavesGetParamsSchema = z
       .optional()
       .catch(undefined),
     source: z.string().optional().catch(undefined),
+    /** Only Saves filed directly in this folder. */
+    folderId: z.string().optional().catch(undefined),
+    /** Only Saves that carry this tag, spelled as stored. */
+    tag: z.string().optional().catch(undefined),
   })
   .catch({});
 
@@ -333,6 +340,15 @@ export const ApiNoteRequestSchema = z.object({
   note: z.string().max(8192).nullable(),
 });
 
+/** The most characters a Save's name holds when it is set through the API. */
+export const API_SAVE_TITLE_MAX = 200;
+
+export const ApiTitleRequestSchema = z.object({
+  libraryId: z.string().optional(),
+  id: z.string().min(1),
+  title: z.string().trim().min(1).max(API_SAVE_TITLE_MAX),
+});
+
 export const ApiRatingRequestSchema = z.object({
   libraryId: z.string().optional(),
   ids: SaveIdsSchema,
@@ -350,6 +366,8 @@ export const ApiEditResultSchema = z.object({
 });
 
 export const ApiLibrarySchema = z.object({
+  /** Absent before 2.4. Null for a folder Pond has never opened. Pass it as `libraryId`. */
+  id: z.string().nullable().optional(),
   path: z.string(),
   name: z.string(),
   active: z.boolean(),
@@ -411,6 +429,7 @@ export type ApiEditTagsRequest = z.input<typeof ApiEditTagsRequestSchema>;
 export type ApiEditFoldersRequest = z.input<typeof ApiEditFoldersRequestSchema>;
 export type ApiSaveIdsRequest = z.input<typeof ApiSaveIdsRequestSchema>;
 export type ApiNoteRequest = z.input<typeof ApiNoteRequestSchema>;
+export type ApiTitleRequest = z.input<typeof ApiTitleRequestSchema>;
 export type ApiRatingRequest = z.input<typeof ApiRatingRequestSchema>;
 export type ApiFavoriteRequest = z.input<typeof ApiFavoriteRequestSchema>;
 export type ApiSwitchLibraryRequest = z.input<

@@ -1,4 +1,5 @@
 import "@pond/theme/motion.css";
+import { TEXT_SIZE_DEFAULT, textSizeScale } from "@pond/schema/db";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
@@ -6,6 +7,8 @@ import { saveFolderPresentation } from "@/features/library/state/folder-presenta
 import { folders } from "@/features/library/state/folders";
 import { getLibraryNav } from "@/features/library/state/library-chrome";
 import { getViewState } from "@/features/library/state/view-store";
+import { libraryScopedKey } from "@/shared/lib/library-scope";
+import { patchPrefsSection } from "@/shared/state/prefs";
 import { bridge } from "@/shared/test/pond-bridge";
 import { wireSave } from "@/shared/test/wire-save";
 import { createFolderSidebarHarness, folder } from "../test-harness";
@@ -332,6 +335,7 @@ describe("folder sidebar tree", () => {
     document.documentElement.removeAttribute("data-reduce-motion");
     document.documentElement.style.removeProperty("--ds-duration-snap");
     document.documentElement.style.removeProperty("--ds-duration-medium");
+    document.documentElement.style.removeProperty("--ds-text-row-scale");
     return harness.cleanup();
   });
 
@@ -471,7 +475,6 @@ describe("folder sidebar tree", () => {
     expect(items.some((item) => item === "Delete")).toBe(false);
     expect(document.body.textContent).toContain("Quick Access");
     expect(items.some((item) => item.includes("Sort By"))).toBe(true);
-    expect(items.some((item) => item.includes("Customize Folder"))).toBe(true);
     expect(items.some((item) => item.includes("Icon"))).toBe(true);
     expect(items.some((item) => item.includes("Color"))).toBe(true);
     expect(
@@ -808,7 +811,10 @@ describe("folder sidebar tree", () => {
         folder("Zulu"),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     await harness.mount();
     await settleSidebarLayout(harness);
@@ -850,7 +856,10 @@ describe("folder sidebar tree", () => {
         ...Array.from({ length: 64 }, (_, index) => folder(`Below ${index}`)),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     harness.host.style.display = "flex";
     harness.host.style.height = "560px";
@@ -893,6 +902,47 @@ describe("folder sidebar tree", () => {
     }
   });
 
+  it.each([11, 18])(
+    "sizes the list to its rows at Text Size %i",
+    async (textSize) => {
+      const count = 200;
+      harness.set({
+        folders: Array.from({ length: count }, (_, index) =>
+          folder(`Folder ${index}`),
+        ),
+      });
+      await folders.refresh();
+      harness.host.style.display = "flex";
+      harness.host.style.height = "560px";
+      harness.host.style.overflow = "hidden";
+      document.documentElement.style.setProperty(
+        "--ds-text-row-scale",
+        String(textSizeScale(textSize)),
+      );
+      await harness.mount();
+      await act(async () => patchPrefsSection("window", { textSize }));
+      await settleSidebarLayout(harness);
+
+      const scroller = folderScroller();
+      scroller.scrollTop = scroller.scrollHeight;
+      const lastId = `Folder ${count - 1}`;
+      await vi.waitFor(() => expect(liveSortableRow(lastId)).not.toBeNull());
+      const last = liveSortableRow(lastId)?.getBoundingClientRect();
+      const tree = document.querySelector(
+        '[role="tree"][aria-label="Folders"]',
+      );
+      if (!last || !tree) throw new Error("Missing folder list");
+
+      const list = tree.getBoundingClientRect();
+      expect(Math.abs(last.bottom - list.bottom)).toBeLessThan(2);
+      expect(Math.abs(list.height - count * last.height)).toBeLessThan(8);
+      /** The prefs store outlives the harness, so later tests would inherit this size. */
+      await act(async () =>
+        patchPrefsSection("window", { textSize: TEXT_SIZE_DEFAULT }),
+      );
+    },
+  );
+
   it("keeps the mounted rows bounded when a large branch expands", async () => {
     harness.set({
       folders: [
@@ -903,7 +953,10 @@ describe("folder sidebar tree", () => {
         ...Array.from({ length: 40 }, (_, index) => folder(`After ${index}`)),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Archive"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Archive"]),
+    );
     await folders.refresh();
     harness.host.style.display = "flex";
     harness.host.style.height = "560px";
@@ -954,7 +1007,10 @@ describe("folder sidebar tree", () => {
         folder("Zulu"),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     await harness.mount();
     await settleSidebarLayout(harness);
@@ -1043,7 +1099,7 @@ describe("folder sidebar tree", () => {
         ],
       });
       localStorage.setItem(
-        "pond:collapsed-folders",
+        libraryScopedKey("pond:collapsed-folders"),
         JSON.stringify(["Travel"]),
       );
       await folders.refresh();
@@ -1081,7 +1137,7 @@ describe("folder sidebar tree", () => {
       ],
     });
     localStorage.setItem(
-      "pond:collapsed-folders",
+      libraryScopedKey("pond:collapsed-folders"),
       JSON.stringify(["Alpha", "Travel"]),
     );
     await folders.refresh();
@@ -1103,7 +1159,10 @@ describe("folder sidebar tree", () => {
   it("runs at full length when the duration token is minified to seconds", async () => {
     document.documentElement.style.setProperty("--ds-duration-snap", ".15s");
     harness.set({ folders: [folder("Travel"), folder("Tickets", "Travel")] });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     await harness.mount();
     await settleSidebarLayout(harness);
@@ -1126,7 +1185,10 @@ describe("folder sidebar tree", () => {
         folder("Zulu"),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     await harness.mount();
     await settleSidebarLayout(harness);
@@ -1274,7 +1336,10 @@ describe("folder sidebar tree", () => {
         folder("Zulu"),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     await harness.mount();
     await settleSidebarLayout(harness);
@@ -1313,7 +1378,10 @@ describe("folder sidebar tree", () => {
         folder("Zulu"),
       ],
     });
-    localStorage.setItem("pond:collapsed-folders", JSON.stringify(["Travel"]));
+    localStorage.setItem(
+      libraryScopedKey("pond:collapsed-folders"),
+      JSON.stringify(["Travel"]),
+    );
     await folders.refresh();
     await harness.mount();
     await settleSidebarLayout(harness);
@@ -1581,7 +1649,7 @@ describe("folder sidebar tree", () => {
       ],
     });
     localStorage.setItem(
-      "pond:collapsed-folders",
+      libraryScopedKey("pond:collapsed-folders"),
       JSON.stringify(["Travel", "Europe"]),
     );
     await folders.refresh();

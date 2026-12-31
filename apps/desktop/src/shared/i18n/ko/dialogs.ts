@@ -36,6 +36,10 @@ export const dialogs = {
   importFilesTitle: "파일 가져오기",
   importFoldersTitle: "폴더 가져오기",
   watchFolderPrompt: "감시할 폴더를 선택하세요",
+  googleSignedInMessage:
+    "Pond가 Google에 로그인했습니다. 이 탭을 닫아도 됩니다.",
+  googleSignInStoppedMessage:
+    "Google 로그인이 완료되지 않았습니다. Pond로 돌아가 다시 시도하세요.",
   openWithTitle: "다음으로 열기",
 
   linkedLibraryCaption: "연결된 라이브러리 열기",
@@ -110,6 +114,8 @@ export const dialogs = {
   newLibraryFailedDetail:
     "새 라이브러리를 만들 수 없습니다. 대신 기존 라이브러리를 찾아 열어 보세요.",
 
+  libraryWindowClosedMessage: "{name} 창이 닫혔습니다",
+  libraryWindowClosedDetail: "폴더가 더 이상 {path}에 없습니다.",
   missingLibraryWindowCaption: "라이브러리를 찾을 수 없음",
   remoteLibraryWindowTitle: "원격 라이브러리",
   quickCaptureWindowTitle: "빠른 캡처",

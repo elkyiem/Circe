@@ -17,7 +17,11 @@ const DEVICE_SECTIONS = new Set([
   "shortcuts",
 ]);
 const Patch = z.record(z.string(), z.record(z.string(), z.json()));
-const DeviceWindow = WindowPrefsSchema.pick({ interfaceZoom: true }).partial();
+const DeviceWindow = WindowPrefsSchema.pick({
+  interfaceZoom: true,
+  textSize: true,
+}).partial();
+const DEVICE_WINDOW_KEYS = new Set(Object.keys(DeviceWindow.shape));
 
 type FolderViews = Prefs["folderViews"];
 
@@ -67,10 +71,13 @@ export function createBrowserPreferences(input: {
 }) {
   let host = input.initial;
   const listeners = new Set<(prefs: Prefs) => void>();
-  const read = () => {
-    const stored = z
+  const readStored = () =>
+    z
       .record(z.string(), z.json())
       .parse(JSON.parse(input.readDevice() ?? "{}"));
+  const readDeviceWindow = () => DeviceWindow.parse(readStored().window ?? {});
+  const read = () => {
+    const stored = readStored();
     const resolved = PrefsSchema.parse({
       ...host,
       ...Object.fromEntries(
@@ -121,8 +128,11 @@ export function createBrowserPreferences(input: {
           DEVICE_SECTIONS.has(section),
         ),
       );
-      if (patch.window && Object.hasOwn(patch.window, "interfaceZoom"))
-        devicePatch.window = DeviceWindow.parse(patch.window);
+      const deviceWindow = Object.entries(patch.window ?? {}).filter(([key]) =>
+        DEVICE_WINDOW_KEYS.has(key),
+      );
+      if (deviceWindow.length)
+        devicePatch.window = Object.fromEntries(deviceWindow);
       const hostPatch = Object.fromEntries(
         Object.entries(patch).flatMap(([section, value]) => {
           if (DEVICE_SECTIONS.has(section)) return [];
@@ -130,7 +140,7 @@ export function createBrowserPreferences(input: {
             section === "window"
               ? Object.fromEntries(
                   Object.entries(value).filter(
-                    ([key]) => key !== "interfaceZoom",
+                    ([key]) => !DEVICE_WINDOW_KEYS.has(key),
                   ),
                 )
               : value;
@@ -158,6 +168,8 @@ export function createBrowserPreferences(input: {
         );
       if (Object.keys(hostPatch).length) host = await input.saveHost(hostPatch);
       const next = merge(read());
+      /** Text size follows the host until this device picks its own. */
+      const stored = readDeviceWindow();
       input.writeDevice(
         JSON.stringify(
           Object.fromEntries([
@@ -165,7 +177,14 @@ export function createBrowserPreferences(input: {
             ...Object.entries(next).filter(([section]) =>
               DEVICE_SECTIONS.has(section),
             ),
-            ["window", { interfaceZoom: next.window.interfaceZoom }],
+            [
+              "window",
+              {
+                ...stored,
+                ...devicePatch.window,
+                interfaceZoom: next.window.interfaceZoom,
+              },
+            ],
           ]),
         ),
       );

@@ -50,8 +50,14 @@ async function checksum(path: string) {
   return { sha256: hash.digest("hex"), size };
 }
 
+/** Leaves the checksum empty, which counts as unknown. */
+async function sizeOnly(path: string) {
+  return { sha256: "", size: (await stat(path)).size };
+}
+
 async function inventory(
   root: string,
+  read = checksum,
   directory = root,
 ): Promise<Array<BackupEntry>> {
   const files: Array<BackupEntry> = [];
@@ -67,11 +73,11 @@ async function inventory(
       );
     }
     if (entry.isDirectory()) {
-      files.push(...(await inventory(root, path)));
+      files.push(...(await inventory(root, read, path)));
     } else if (entry.isFile()) {
       files.push({
         path: relative(root, path).split(sep).join("/"),
-        ...(await checksum(path)),
+        ...(await read(path)),
       });
     }
   }
@@ -151,7 +157,7 @@ async function validateReferences(
       if (
         !original ||
         original.size !== file.size ||
-        (file.sha256 && original.sha256 !== file.sha256)
+        (file.sha256 && original.sha256 && original.sha256 !== file.sha256)
       ) {
         throw new Error(
           `An original is missing or damaged in Save ${item.id}: ${file.path}`,
@@ -179,6 +185,15 @@ export async function hasLibraryBackupManifest(
 export async function isLibraryBackup(directory: string): Promise<boolean> {
   const manifest = await stat(join(directory, MANIFEST)).catch(() => null);
   return Boolean(manifest?.isFile());
+}
+
+/**
+ * Checks that a Library's records can be read and that every original they list is there at its
+ * recorded size, without reading the originals. `verifyLibraryBackup` also compares their contents.
+ */
+export async function checkLibraryFiles(directory: string): Promise<void> {
+  const root = await realpath(directory);
+  await validateReferences(root, await inventory(root, sizeOnly));
 }
 
 export async function verifyLibraryBackup(directory: string) {

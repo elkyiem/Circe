@@ -18,6 +18,7 @@ import {
   IconBrandBluesky,
   IconBrandCosmos,
   IconBrandDribbble,
+  IconBrandFacebook,
   IconBrandGithub,
   IconBrandLinkedIn,
   IconBrandMarked,
@@ -46,6 +47,7 @@ import type { ComponentType, ReactNode, SVGProps } from "react";
 import { HOOK_SOURCES, harvestSourceForUrl } from "@/sources";
 import { sendMessage } from "@/utils/messaging";
 import type { CaptureTool, ToolResult } from "@/utils/messaging";
+import { isSavedPostsUrl } from "@/utils/saved-posts";
 import { UNREACHABLE_COPY } from "@/utils/unreachable";
 import { useLibrary } from "@/utils/use-library";
 import { useActiveTab, useShortcuts } from "../hooks";
@@ -136,15 +138,18 @@ const LOGOS = {
   bluesky: IconBrandBluesky,
   marked: IconBrandMarked,
   linkedin: IconBrandLinkedIn,
+  facebook: IconBrandFacebook,
   mymind: IconBrandMymind,
 } satisfies Record<ExternalSource, ComponentType<SVGProps<SVGSVGElement>>>;
 
 function Harvest({
   source,
+  label,
   disabled,
   onRun,
 }: {
   source: ExternalSource;
+  label: string;
   disabled: boolean;
   onRun: () => void;
 }) {
@@ -161,9 +166,7 @@ function Harvest({
         <BrandTile size={16}>
           <Logo />
         </BrandTile>
-        <span className={styles.label}>
-          Harvest {HOOK_SOURCES[source].item}
-        </span>
+        <span className={styles.label}>{label}</span>
       </Button>
     </nav>
   );
@@ -311,7 +314,8 @@ function Commands({
     );
   }
 
-  if (result.state === "offline") {
+  const closed = result.state === "offline" && result.reason === "closed";
+  if (result.state === "offline" && !closed) {
     const copy = UNREACHABLE_COPY[result.reason];
     return (
       <Shell returned={returned}>
@@ -378,6 +382,12 @@ function Commands({
           Pond can&apos;t capture this page. Open a regular web page to save it.
         </p>
       ) : null}
+      {closed && tabId !== undefined ? (
+        <p className={styles.notice} role="status">
+          {UNREACHABLE_COPY.closed.title}. It adds what you save when it next
+          opens.
+        </p>
+      ) : null}
       {error ? (
         <p key={error} className={styles.notice} role="alert" data-error>
           {error}
@@ -386,8 +396,17 @@ function Commands({
       {harvest ? (
         <Harvest
           source={harvest}
+          label={`Harvest ${HOOK_SOURCES[harvest].item}`}
           disabled={tabId === undefined}
           onRun={() => void run("page")}
+        />
+      ) : null}
+      {isSavedPostsUrl(tab?.url) ? (
+        <Harvest
+          source="linkedin"
+          label="Import Saved Posts"
+          disabled={tabId === undefined}
+          onRun={() => void run("saved-posts")}
         />
       ) : null}
       {GROUPS.map((group) => (

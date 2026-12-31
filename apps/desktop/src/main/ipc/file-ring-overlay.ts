@@ -17,9 +17,11 @@ import { dropIntoFolder } from "../core/file-ring-overlay/drop";
 import type { OverlayDropDeps } from "../core/file-ring-overlay/drop";
 import { addSavesToFolder, listFolders } from "../core/folders";
 import { importFiles } from "../core/import-files";
+import { noteOverlayLibrary } from "../core/overlay-libraries";
 import { getPrefs } from "../core/prefs";
 import { resolveSaveDrop } from "../core/save-drag-session";
 import { querySidebarCounts } from "../core/sidebar-counts";
+import { focusedLibrary, inLibraryOf } from "../core/window-library";
 import { getDb } from "../db";
 import { handleDeepLink } from "../deep-link";
 import {
@@ -28,8 +30,19 @@ import {
   resolveShellHint,
   runLibraryMenuAction,
 } from "../window";
+import { secondWindows } from "../window-state";
 import { safeHandle } from "./helpers";
 import { savesImportSourceQueries } from "./queries/saves-import-sources";
+
+/** The Library the ring opened for: the one whose window was focused last. A drop is filed there. */
+let openedFor: string | null = null;
+
+/** What the ring shows, read from the Library whose window was focused last. */
+export function loadFileRingSnapshot(): Promise<FileRingOverlaySnapshot> {
+  openedFor = focusedLibrary();
+  noteOverlayLibrary("fileRing", openedFor);
+  return inLibraryOf(openedFor, loadSnapshot);
+}
 
 async function loadSnapshot(): Promise<FileRingOverlaySnapshot> {
   const [prefs, folders, db, shell] = await Promise.all([
@@ -59,7 +72,8 @@ async function loadSnapshot(): Promise<FileRingOverlaySnapshot> {
 }
 
 async function openFileRing(): Promise<void> {
-  await openFileRingOverlay(await loadSnapshot());
+  /** The overlay window belongs to the app, so only its contents are read inside the Library. */
+  await openFileRingOverlay(await loadFileRingSnapshot());
 }
 
 export async function toggleFileRing(): Promise<void> {
@@ -104,6 +118,20 @@ export function registerFileRingOverlayIpc(): void {
     closeFileRingOverlay();
     if (target.kind === "folder") {
       const link = `pond://folder/${encodeURIComponent(target.folderId)}`;
+      /** The Folder is one of the Library the ring opened for, so that Library's window opens it. */
+      const second =
+        openedFor === null ? null : (secondWindows.get(openedFor) ?? null);
+      if (openedFor !== null) {
+        /** A link kept for a page still loading would be handed to the first window. */
+        if (
+          second &&
+          !second.isDestroyed() &&
+          !second.webContents.isLoading()
+        ) {
+          handleDeepLink(link, second);
+        }
+        return;
+      }
       if (handleDeepLink(link, getMainWindow()) === "library") {
         await openLibraryWindow();
       }
@@ -114,7 +142,9 @@ export function registerFileRingOverlayIpc(): void {
   });
   safeHandle(FILE_RING_OVERLAY_IPC.drop, (event, raw) => {
     assertOwner(event.sender.id);
-    return dropIntoFolder(FileRingOverlayDropSchema.parse(raw), DROP_DEPS);
+    return inLibraryOf(openedFor, () =>
+      dropIntoFolder(FileRingOverlayDropSchema.parse(raw), DROP_DEPS),
+    );
   });
   safeHandle(FILE_RING_OVERLAY_IPC.dismiss, (event) => {
     assertOwner(event.sender.id);

@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { libraryScopedKey } from "@/shared/lib/library-scope";
 import { bridge } from "@/shared/test/pond-bridge";
 import { FolderPickerHost } from ".";
 import { closeFolderPicker, openFolderPicker } from "../../state/folder-picker";
@@ -13,7 +14,7 @@ import {
   folder,
 } from "../folder-sidebar/test-harness";
 
-const RECENT_KEY = "pond:recent-folder-destinations";
+const RECENT_KEY = libraryScopedKey("pond:recent-folder-destinations");
 const harness = createFolderSidebarHarness();
 let host: HTMLDivElement;
 let root: Root;
@@ -194,4 +195,58 @@ it("leaves staging on Escape without closing the picker", async () => {
   await key(search(), { key: "Escape" });
   expect(control("Add to Folders").getAttribute("role")).toBe("dialog");
   expect(assigned).toEqual([]);
+});
+
+it("marks folders holding all, some and none of the Saves", async () => {
+  bridge.use({
+    query: {
+      "folders.memberships": () => [
+        { saveId: "save-1", folderId: "Alpha" },
+        { saveId: "save-1", folderId: "Beta" },
+        { saveId: "save-1", folderId: "Deleted" },
+        { saveId: "save-2", folderId: "Alpha" },
+      ],
+    },
+  });
+  await act(async () => closeFolderPicker());
+  await act(async () => openFolderPicker(["save-1", "save-2"]));
+  expect(
+    [...document.querySelectorAll('[role="treeitem"]')].map((item) => [
+      item.getAttribute("aria-label"),
+      item.getAttribute("aria-selected"),
+    ]),
+  ).toEqual([
+    ["Alpha", "true"],
+    ["Child", "false"],
+    ["Beta, some selected", "false"],
+  ]);
+});
+
+it("reads the folder list no more often for a larger selection", async () => {
+  let reads = 0;
+  const counted = {
+    ...folder("Alpha"),
+    get id() {
+      reads += 1;
+      return "Alpha";
+    },
+  };
+  const ids = Array.from({ length: 50 }, (_, index) => `save-${index}`);
+  bridge.use({
+    query: {
+      "folders.list": () => [counted],
+      "folders.memberships": () =>
+        ids.map((saveId) => ({ saveId, folderId: "Alpha" })),
+    },
+  });
+  await act(async () => folders.refresh());
+  const readsFor = async (count: number) => {
+    await act(async () => closeFolderPicker());
+    reads = 0;
+    await act(async () => openFolderPicker(ids.slice(0, count), "multiple"));
+    return reads;
+  };
+  const few = await readsFor(2);
+  expect(few).toBeGreaterThan(0);
+  expect(await readsFor(50)).toBe(few);
 });

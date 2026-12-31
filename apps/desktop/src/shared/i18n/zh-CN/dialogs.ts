@@ -36,6 +36,8 @@ export const dialogs = {
   importFilesTitle: "导入文件",
   importFoldersTitle: "导入文件夹",
   watchFolderPrompt: "选择要监视的文件夹",
+  googleSignedInMessage: "Pond 已登录 Google。你可以关闭此标签页。",
+  googleSignInStoppedMessage: "Google 登录未完成。请返回 Pond 重试。",
   openWithTitle: "打开方式",
 
   linkedLibraryCaption: "打开链接所属的资源库",
@@ -107,6 +109,8 @@ export const dialogs = {
     "仍然找不到它。连接它所在的磁盘后再试，或者找到它的新位置。",
   newLibraryFailedDetail: "无法创建新资源库。请改为查找现有的资源库。",
 
+  libraryWindowClosedMessage: "{name} 已关闭",
+  libraryWindowClosedDetail: "其文件夹已不在 {path}。",
   missingLibraryWindowCaption: "找不到资源库",
   remoteLibraryWindowTitle: "远程资源库",
   quickCaptureWindowTitle: "快速采集",

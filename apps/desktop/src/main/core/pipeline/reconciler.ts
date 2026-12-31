@@ -1,17 +1,19 @@
-import { CANCEL_REASON, OPS, SKIP_REASON, saves, tasks } from "@pond/schema/db";
+import { CANCEL_REASON, OPS, saves, SKIP_REASON } from "@pond/schema/db";
 import type { Source } from "@pond/schema/db";
 import type {
   PipelineTaskAttemptEvent,
   PipelineTaskEvent,
 } from "@pond/schema/events";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import log from "electron-log/main.js";
 import { z } from "zod";
+import { libraryScope, outsideLibrary } from "../../database/guest";
+import type { LibraryScope } from "../../database/guest";
 import { getDb } from "../../db";
 import { labelWork } from "../../lib/main-thread-work";
 import { commitEvent, startTaskEvent, toErrorInfo } from "../../lib/wide-event";
 import { registerTrashIngestHandler } from "../executor";
-import { persistSave } from "../persist-save";
+import { inOpenLibrary } from "../open-library";
 import { downloadActivity } from "./download-activity";
 import { canDispatchTask, isInteractiveTask } from "./priority";
 import {
@@ -36,6 +38,7 @@ import {
   WorkerWatchdogError,
 } from "./reconciler-config";
 import type { DueTask } from "./reconciler-config";
+import { retryAfterOutage } from "./reconnect";
 import {
   abortAllRunningIngest,
   abortRunningIngest,
@@ -44,8 +47,9 @@ import {
   untrackRunningIngest,
 } from "./running-ingest";
 import { runAsSaveWorker } from "./save-writer";
-import { withSourceTaskLease } from "./source-admission";
+import { endSourceProbe, withSourceTaskLease } from "./source-admission";
 import { isSourceTask } from "./source-tasks";
+import { stopSaves } from "./stop-saves";
 import {
   claimDueTasks,
   extendOwnedLeasesSync,
@@ -76,6 +80,8 @@ const TaskPayloadSchema = z.json().catch(null);
 const LEASE_OWNER = `main:${process.pid}`;
 
 let started = false;
+/** The Library the queue works on, kept from the last time it started for one. */
+let inQueueLibrary: LibraryScope = outsideLibrary;
 let paused = false;
 let pausedBeforeSuspend = false;
 let suspended = false;
@@ -161,7 +167,9 @@ export async function interruptAndDrainReconciler(
 /** Runs the startup lease and orphan recovery again after the open Library changes. */
 export async function reinitializeReconciler(): Promise<void> {
   if (!started) return;
-  await track(labelWork("pipeline:recovery", initializeReconciler));
+  await track(
+    labelWork("pipeline:recovery", () => inOpenLibrary(initializeReconciler)),
+  );
 }
 
 export function isReconcilerPaused(): boolean {
@@ -195,7 +203,7 @@ export async function suspendReconciler(): Promise<void> {
   suspended = true;
   pausedBeforeSuspend = paused;
   pauseReconciler();
-  const db = await getDb();
+  const db = await inQueueLibrary(getDb);
   const at = Date.now();
   extendOwnedLeasesSync(db.$raw, LEASE_OWNER, at, false);
 }
@@ -203,7 +211,7 @@ export async function suspendReconciler(): Promise<void> {
 export async function resumeReconcilerAfterSuspend(): Promise<void> {
   if (!suspended) return;
   suspended = false;
-  const db = await getDb();
+  const db = await inQueueLibrary(getDb);
   const at = Date.now();
   extendOwnedLeasesSync(db.$raw, LEASE_OWNER, at, true);
   if (!pausedBeforeSuspend) resumeReconciler();
@@ -213,62 +221,24 @@ export async function resumeReconcilerAfterSuspend(): Promise<void> {
 export async function releaseReconcilerForQuit(): Promise<void> {
   if (!started) return;
   pauseReconciler();
-  const db = await getDb();
+  const db = await inQueueLibrary(getDb);
   releaseOwnedLeasesSync(db.$raw, LEASE_OWNER, Date.now());
 }
 
 export async function cancelSaveIngest(saveId: string): Promise<boolean> {
-  const db = await getDb();
-  const save = db
-    .select({ status: saves.status })
-    .from(saves)
-    .where(eq(saves.id, saveId))
-    .get();
-  if (save?.status !== "ingesting") return false;
-
-  const running = db
-    .select({ id: tasks.id })
-    .from(tasks)
-    .where(and(eq(tasks.saveId, saveId), eq(tasks.status, "running")))
-    .all();
-  for (const { id } of running) abortRunningIngest(id);
-
-  db.update(tasks)
-    .set({
-      status: "cancelled",
-      lastError: CANCEL_REASON,
-      cancellationFence: sql`${tasks.cancellationFence} + 1`,
-      leaseOwner: null,
-      leaseToken: null,
-      leaseExpiresAt: null,
-      heartbeatAt: null,
-      completedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(tasks.saveId, saveId),
-        inArray(tasks.status, ["pending", "deferred", "running", "blocked"]),
-      ),
-    )
-    .run();
-
-  await persistSave(
-    saveId,
-    { status: "failed" },
-    { actorReason: "user:cancel-ingest" },
-  );
-  log.info("[pond pipeline:reconciler] cancelled save ingest", { saveId });
-  return true;
+  return (await cancelSavesIngest([saveId])) > 0;
 }
 
 export async function cancelSavesIngest(
   saveIds: ReadonlyArray<string>,
 ): Promise<number> {
-  let cancelled = 0;
-  for (const id of new Set(saveIds)) {
-    if (await cancelSaveIngest(id)) cancelled += 1;
-  }
+  const cancelled = await stopSaves(saveIds, {
+    applies: (save) => save.status === "ingesting",
+    status: "failed",
+    taskError: CANCEL_REASON,
+    actorReason: "user:cancel-ingest",
+  });
+  log.info("[pond pipeline:reconciler] cancelled saves", { cancelled });
   return cancelled;
 }
 
@@ -298,50 +268,15 @@ export async function cancelGeneration(generationId: string): Promise<number> {
 }
 
 export async function skipSaves(ids: ReadonlyArray<string>): Promise<number> {
-  const db = await getDb();
-  let skipped = 0;
-  for (const saveId of ids) {
-    const save = db
-      .select({ status: saves.status, deletedAt: saves.deletedAt })
-      .from(saves)
-      .where(eq(saves.id, saveId))
-      .get();
-    if (!save || save.deletedAt) continue;
-    if (save.status === "skipped" || save.status === "complete") continue;
-
-    const running = db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(and(eq(tasks.saveId, saveId), eq(tasks.status, "running")))
-      .all();
-    for (const { id } of running) abortRunningIngest(id);
-
-    await persistSave(
-      saveId,
-      { status: "skipped" },
-      { actorReason: "user:skip-ingest" },
-    );
-    db.update(tasks)
-      .set({
-        status: "cancelled",
-        lastError: SKIP_REASON,
-        cancellationFence: sql`${tasks.cancellationFence} + 1`,
-        leaseOwner: null,
-        leaseToken: null,
-        leaseExpiresAt: null,
-        heartbeatAt: null,
-        completedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(tasks.saveId, saveId),
-          inArray(tasks.status, ["pending", "deferred", "running", "blocked"]),
-        ),
-      )
-      .run();
-    skipped += 1;
-  }
+  const skipped = await stopSaves(ids, {
+    applies: (save) =>
+      !save.deletedAt &&
+      save.status !== "skipped" &&
+      save.status !== "complete",
+    status: "skipped",
+    taskError: SKIP_REASON,
+    actorReason: "user:skip-ingest",
+  });
   log.info("[pond pipeline:reconciler] skipped saves", { skipped });
   return skipped;
 }
@@ -350,10 +285,16 @@ export function startReconciler(): void {
   if (started) return;
   started = true;
   log.info("[pond pipeline:reconciler] starting");
-  void track(labelWork("pipeline:recovery", initializeReconciler)).catch(
-    (cause: unknown) =>
-      log.error("[pond pipeline:reconciler] initialization failed", cause),
+  void track(
+    labelWork("pipeline:recovery", () => inOpenLibrary(initializeReconciler)),
+  ).catch((cause: unknown) =>
+    log.error("[pond pipeline:reconciler] initialization failed", cause),
   );
+}
+
+/** A tick works on the queue's own Library, not the Library of whoever asked for it. */
+function runTick(): Promise<void> {
+  return inQueueLibrary(() => track(labelWork("pipeline:queue", tick)));
 }
 
 export function kickReconciler(): void {
@@ -362,12 +303,14 @@ export function kickReconciler(): void {
   kickPending = true;
   setImmediate(() => {
     kickPending = false;
-    void track(labelWork("pipeline:queue", tick));
+    void runTick();
   });
 }
 
 async function initializeReconciler(): Promise<void> {
+  inQueueLibrary = libraryScope();
   await loadManualPauses();
+  await endSourceProbe(null, "open");
   await recoverExpiredLeases();
   await releaseIngestForTrashedSaves(null);
   await sweepOrphanTasks();
@@ -400,9 +343,7 @@ function schedulePoll(ms: number): void {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = setTimeout(() => {
     if (!started) return;
-    void track(labelWork("pipeline:queue", tick)).finally(() =>
-      schedulePoll(POLL_INTERVAL_MS),
-    );
+    void runTick().finally(() => schedulePoll(POLL_INTERVAL_MS));
   }, ms);
 }
 
@@ -430,6 +371,12 @@ function requestRoom(source: Source): number {
 
 async function claimAndDispatch(): Promise<void> {
   if (!started || paused) return;
+  const retried = retryAfterOutage(await getDb());
+  if (retried > 0) {
+    log.info("[pond pipeline:reconciler] retrying after an outage", {
+      count: retried,
+    });
+  }
   if (Date.now() >= nextOrphanSweepAt) {
     nextOrphanSweepAt = Date.now() + ORPHAN_SWEEP_INTERVAL_MS;
     void track(sweepOrphanTasks()).catch((cause: unknown) =>
@@ -677,6 +624,11 @@ async function dispatchTask(task: DueTask): Promise<void> {
       }),
     );
     void track(commitEvent(ev));
+    if (requests) {
+      await endSourceProbe(leaseToken, "open").catch((cause: unknown) =>
+        log.warn("[pond pipeline:reconciler] probe release failed", cause),
+      );
+    }
     if (task.source === "web") {
       await releaseWebHostWaiter(task).catch((cause: unknown) =>
         log.warn(

@@ -12,12 +12,12 @@ import type {
 } from "@shared/enrichment-contracts";
 import { z } from "zod";
 import {
-  inferClipAesthetic,
-  inferClipImage,
-  inferEmbedAudio,
-  inferEmbedText,
-  inferEmbedTexts,
-  inferEmbedVideoFrames,
+  mediaAudioEmbedding,
+  mediaImageEmbedding,
+  mediaVideoEmbedding,
+} from "@/features/enrichment/lib/clip";
+import { embedTexts } from "@/features/enrichment/lib/embeddings";
+import {
   inferFlorence,
   inferSensitiveContent,
   inferTranscribe,
@@ -77,22 +77,20 @@ async function infer(input: HostInference) {
     case "florence":
       return inferFlorence(image(input.image), input.task);
     case "clipImage":
-      return Array.from(await inferClipImage(image(input.image)));
-    case "clipAesthetic":
-      return inferClipAesthetic(image(input.image), input.labels);
+      return Array.from(await mediaImageEmbedding(image(input.image)));
     case "sensitiveContent":
       return inferSensitiveContent(input.images.map(image));
-    case "embedText":
-      return Array.from(await inferEmbedText(input.text));
     case "embedTexts":
-      return (await inferEmbedTexts(input.texts)).map((v) => Array.from(v));
+      return (await embedTexts(input.texts)).map((v) => Array.from(v));
     case "embedAudio":
-      return Array.from(await inferEmbedAudio(Float32Array.from(input.audio)));
+      return Array.from(
+        await mediaAudioEmbedding(Float32Array.from(input.audio)),
+      );
     case "transcribe":
       return inferTranscribe(Float32Array.from(input.audio));
     case "embedVideoFrames":
       return Array.from(
-        await inferEmbedVideoFrames(
+        await mediaVideoEmbedding(
           input.frames.map((f) => ({
             image: image(f.image),
             timestamp: f.timestamp,

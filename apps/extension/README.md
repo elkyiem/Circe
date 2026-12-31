@@ -12,7 +12,7 @@ Open Pond once so it can register the native host. On macOS this writes a manife
 
 - A check on the Pond icon means the page in this tab is already in your library. The extension asks Pond when you switch tabs, open a page, or save, and shows nothing while Pond is closed.
 - Click the Pond icon to open the panel: **Save Page**, **Save Images**, **Capture Region**, **Capture Visible Area**, or **Capture Full Page**.
-- After each capture, a window on the page lets you set the name, rating, description, tags, and folders before it saves. Turn off **Ask Where to Save** in settings to save straight away. While Pond is closed, the window offers **Open Pond** and fills in your folders once Pond answers.
+- After each capture, a window on the page lets you set the name, rating, description, tags, and folders before it saves. Turn off **Ask Where to Save** in settings to save straight away. While Pond is closed you can still save: Pond keeps the save and adds it to your Library when it next opens. The window offers **Open Pond** and fills in your folders once Pond answers.
 - **Save Images** lists every image on the page with size, format, and domain filters. Pick folders and tags for the whole batch in its sidebar.
 - **Capture Region** highlights the element under the pointer. Click to snap to it or drag to draw, then move or resize the box and press Enter.
 - Right-click a page, link, image, or video to save it, or Alt-right-click an image or link to skip the menu.
@@ -56,6 +56,7 @@ Pond is free, open source, and made by one person. If the extension saves you ti
 | `entrypoints/hooks-main.content.ts` | Main-world hooks that watch each site's save and like requests                    |
 | `entrypoints/gestures.content.ts`   | Listens for Alt-right-click and asks the background to save the image or link     |
 | `entrypoints/overlay.content/`      | On-page toasts, details window, region picker, and image picker, in a shadow root |
+| `entrypoints/saved-posts.content.ts` | Reads LinkedIn saved posts in your tab when you choose Import Saved Posts |
 | `entrypoints/popup/`                | Toolbar panel: commands, and settings behind the Settings row                     |
 | `sources/`                          | One folder per supported site                                                     |
 

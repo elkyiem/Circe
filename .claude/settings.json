@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "deny": [
       "Read(.env)",
@@ -34,6 +35,18 @@
       "Bash(git -C * stash drop*)",
       "Bash(git -C * stash clear*)",
       "Bash(git -C * worktree remove *-f*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || echo 'setopt no_nomatch 2>/dev/null || true' >> \"$CLAUDE_ENV_FILE\""
+          }
+        ]
+      }
     ]
   }
 }

@@ -471,6 +471,20 @@ export const WEB_QUERY_ACCESS = {
   "saves.transcript": "read",
   "saves.unlockNotes": "write",
   "saves.unlockNotesWithTouchId": "host",
+  /** Pond 2.13.0 */
+  "autoImport.addLink": "write",
+  "autoImport.cancelLink": "write",
+  /** Google's sign-in opens on the host's own screen. */
+  "autoImport.signIn": "host",
+  /** The embedding model answers the host's processing window only. */
+  "embedding.embedMedia": "host",
+  "embedding.embedTexts": "host",
+  "embedding.receiveFile": "host",
+  "library.openInNewWindow": "host",
+  "library.status": "read",
+  "savedViews.setRules": "write",
+  "saves.rebuildTextEmbeddings": "write",
+  "saves.selectionSummary": "read",
 } as const satisfies Record<QueryName, "read" | "write" | "browser" | "host">;
 
 export type WebQueryName = {

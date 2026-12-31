@@ -5,6 +5,7 @@ import {
   ApiOperationRequestSchema,
   ApiOperationRunSchema,
 } from "./operation-request";
+import { savedPostsPagePayloadSchema } from "./saved-posts";
 import { extensionCookieSchema, sessionImportPayloadSchema } from "./session";
 
 export const NATIVE_HOST_NAME = "so.pond.host";
@@ -52,6 +53,11 @@ export const nativeRequestSchema = z.discriminatedUnion("type", [
     /** Opens this fish with the save attached once the capture lands. */
     fishId: fishIdSchema.optional(),
   }),
+  /**
+   * A save sent while Pond is closed. The native host keeps it on disk and Pond takes it
+   * the next time it opens, so it carries no cookies. A running Pond saves it right away.
+   */
+  z.object({ type: z.literal("capture.queue"), draft: CaptureWebDraftSchema }),
   z.object({ type: z.literal("capture.status"), id: captureIdSchema }),
   z.object({ type: z.literal("library.info") }),
   z.object({ type: z.literal("folders.list") }),
@@ -67,12 +73,18 @@ export const nativeRequestSchema = z.discriminatedUnion("type", [
   enqueueRequestSchema.extend({ type: z.literal("enqueue") }),
   sessionImportPayloadSchema.extend({ type: z.literal("session.import") }),
   sessionImportPayloadSchema.extend({ type: z.literal("session.refresh") }),
+  savedPostsPagePayloadSchema.extend({ type: z.literal("saved-posts.page") }),
   /** Moves the Library window; the desktop app validates `target` against its navigation contract. */
   z.object({ type: z.literal("app.navigate"), target: z.unknown() }),
   /** A `Pond --mcp` server hands a memory write to the running app, its one writer; the app validates `input`. */
   z.object({ type: z.literal("memory.remember"), input: z.unknown() }),
   /** A `Pond --mcp` server reaches the operation catalog through the running app; the app validates each request. */
   z.object({ type: z.literal("operations.list") }),
+  z.object({
+    type: z.literal("operations.saveFile"),
+    libraryId: z.string().min(1),
+    filePath: z.string().min(1),
+  }),
   z.object({
     type: z.literal("operations.preview"),
     request: ApiOperationRequestSchema,
@@ -104,7 +116,12 @@ const nativeSuccessSchema = z.object({
 const nativeErrorSchema = z.object({
   ok: z.literal(false),
   error: z.string(),
+  /** Set beside `offline` by a native host that keeps a `capture.queue` save until Pond opens. */
+  queue: z.boolean().optional(),
 });
+
+/** What the native host answers a `capture.queue` it kept on disk. */
+export const captureQueuedSchema = z.object({ queued: z.literal(true) });
 
 export const nativeResponseSchema = z.union([
   nativeSuccessSchema,

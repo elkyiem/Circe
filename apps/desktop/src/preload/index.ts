@@ -74,6 +74,8 @@ ipcRenderer.on(
   (_: IpcRendererEvent, payload: OpenFilesPayload) =>
     openFiles.receive(payload),
 );
+/** Every open view that follows Library changes adds a listener, and Node warns above ten. */
+ipcRenderer.setMaxListeners(50);
 /** A reload in full screen reports the state before React subscribes. */
 const fullScreen = createNavigationMailbox<boolean>();
 ipcRenderer.on(IPC.windowFullScreen, (_: IpcRendererEvent, on: boolean) =>
@@ -129,6 +131,7 @@ export type { StorageGuardStatus as StorageGuardStatusWire } from "../shared/sto
 import type { StorageGuardStatus as StorageGuardStatusWire } from "../shared/storage-contracts";
 
 let cachedLibraryId: string | null = null;
+let cachedMediaLibrary: string | null | undefined;
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -207,6 +210,18 @@ const api = {
       cachedLibraryId = "unbound";
     }
     return cachedLibraryId;
+  },
+
+  /** The key this window's `pond://` file addresses carry, when it shows a Library open beside the first one. */
+  mediaLibrary(): string | null {
+    if (cachedMediaLibrary !== undefined) return cachedMediaLibrary;
+    try {
+      const value: unknown = ipcRenderer.sendSync(IPC.mediaLibrary);
+      cachedMediaLibrary = isString(value) && value.length > 0 ? value : null;
+    } catch {
+      cachedMediaLibrary = null;
+    }
+    return cachedMediaLibrary;
   },
 
   batch(txs: Array<Transaction>): Promise<void> {

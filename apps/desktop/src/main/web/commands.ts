@@ -164,6 +164,6 @@ export async function runWebCommand(
     case "archiveSite":
       return archiveSiteForSave(input.id);
     case "archiveBackfillStart":
-      return startArchiveBackfill();
+      return startArchiveBackfill("user");
   }
 }

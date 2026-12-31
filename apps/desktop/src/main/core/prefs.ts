@@ -1,16 +1,26 @@
 import { isDeepStrictEqual } from "node:util";
 import type { DeepPartial } from "@pond/schema/db";
-import { DEFAULT_PREFS, settings as settingsTable } from "@pond/schema/db";
+import {
+  DEFAULT_PREFS,
+  settings as settingsTable,
+  WatchedFolderSchema,
+} from "@pond/schema/db";
 import type {
   ImageDownloadSettings,
   Prefs,
   Source,
   VideoDownloadSettings,
+  WatchedFolder,
 } from "@pond/schema/db";
 import type { ExternalSource } from "@pond/schema/sources";
 import { eq } from "drizzle-orm";
 import log from "electron-log/main.js";
+import { z } from "zod";
+import { IPC } from "../../shared/constants";
+import { NO_LIBRARY_ACCESS } from "../../shared/mcp-access";
+import { outsideLibrary, visitedLibrary } from "../database/guest";
 import { getGlobalDb } from "../db";
+import { broadcast } from "../lib/broadcast";
 import { createMemoCache } from "../lib/memo-cache";
 import {
   normalizeImage,
@@ -40,11 +50,18 @@ import {
   writeBundlePondPrefs,
 } from "./prefs-scope";
 import type { PondPrefs, StoredPrefs, StoredPrefsInput } from "./prefs-scope";
+import {
+  claimFolders,
+  libraryFolders,
+  withLibraryFolders,
+} from "./watched-folders";
 
 interface SettingsCache extends DownloadConfig {
   libraryId: string;
   prefs: Prefs;
 }
+
+const WatchedFoldersSchema = z.array(WatchedFolderSchema);
 
 const settingsCache = createMemoCache<SettingsCache>(fetchSettings);
 const prefsListeners = new Set<(prefs: Prefs) => void>();
@@ -56,8 +73,37 @@ export function subscribePrefs(listener: (prefs: Prefs) => void): () => void {
   };
 }
 
+/** The Library whose watched folders are shown, or null while the open folder has no id yet. */
+function folderOwner(libraryId: string): string | null {
+  return isUnboundLibraryId(libraryId) ? null : libraryId;
+}
+
+/**
+ * This computer keeps one list of watched folders for all its Libraries. The preferences
+ * handed out hold only the open Library's, so a folder imports nowhere else.
+ */
+function libraryPrefs(
+  stored: StoredPrefs,
+  pond: Parameters<typeof mergePrefs>[1],
+  libraryId: string,
+): Prefs {
+  const prefs = mergePrefs(stored.app, pond);
+  return {
+    ...prefs,
+    autoImport: {
+      folders: libraryFolders(prefs.autoImport.folders, folderOwner(libraryId)),
+    },
+  };
+}
+
 export function invalidatePrefs(): void {
   settingsCache.invalidate();
+}
+
+/** Switcher access is app-wide. Reading it must never seed preferences in the selected Library. */
+export async function readAgentPrefs() {
+  return mergePrefs(normalizeStoredPrefs(await readRawStoredPrefs()).app, {})
+    .agent;
 }
 
 async function fetchSettings(): Promise<SettingsCache> {
@@ -76,14 +122,21 @@ async function fetchSettings(): Promise<SettingsCache> {
   if (!isSameStored(row?.prefs, stored)) {
     await persistStoredPrefs(stored);
   }
-  const pond = await resolvePondSlice(stored, libraryId);
   const device = readDownloadConfig({
     video: row?.videoDownload,
     image: row?.imageDownload,
   });
+  if (visitedLibrary()) {
+    return {
+      libraryId,
+      prefs: libraryPrefs(stored, readBundlePondPrefs() ?? {}, libraryId),
+      ...visitedDownloads(device),
+    };
+  }
+  const pond = await resolvePondSlice(stored, libraryId);
   return {
     libraryId,
-    prefs: mergePrefs(stored.app, pond),
+    prefs: libraryPrefs(stored, pond, libraryId),
     ...(await resolveLibraryDownloads(device, libraryId)),
   };
 }
@@ -129,6 +182,25 @@ async function resolveLibraryDownloads(
     }
   }
   return library;
+}
+
+/**
+ * The download settings of a Library this process visits or shows in a second window: its
+ * own, read fresh. This computer's copy stands in only while the Library has none, and is
+ * never written from here, since it is the copy the first window's Library is seeded from.
+ */
+function visitedDownloads(device: DownloadConfig): DownloadConfig {
+  try {
+    const bundle = readBundleDownloads();
+    return bundle.state === "stored"
+      ? parseLibraryDownloads(bundle.downloads)
+      : device;
+  } catch (error) {
+    log.debug("[pond prefs] Library download settings unavailable", {
+      error: error instanceof Error ? error.message : "unknown error",
+    });
+    return device;
+  }
 }
 
 async function persistDeviceDownloads(config: DownloadConfig): Promise<void> {
@@ -180,6 +252,7 @@ async function resolvePondSlice(
 
 async function loadSettings(): Promise<SettingsCache> {
   try {
+    if (visitedLibrary()) return await fetchSettings();
     const cached = settingsCache.peek();
     const libraryId = currentLibraryId();
     if (cached && cached.libraryId === libraryId) return cached;
@@ -189,7 +262,17 @@ async function loadSettings(): Promise<SettingsCache> {
     log.warn("[pond prefs] failed to read settings, using defaults", error);
     return {
       libraryId: currentLibraryId(),
-      prefs: DEFAULT_PREFS,
+      prefs: {
+        ...DEFAULT_PREFS,
+        agent: {
+          ...DEFAULT_PREFS.agent,
+          mcpOpen: false,
+          mcpAccess: {
+            defaults: NO_LIBRARY_ACCESS,
+            libraries: {},
+          },
+        },
+      },
       ...readDownloadConfig({}),
     };
   }
@@ -256,6 +339,39 @@ function enqueuePrefs<T>(operation: () => Promise<T>): Promise<T> {
 
 export function setPrefs(patch: DeepPartial<Prefs>): Promise<Prefs> {
   return enqueuePrefs(() => applyPrefs(patch));
+}
+
+/** Every folder this computer watches, whichever Library it belongs to. */
+export async function readAllWatchedFolders(): Promise<Array<WatchedFolder>> {
+  const stored = normalizeStoredPrefs(await readRawStoredPrefs());
+  return mergeAppSlice(stored.app).autoImport.folders;
+}
+
+/**
+ * Gives the open Library the folders named in `ids` that have no owner yet. Nothing else
+ * about a folder changes.
+ */
+export function claimWatchedFolders(ids: ReadonlySet<string>): Promise<void> {
+  return enqueuePrefs(async () => {
+    const libraryId = currentLibraryId();
+    if (isUnboundLibraryId(libraryId) || ids.size === 0) return;
+    const current = await loadSettings();
+    const before = normalizeStoredPrefs(await readRawStoredPrefs());
+    const all = mergeAppSlice(before.app).autoImport.folders;
+    const stored = {
+      ...before,
+      app: mergeAppSlice(before.app, {
+        autoImport: { folders: claimFolders(all, libraryId, ids) },
+      }),
+    };
+    await persistStoredPrefs(stored);
+    const prefs = {
+      ...current.prefs,
+      autoImport: libraryPrefs(stored, {}, libraryId).autoImport,
+    };
+    settingsCache.set({ ...current, prefs });
+    notifyPrefsListeners(prefs);
+  });
 }
 
 export function removeFolderPrefs(ids: ReadonlyArray<string>): Promise<Prefs> {
@@ -332,9 +448,27 @@ async function applyPrefs(
   }
 
   if (Object.keys(app).length > 0) {
-    stored = { ...stored, app: mergeAppSlice(stored.app, app) };
+    const folders = app.autoImport?.folders;
+    stored = {
+      ...stored,
+      app: mergeAppSlice(
+        stored.app,
+        folders
+          ? {
+              ...app,
+              autoImport: {
+                folders: withLibraryFolders(
+                  mergeAppSlice(stored.app).autoImport.folders,
+                  folderOwner(libraryId),
+                  WatchedFoldersSchema.parse(folders),
+                ),
+              },
+            }
+          : app,
+      ),
+    };
   }
-  const merged = mergePrefs(stored.app, pondSlice);
+  const merged = libraryPrefs(stored, pondSlice, libraryId);
   const shortcutChange = patch.shortcuts
     ? prepareGlobalShortcuts(merged.shortcuts.overrides)
     : null;
@@ -347,6 +481,20 @@ async function applyPrefs(
   } catch (error) {
     shortcutChange?.rollback();
     throw error;
+  }
+  if (visitedLibrary()) {
+    /**
+     * The cache and the listeners belong to the Library the first window shows. This
+     * Library's windows are told, and a change to the app's own settings is read again
+     * for the first window's Library, from outside this one.
+     */
+    broadcast(IPC.prefsChanged, merged);
+    if (Object.keys(app).length > 0) {
+      outsideLibrary(() => {
+        void reloadLibraryPrefs();
+      });
+    }
+    return merged;
   }
   settingsCache.set({
     libraryId,
@@ -378,6 +526,11 @@ function notifyPrefsListeners(prefs: Prefs): void {
 export function reloadLibraryPrefs(): Promise<boolean> {
   return enqueuePrefs(async () => {
     if (isUnboundLibraryId(currentLibraryId()) || !hasReadableBundlePrefs()) {
+      return false;
+    }
+    if (visitedLibrary()) {
+      /** The cache and the listeners are the first window's Library's: this one's windows are told instead. */
+      broadcast(IPC.prefsChanged, (await fetchSettings()).prefs);
       return false;
     }
     const cached = settingsCache.peek();
@@ -419,11 +572,11 @@ async function writeDownloads(next: DownloadConfig): Promise<void> {
   if (!isUnboundLibraryId(currentLibraryId())) {
     writeBundleDownloads(stored);
   }
+  /** This computer's copy and the cache are the first window's Library's. */
+  if (visitedLibrary()) return;
   await persistDeviceDownloads(next);
   const cached = settingsCache.peek();
-  if (cached) {
-    settingsCache.set({ ...cached, ...readDownloadConfig(stored) });
-  }
+  if (cached) settingsCache.set({ ...cached, ...readDownloadConfig(stored) });
 }
 
 export function setVideoDownloadPrefs(

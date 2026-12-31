@@ -1,10 +1,12 @@
 import { join } from "node:path";
 import { saves, tasks } from "@pond/schema/db";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { mediaExhausted } from "../../database/exhausted-media";
 import { getDb } from "../../db";
 import { directoryExists } from "../../lib/library-sidecars";
 import { appDataRoot, saveDir } from "../../paths";
 import { libraryIntegrityRuntime } from "../library-integrity";
+import { inSecondWindowLibrary } from "../open-library";
 import { currentLibraryId } from "../prefs-scope";
 import { createLibraryHealthService } from "./service";
 import { createLibraryHealthStore } from "./store";
@@ -104,7 +106,7 @@ export const libraryHealthService = createLibraryHealthService({
         and(
           eq(saves.status, "complete"),
           isNull(saves.deletedAt),
-          sql`json_extract(${saves.rawJson}, '$.capture.extras.mediaFetchExhausted') is not null`,
+          mediaExhausted,
         ),
       )
       .all();
@@ -124,6 +126,12 @@ export const libraryHealthService = createLibraryHealthService({
   writeCheck: store.write,
   async media() {
     const { mediaWarmSnapshot } = await import("../media-warm/service");
+    /** Media is warmed for the first window's Library only. */
+    if (inSecondWindowLibrary()) {
+      const { idleMediaWarmSnapshot } =
+        await import("../media-warm/library-media-warmer");
+      return idleMediaWarmSnapshot();
+    }
     return mediaWarmSnapshot();
   },
   folderExists: (saveId) => directoryExists(saveDir(saveId)),

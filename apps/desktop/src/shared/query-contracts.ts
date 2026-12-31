@@ -37,6 +37,10 @@ import type {
   DownloaderQueryResults,
 } from "./downloader-contracts";
 import type {
+  EmbeddingQueryInputs,
+  EmbeddingQueryResults,
+} from "./embedding-contracts";
+import type {
   EnrichmentQueryInputs,
   EnrichmentQueryResults,
 } from "./enrichment-contracts";
@@ -204,6 +208,7 @@ export interface QueryInputs
     FolderQueryInputs,
     InspectQueryInputs,
     CanvasQueryInputs,
+    EmbeddingQueryInputs,
     ExcerptQueryInputs,
     ExploreQueryInputs,
     MemoryViewQueryInputs,
@@ -279,6 +284,7 @@ export interface QueryInputs
     id: string;
     patch: Partial<Omit<SavedViewInput, "kind">> & { sortOrder?: number };
   };
+  "savedViews.setRules": { id: string; query: Query };
   "savedViews.delete": IdInput;
   "savedViews.reorder": IdsInput;
   "folders.create": {
@@ -340,6 +346,8 @@ export interface QueryInputs
   "autoImport.remove": { id: string };
   "autoImport.pickFolder": { id?: string };
   "autoImport.reveal": { id: string };
+  /** A link to an iCloud Shared Album or a Google Drive folder. */
+  "autoImport.addLink": { link: string };
   "library.createAt": { path: string; name: string };
   "library.identity.update": {
     name?: string;
@@ -357,9 +365,11 @@ export interface QueryInputs
     accent?: string | null;
   };
   "library.recent": Record<string, never>;
+  "library.status": Record<string, never>;
   "library.recent.pickIcon": PathInput;
   "library.recent.removeIcon": PathInput;
   "library.recent.reveal": PathInput;
+  "library.openInNewWindow": PathInput;
   "library.recent.remove": PathInput;
   "library.mergeFrom": { source?: string };
   "library.switchTo": PathInput;
@@ -465,6 +475,8 @@ export interface QueryInputs
   "window.applyPrefs": EmptyInput;
   "system.applyPrefs": EmptyInput;
   "autoImport.status": EmptyInput;
+  "autoImport.signIn": EmptyInput;
+  "autoImport.cancelLink": EmptyInput;
   "pipeline.status": EmptyInput;
   "pipeline.inflight": EmptyInput;
   "savedViews.list": EmptyInput;
@@ -490,6 +502,7 @@ export interface QueryResults
     FolderQueryResults,
     InspectQueryResults,
     CanvasQueryResults,
+    EmbeddingQueryResults,
     ExcerptQueryResults,
     ExploreQueryResults,
     MemoryViewQueryResults,
@@ -536,6 +549,13 @@ export interface QueryResults
     icon: string | null;
     accent: string | null;
   }>;
+  /** One line per Library on this computer: who has it open, whether this computer fetches for it, and what is waiting. */
+  "library.status": Array<{
+    path: string;
+    name: string;
+    active: boolean;
+    line: string;
+  }>;
   "library.identity.update": OkResult<{
     name?: string;
     icon?: string | null;
@@ -549,6 +569,7 @@ export interface QueryResults
   "library.recent.pickIcon": LibraryLocationResult<{ icon: string }>;
   "library.recent.removeIcon": OkResult;
   "library.recent.reveal": LibraryLocationResult;
+  "library.openInNewWindow": LibraryLocationResult<{ path: string }>;
   "library.recent.remove": OkResult;
   "library.switchCancel": OkResult;
   "library.mergeFrom": CancellableResult<{
@@ -608,6 +629,7 @@ export interface QueryResults
   "savedViews.rename": OkResult;
   "savedViews.renameBatch": OkResult<{ renamed: number }>;
   "savedViews.update": OkResult;
+  "savedViews.setRules": OkResult;
   "savedViews.delete": OkResult;
   "savedViews.reorder": OkResult;
   "folders.list": Array<Folder>;

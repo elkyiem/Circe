@@ -1,27 +1,30 @@
 import type { RawImage } from "@huggingface/transformers";
+import { MAX_EMBEDDING_AUDIO_SAMPLES } from "@shared/embedding-contracts";
 import {
   mediaEmbeddingVersion,
   normalizedEmbeddingVector,
 } from "@shared/embeddings";
+import { classifyLibraryFile } from "@shared/file-format";
+import { isVideoFile } from "@shared/media-index";
 import { setMediaEmbedding } from "@/features/enrichment/state/media-embedding-store";
 import {
   buildPondUrl,
   deriveTypeKind,
   pickPrimaryFile,
-  pickPrimaryUnit,
 } from "@/features/saves/media";
-import type { Save } from "@/features/saves/types";
+import type { Save, SaveFile } from "@/features/saves/types";
 import {
   mediaAudioEmbedding,
   mediaImageEmbedding,
   mediaVideoEmbedding,
+  vectorAesthetic,
 } from "../clip";
-import { loadImage, representativeImageUrl } from "../image";
-import { MAX_EMBEDDING_AUDIO_SAMPLES } from "../inference-client";
+import { fetchPicture, representativeImageUrl } from "../image";
 import type { VideoEmbeddingFrame } from "../inference-client";
 import type { Enricher } from "../types";
 import { decodeMono16k } from "../whisper";
 import type { DecodeMono16kOptions } from "../whisper";
+import { aestheticEnricher } from "./aesthetic";
 
 export const MEDIA_EMBEDDING_AUDIO_OPTIONS = {
   maxSamples: MAX_EMBEDDING_AUDIO_SAMPLES,
@@ -60,6 +63,8 @@ export interface MediaEmbeddingDependencies {
     frames: Array<VideoEmbeddingFrame>,
     duration: number,
   ): Promise<Float32Array>;
+  /** The style labels closest to a picture's vector. */
+  labelPicture(vector: Float32Array): Promise<Array<string>>;
   persist(id: string, vector: Float32Array, model: string): Promise<void>;
 }
 
@@ -79,13 +84,20 @@ function mediaKind(save: Save): EmbeddableMedia | null {
     : null;
 }
 
+/** The primary file can be a picture: the post's rendered card, or a cover while the video isn't downloaded. */
+function videoFile(save: Save): SaveFile | null {
+  return (
+    save.files.find(
+      (file) =>
+        isVideoFile(file) ||
+        classifyLibraryFile(file.path, file.mimeType).mediaType === "video",
+    ) ?? null
+  );
+}
+
 function mediaUrl(save: Save, kind: EmbeddableMedia): string | null {
   if (kind === "image") return representativeImageUrl(save);
-  if (kind === "video") {
-    const unit = pickPrimaryUnit(save);
-    if (unit?.isVideo) return unit.url;
-  }
-  const file = pickPrimaryFile(save);
+  const file = kind === "video" ? videoFile(save) : pickPrimaryFile(save);
   return file ? buildPondUrl(save.id, file) : null;
 }
 
@@ -104,14 +116,8 @@ function normalizedMean(left: Float32Array, right: Float32Array): Float32Array {
   return normalize(mean);
 }
 
-async function rawImage(
-  bytes: Uint8Array,
-  mimeType: string,
-): Promise<RawImage> {
-  const { RawImage } = await import("@huggingface/transformers");
-  return RawImage.fromBlob(
-    new Blob([Uint8Array.from(bytes).buffer], { type: mimeType }),
-  );
+async function decodePicture(blob: Blob): Promise<RawImage> {
+  return (await import("../picture-pixels")).decodePicture(blob);
 }
 
 function isSampledDuration(value: unknown): value is number {
@@ -138,7 +144,11 @@ async function sampleVideo(
   const decoded: Array<VideoEmbeddingFrame> = [];
   for (const frame of result.frames) {
     decoded.push({
-      image: await rawImage(frame.bytes, frame.mimeType),
+      image: await decodePicture(
+        new Blob([Uint8Array.from(frame.bytes).buffer], {
+          type: frame.mimeType,
+        }),
+      ),
       timestamp: frame.timestamp,
     });
   }
@@ -149,12 +159,13 @@ async function sampleVideo(
 }
 
 const defaultDependencies: MediaEmbeddingDependencies = {
-  loadImage,
+  loadImage: async (url) => decodePicture(await fetchPicture(url)),
   decodeAudio: decodeMono16k,
   sampleVideo,
   embedImage: mediaImageEmbedding,
   embedAudio: mediaAudioEmbedding,
   embedVideoFrames: mediaVideoEmbedding,
+  labelPicture: vectorAesthetic,
   persist: setMediaEmbedding,
 };
 
@@ -183,12 +194,17 @@ export function createMediaEmbeddingEnricher(
       if (save.status !== "complete" || save.deletedAt !== null) {
         return false;
       }
-      if (!mediaKind(save)) {
+      const kind = mediaKind(save);
+      if (!kind) {
+        return false;
+      }
+      /** A poster can't stand in for the video: it would keep the Save from being read again once the video arrives. */
+      if (kind === "video" && !videoFile(save)) {
         return false;
       }
       return save.clipModel !== mediaEmbeddingVersion();
     },
-    async run(save: Save) {
+    async run(save: Save, prefs) {
       const kind = mediaKind(save);
       if (!kind) return null;
       const url = mediaUrl(save, kind);
@@ -228,7 +244,25 @@ export function createMediaEmbeddingEnricher(
       const normalized = normalize(vector);
       const model = mediaEmbeddingVersion();
       await dependencies.persist(save.id, normalized, model);
-      return { optimistic: { clipModel: model } };
+      const embedded = { clipModel: model };
+      if (
+        kind !== "image" ||
+        prefs?.enableAesthetic !== true ||
+        !aestheticEnricher.eligible(save)
+      ) {
+        return { optimistic: embedded };
+      }
+      try {
+        /** Style labels come from this same picture, so they don't need a model run of their own. */
+        const labels = {
+          aesthetic: await dependencies.labelPicture(vector),
+          aestheticModel: model,
+        };
+        return { derived: labels, optimistic: { ...embedded, ...labels } };
+      } catch {
+        /** The vector is saved. The style label step is still queued and reads the picture itself. */
+        return { optimistic: embedded };
+      }
     },
   };
 }

@@ -53,7 +53,6 @@ import {
 } from "./import-scope";
 import { listQueueItem, listRecovery } from "./list-seed";
 import {
-  loadAllKnownIds,
   loadSyncBaseline,
   patchAccountSync,
   persistWatermark,
@@ -83,6 +82,7 @@ export const LIST_HARVEST_SOURCES = new Set<Source>([
   "bluesky",
   "marked",
   "linkedin",
+  "facebook",
 ]);
 
 /** The sign-in cookie is only ever reported as held or missing, never by value. */
@@ -119,7 +119,6 @@ export async function syncListSource(
   account: ConnectedAccount,
   signal: AbortSignal,
   ev: SyncRunEvent,
-  maxItems?: number,
   forceFull = false,
   continuing = false,
 ): Promise<void> {
@@ -132,7 +131,7 @@ export async function syncListSource(
   const healing = loadListRecovery(db, source);
   await patchAccountSync(accountId, { knownCount: baseline.total });
   log.info(
-    `[pond sync:${source}] starting for @${account.handle ?? accountId}; ${baseline.total} items already in library (${baseline.full ? "full" : `incremental, ${knownIds.size}-id window`})`,
+    `[pond sync:${source}] starting for @${account.handle ?? accountId}; ${baseline.total} items already in library (${baseline.full ? "full" : `incremental, ${knownIds.size} known ids`})`,
   );
   emit({
     accountId,
@@ -180,9 +179,13 @@ export async function syncListSource(
   const plan = listHarvestPlan(source, scope);
   const accountSync = await getAccountSync(accountId);
   const { resumeCursor } = accountSync;
+  /** From the place of a fetch for new posts, a walk of the whole list would skip everything above it. */
+  const startsAtTop =
+    baseline.full && accountSync.newPostsCursor === resumeCursor;
   const resuming =
     (plan.primary || plan.collections !== null) &&
     (baseline.full || continuing) &&
+    !startsAtTop &&
     Boolean(resumeCursor);
   if (resuming) {
     log.info(
@@ -190,10 +193,6 @@ export async function syncListSource(
     );
   }
   const checkCollections = collectionCheckDue(plan, accountSync, baseline.full);
-  /** Reading picked collections to the end reaches saves older than the recent window, which must count as known. */
-  if (checkCollections && plan.collections && !baseline.full) {
-    for (const id of await loadAllKnownIds(account)) knownIds.add(id);
-  }
   const collectionEarlyStop = !(baseline.full || checkCollections);
   const listArgs: Parameters<typeof harvestSourceList>[1] = {
     knownIds: Array.from(knownIds),
@@ -431,22 +430,11 @@ export async function syncListSource(
     }
   }
 
-  const allFresh = combined.filter((e) => !knownIds.has(e.sourceId));
-  /** A capped run can't move its place in the list, so a walk that reads the whole list queues all it read. */
-  const fresh =
-    maxItems && maxItems > 0 && !baseline.full && !resuming
-      ? allFresh.slice(0, maxItems)
-      : allFresh;
-  if (maxItems && allFresh.length > fresh.length) {
-    log.info(
-      `[pond sync:${source}] test cap active. Enqueueing ${fresh.length} of ${allFresh.length} fresh items`,
-    );
-  }
-  const recovery = listRecovery(source, combined, healing, allFresh);
-  /** The place stays put when a capped run left posts unqueued, or while an older walk is still waiting to go on. */
+  const fresh = combined.filter((e) => !knownIds.has(e.sourceId));
+  const recovery = listRecovery(source, combined, healing, fresh);
+  /** The place stays put while an older walk is still waiting to go on. */
   const keepsPlace =
-    fresh.length < allFresh.length ||
-    (!resuming && !baseline.full && Boolean(accountSync.continuation));
+    !resuming && !baseline.full && Boolean(accountSync.continuation);
   const nextResumeCursor = keepsPlace
     ? undefined
     : harvest.reachedEnd || (plan.collections && !baseline.full)
@@ -461,7 +449,7 @@ export async function syncListSource(
           continuing,
           created,
           first: harvest.entries[0]?.sourceId ?? null,
-          reread: combined.length - allFresh.length,
+          reread: combined.length - fresh.length,
           known: Math.max(knownIds.size, baseline.total) + created,
           turnedAway: Boolean(harvest.failure),
         });
@@ -489,6 +477,7 @@ export async function syncListSource(
       newestId: null,
       total: baseline.total,
       resumeCursor: nextResumeCursor,
+      newPostsCursor: baseline.full ? null : nextResumeCursor,
       continuation,
       collectionsChecked,
     });
@@ -526,7 +515,12 @@ export async function syncListSource(
   });
   const bulk = await enqueue(
     queue.map((entry) => listQueueItem(source, entry)),
-    { trigger: `sync:${source}`, accountId, generationId },
+    {
+      trigger: `sync:${source}`,
+      accountId,
+      generationId,
+      storeOldestFirst: !baseline.full,
+    },
   ).finally(() => releaseQueueGeneration(generationId));
   const succeeded = bulk.created + bulk.existing;
   ev.enqueue = { succeeded, failed: bulk.failed };
@@ -547,6 +541,7 @@ export async function syncListSource(
     newestId: resuming ? null : (fresh[0]?.sourceId ?? null),
     total: baseline.total + bulk.created,
     resumeCursor: nextResumeCursor,
+    newPostsCursor: baseline.full ? null : nextResumeCursor,
     continuation,
     collectionsChecked,
   });

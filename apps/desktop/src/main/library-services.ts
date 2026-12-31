@@ -1,6 +1,7 @@
 /** Background work bound to the open Library. Launch starts it once; a Library switch stops it and starts it again. */
 import log from "electron-log/main.js";
 import { registerSyncActionListener } from "./core/executor";
+import { currentLibrary, inOpenLibrary } from "./core/open-library";
 import { UNBOUND_LIBRARY_ID } from "./lib/library-id";
 import { labelWork } from "./lib/main-thread-work";
 import { libraryId, libraryRoot } from "./paths";
@@ -10,6 +11,7 @@ let stopDisplacementWatch: (() => void) | null = null;
 let stopMediaWarmer: (() => void) | null = null;
 let stopFingerprintWorker: (() => void) | null = null;
 let stopDocumentTextWorker: (() => void) | null = null;
+let stopTextEmbeddingWorker: (() => void) | null = null;
 let stopLibraryWatch: (() => void) | null = null;
 let fingerprintKickRegistered = false;
 
@@ -36,7 +38,18 @@ export function watchLibraryFolder(): void {
   }
 }
 
-export async function startLibraryBackgroundWork(): Promise<void> {
+/**
+ * Starts the open Library's background work inside that Library. Everything it starts, and
+ * all that work awaits or schedules, keeps this Library: a step that outlives a switch
+ * finds its own index closed and stops, and never reaches the Library that opens next.
+ */
+export function startLibraryBackgroundWork(
+  work: () => Promise<void> = startInLibrary,
+): Promise<void> {
+  return inOpenLibrary(work);
+}
+
+async function startInLibrary(): Promise<void> {
   const current = generation;
   const live = () => current === generation;
   const [
@@ -45,6 +58,7 @@ export async function startLibraryBackgroundWork(): Promise<void> {
     enrichmentModule,
     fingerprintModule,
     documentTextModule,
+    textEmbeddingModule,
     assetModule,
   ] = await Promise.all([
     import("./core/scan"),
@@ -52,6 +66,7 @@ export async function startLibraryBackgroundWork(): Promise<void> {
     import("./core/enrichment-sidecar"),
     import("./core/duplicates/fingerprint-worker"),
     import("./core/document-text/document-text-worker"),
+    import("./core/text-embedding/text-embedding-service"),
     import("./core/duplicates/asset-index"),
   ]);
   if (!live()) {
@@ -60,12 +75,21 @@ export async function startLibraryBackgroundWork(): Promise<void> {
   stopMediaWarmer = mediaModule.stopMediaWarmer;
   stopFingerprintWorker = fingerprintModule.stopFingerprintWorker;
   stopDocumentTextWorker = documentTextModule.stopDocumentTextWorker;
+  stopTextEmbeddingWorker = textEmbeddingModule.stopTextEmbeddingWorker;
   if (!fingerprintKickRegistered) {
     fingerprintKickRegistered = true;
     registerSyncActionListener((action) => {
       if (assetModule.changesAssets(action)) {
         fingerprintModule.kickFingerprintWorker();
         documentTextModule.kickDocumentTextWorker();
+      }
+      /** Any edit can change the words a Save's vector was built from. */
+      if (action.modelName === "save" && action.action !== "D") {
+        /** A change the scan read from the Library's files was made on another computer. */
+        textEmbeddingModule.kickTextEmbeddingWorker(
+          action.modelId,
+          action.actorReason === "library-scan" ? "synced" : "changed",
+        );
       }
     });
   }
@@ -96,9 +120,18 @@ export async function startLibraryBackgroundWork(): Promise<void> {
   await import("./core/scan").then((module) => {
     if (!live()) return;
     stopLibraryWatch?.();
-    stopLibraryWatch = module.watchLibraryChanges(libraryRoot(), () => {
-      void phoneRequests();
-    });
+    stopLibraryWatch = module.watchLibraryChanges(
+      libraryRoot(),
+      () => {
+        void phoneRequests();
+      },
+      /** A vector another computer built has arrived, so its Save needn't wait for one built here. */
+      (saveIds) => {
+        for (const id of saveIds) {
+          textEmbeddingModule.kickTextEmbeddingWorker(id, "vector");
+        }
+      },
+    );
   });
   void phoneRequests();
 
@@ -114,6 +147,7 @@ export async function startLibraryBackgroundWork(): Promise<void> {
       }
       mediaModule.startMediaWarmer();
       documentTextModule.startDocumentTextWorker();
+      textEmbeddingModule.startTextEmbeddingWorker();
       void fingerprintModule
         .startFingerprintWorker()
         .catch((cause: unknown) =>
@@ -123,7 +157,7 @@ export async function startLibraryBackgroundWork(): Promise<void> {
     .then(
       step("archive backfill", async () => {
         const module = await import("./core/refresh/archive-backfill");
-        await module.startArchiveBackfill();
+        await module.startArchiveBackfill("launch");
       }),
     )
     .then(() => {
@@ -182,10 +216,10 @@ export async function startLibraryBackgroundWork(): Promise<void> {
   void import("./core/rules/service")
     .then((module) => (live() ? module.startRules() : undefined))
     .catch((cause: unknown) => log.warn("[pond] rules failed to start", cause));
-  void labelWork(
-    "enrichment sidecar backfill",
-    enrichmentModule.backfillEnrichmentSidecars,
-  ).catch((cause: unknown) =>
+  void labelWork("enrichment sidecar backfill", async () => {
+    /** The Library is read once, here: the backfill stays with it. */
+    await enrichmentModule.backfillEnrichmentSidecars(await currentLibrary());
+  }).catch((cause: unknown) =>
     log.warn("[pond] enrichment sidecar backfill failed", cause),
   );
 }
@@ -199,6 +233,7 @@ export function stopLibraryBackgroundWork(): void {
   stopMediaWarmer?.();
   stopFingerprintWorker?.();
   stopDocumentTextWorker?.();
+  stopTextEmbeddingWorker?.();
   stopDisplacementWatch?.();
   stopDisplacementWatch = null;
   stopLibraryWatch?.();

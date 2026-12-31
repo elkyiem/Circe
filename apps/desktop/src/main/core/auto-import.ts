@@ -1,5 +1,6 @@
 import { shell } from "electron";
 import log from "electron-log/main.js";
+import { libraryScope } from "../database/guest";
 import { libraryRoot } from "../paths";
 import {
   autoImportLocation,
@@ -10,12 +11,17 @@ import { createAutoImport } from "./auto-import-runtime";
 import { emitFeedback } from "./feedback";
 import { libraryAccess } from "./library-access";
 import { createManualSave } from "./manual-import";
+import { inShownLibrary, libraryStillOpen } from "./open-library";
 import { getPrefs, setPrefs } from "./prefs";
+import { remoteFolderClient } from "./remote-folders";
+import { adoptWatchedFolders } from "./watched-folder-owners";
 import { addWatchedFolder, moveWatchedFolder } from "./watched-folders";
 import type { MoveWatchedFolderResult } from "./watched-folders";
 
 const autoImport = createAutoImport({
   libraryRoot,
+  scope: libraryScope,
+  stillOpen: libraryStillOpen,
   async readFolders() {
     return (await getPrefs()).autoImport.folders;
   },
@@ -34,17 +40,29 @@ const autoImport = createAutoImport({
   imported: () => emitFeedback("autoImport"),
   locate: autoImportLocation,
   track: (work) => libraryAccess.run(work),
+  remoteClient: remoteFolderClient,
 });
 let quitting = false;
 
+/** Asked for at launch and after a Library opens, from outside it: the watching is for the Library shown then. */
 export async function startAutoImport(): Promise<void> {
   if (quitting) return;
-  await autoImport.start();
-  try {
-    await claimLoggedImports((await autoImport.status()).folders);
-  } catch (error) {
-    log.warn("[pond auto-import] owning earlier imports failed", error);
-  }
+  return inShownLibrary(async () => {
+    try {
+      await adoptWatchedFolders();
+    } catch (error) {
+      log.warn(
+        "[pond auto-import] folders without a Library not sorted",
+        error,
+      );
+    }
+    await autoImport.start();
+    try {
+      await claimLoggedImports((await autoImport.status()).folders);
+    } catch (error) {
+      log.warn("[pond auto-import] owning earlier imports failed", error);
+    }
+  });
 }
 
 export const stopAutoImport = autoImport.stop;

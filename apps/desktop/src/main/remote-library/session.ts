@@ -1,9 +1,21 @@
 import type { ApiSaveText } from "@pond/schema/api";
 import log from "electron-log/main.js";
 import type { OkFailure, OkResult } from "../../shared/query-contracts-shared";
+import { REMOTE_GROUPS_FRESH_MS } from "../../shared/remote-library-contracts";
 import type {
   RemoteConnectInput,
+  RemoteEdit,
+  RemoteBulkEdit,
+  RemoteBulkResult,
+  RemoteOrganize,
+  RemoteScope,
+  RemoteView,
+  RemoteTag,
+  RemoteTagGroup,
+  RemoteEditTags,
+  RemoteFolder,
   RemoteLibraryState,
+  RemoteSave,
   RemoteSavesPage,
   RemoteServer,
 } from "../../shared/remote-library-contracts";
@@ -48,6 +60,21 @@ export function linkToSave(input: string): string | null {
   }
 }
 
+/** Reads a Save back after an edit. A failure here must not report the edit as failed, since the server applied it. */
+async function reread(
+  remote: RemoteLibraryClient,
+  id: string,
+): Promise<RemoteSave | null> {
+  try {
+    return await remote.save(id);
+  } catch (error) {
+    if (!(error instanceof RemoteLibraryError)) {
+      log.warn("[pond remote] reading a Save back failed", error);
+    }
+    return null;
+  }
+}
+
 /** The one server this app is connected to, shared by every Remote Library window. */
 export function createRemoteSession({
   store,
@@ -55,6 +82,15 @@ export function createRemoteSession({
 }: RemoteSessionOptions) {
   let client: RemoteLibraryClient | null = null;
   let server: RemoteServer | null = null;
+  /**
+   * The tag groups as last read. Reading them takes two requests, and they change far less often
+   * than tags, so the window's refresh reuses them for a while. A change made here reads them again.
+   */
+  let groupsRead: {
+    from: RemoteLibraryClient;
+    at: number;
+    groups: Array<RemoteTagGroup>;
+  } | null = null;
 
   async function run<Data extends object>(
     request: (client: RemoteLibraryClient) => Promise<Data>,
@@ -112,8 +148,11 @@ export function createRemoteSession({
     await store.forget();
   }
 
-  function list(offset: number): Promise<OkResult<RemoteSavesPage>> {
-    return run((remote) => remote.list(offset));
+  function list(
+    offset: number,
+    limit?: number,
+  ): Promise<OkResult<RemoteSavesPage>> {
+    return run((remote) => remote.list(offset, limit));
   }
 
   function search(query: string): Promise<OkResult<RemoteSavesPage>> {
@@ -151,5 +190,118 @@ export function createRemoteSession({
     return run((remote) => remote.enqueue(url));
   }
 
-  return { state, connect, disconnect, list, search, text, thumbnail, save };
+  function editTags(
+    input: RemoteEditTags,
+  ): Promise<OkResult<{ save: RemoteSave | null }>> {
+    const libraryId = server?.libraryId;
+    return run(async (remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      await remote.editTags({ libraryId, ...input });
+      return { save: await reread(remote, input.id) };
+    });
+  }
+
+  function edit(
+    input: RemoteEdit,
+  ): Promise<OkResult<{ save: RemoteSave | null }>> {
+    const libraryId = server?.libraryId;
+    return run(async (remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      await remote.edit(libraryId, input);
+      return { save: await reread(remote, input.id) };
+    });
+  }
+
+  function editMany(
+    input: RemoteBulkEdit,
+  ): Promise<OkResult<RemoteBulkResult>> {
+    const libraryId = server?.libraryId;
+    return run(async (remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      return remote.editMany(libraryId, input);
+    });
+  }
+
+  function folders(): Promise<OkResult<{ folders: Array<RemoteFolder> }>> {
+    return run(async (remote) => ({ folders: await remote.folders() }));
+  }
+
+  function createFolder(
+    name: string,
+  ): Promise<OkResult<{ folder: RemoteFolder }>> {
+    const libraryId = server?.libraryId;
+    return run(async (remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      return { folder: await remote.createFolder(libraryId, name) };
+    });
+  }
+
+  function browse(scope: RemoteScope): Promise<OkResult<RemoteSavesPage>> {
+    const libraryId = server?.libraryId;
+    return run((remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      return remote.browse(libraryId, scope);
+    });
+  }
+
+  function views(): Promise<OkResult<{ views: Array<RemoteView> }>> {
+    return run(async (remote) => ({
+      views: (await remote.views()).map((view) => ({
+        id: view.id,
+        name: view.name,
+        query: view.query,
+        grouped: view.parentId !== null,
+      })),
+    }));
+  }
+
+  function tags(): Promise<
+    OkResult<{ tags: Array<RemoteTag>; groups: Array<RemoteTagGroup> }>
+  > {
+    const libraryId = server?.libraryId;
+    return run(async (remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      const fresh =
+        groupsRead?.from === remote &&
+        Date.now() - groupsRead.at < REMOTE_GROUPS_FRESH_MS;
+      const [all, groups] = await Promise.all([
+        remote.tags(),
+        fresh && groupsRead ? groupsRead.groups : remote.tagGroups(libraryId),
+      ]);
+      if (!fresh) groupsRead = { from: remote, at: Date.now(), groups };
+      return { tags: all, groups };
+    });
+  }
+
+  function organize(
+    input: RemoteOrganize,
+  ): Promise<OkResult<{ affected: number | null }>> {
+    const libraryId = server?.libraryId;
+    /** Whatever happens to the change, the groups are read again next time. */
+    groupsRead = null;
+    return run(async (remote) => {
+      if (!libraryId) throw new RemoteLibraryError(NOT_CONNECTED, "response");
+      return await remote.organize(libraryId, input);
+    });
+  }
+
+  return {
+    state,
+    connect,
+    disconnect,
+    list,
+    search,
+    text,
+    thumbnail,
+    save,
+    editTags,
+    edit,
+    folders,
+    createFolder,
+    organize,
+    editMany,
+    tags,
+    browse,
+    views,
+  };
 }

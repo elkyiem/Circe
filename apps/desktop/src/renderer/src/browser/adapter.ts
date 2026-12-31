@@ -46,6 +46,7 @@ import { createBrowserPreferences } from "./preferences";
 import { createBrowserPreviews } from "./previews";
 import { installBrowserReplay } from "./replay";
 import { followBrowserTabIcon } from "./tab-icon";
+import { followBrowserTextSize } from "./text-size";
 import { createBrowserWatchedFolder } from "./watched-folder";
 
 /** The light macOS 26 image of each color: `grape.png`, not `grape.dark.png` or `grape.27.png`. */
@@ -241,6 +242,8 @@ export async function installBrowserAdapter(
   const syncListeners = new Set<(event: WireSyncAction) => void>();
   const stopZoom = followBrowserInterfaceZoom(preferences);
   window.addEventListener("pagehide", stopZoom, { once: true });
+  const stopTextSize = followBrowserTextSize(preferences);
+  window.addEventListener("pagehide", stopTextSize, { once: true });
   const tabIcon = followBrowserTabIcon({
     read: () => preferences.read(),
     subscribe: (listener) => preferences.subscribe(listener),
@@ -375,6 +378,8 @@ export async function installBrowserAdapter(
     onLibrarySwitch: (callback) => onEvent("library-switch", callback),
     query,
     libraryId: () => libraryId,
+    /** A browser shows the first window's Library, whose addresses carry no key. */
+    mediaLibrary: () => null,
     onSyncAction: (callback) => {
       syncListeners.add(callback);
       return () => syncListeners.delete(callback);

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A Library as the phone holds it: every Save's record indexed in SQLite for the grid and
 /// search, read from a bucket's logs or straight from a Library folder. Files are fetched only
@@ -15,8 +16,13 @@ public actor SyncedLibrary {
   public nonisolated let reader: LibraryIndex
   /// How many records are indexed in one transaction while refreshing.
   private static let batchSize = 250
+  /// How many records in a row can't be read before a refresh stops asking for more.
+  private static let missLimit = 3
   /// Reading, indexing and writing share one SQLite connection, so they take turns.
   private var last: Task<Void, Never> = Task {}
+  private let changed = Mutex(LibraryChanges())
+  /// What has changed since this Library opened. It never waits on a refresh.
+  public nonisolated var changes: LibraryChanges { changed.withLock { $0 } }
 
   /// `database` is this Library's own SQLite file. It's created when missing. `deviceName` names this device to the others.
   public init(
@@ -57,10 +63,13 @@ public actor SyncedLibrary {
   }
 
   /// Runs `work` after everything queued before it, so two writers never share a transaction.
+  /// Every refresh, edit and request goes through here, so each counts as a change once it's
+  /// written. One that fails counts too, as it may have written part of its work.
   private func serial<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
     let previous = last
     let task = Task {
       await previous.value
+      defer { changed.withLock { $0.library += 1 } }
       return try await work()
     }
     last = Task { _ = try? await task.value }
@@ -85,17 +94,24 @@ public actor SyncedLibrary {
     case extra(folder: String, text: String)
   }
 
+  /// A record that can't be read doesn't hold back the rest. It's reported once, after they're indexed,
+  /// then tried again once in each refresh, after everything new.
   private func pullAndIndex() async throws -> Int {
     let changed = try await source.pull()
     let indexed = try state.meta("indexed") == "1"
     let paths = indexed ? Array(changed) : try await source.paths()
+    let failedBefore = try state.unreadable()
+    let retried = Set(failedBefore)
     var count = 0
     var batch: [IndexChange] = []
+    var done = Set<String>()
     /// Many records to one transaction: a commit per record made a first open take minutes.
     func flush() throws {
-      guard !batch.isEmpty else { return }
+      guard !done.isEmpty else { return }
       let changes = batch
+      let handled = done
       batch = []
+      done = []
       try db.transaction {
         for change in changes {
           switch change {
@@ -104,11 +120,14 @@ public actor SyncedLibrary {
           case .extra(let folder, let text): try index.setExtra(folder: folder, synced: text)
           }
         }
+        try state.clearUnindexed(indexed ? handled : handled.intersection(retried))
       }
     }
-    for path in paths {
+    var misses = 0
+    func read(_ path: String) async throws {
       if let folder = Self.saveFolder(of: path, file: "enrichment.json") {
         batch.append(.extra(folder: folder, text: try await enrichmentText(path)))
+        misses = 0
       } else if let folder = Self.saveFolder(ofRecord: path) {
         switch try await source.resolve(path) {
         case .deleted:
@@ -121,11 +140,39 @@ public actor SyncedLibrary {
           batch.append(.put(folder: folder, record: record))
         }
         count += 1
+        misses = 0
+      }
+      done.insert(path)
+    }
+    /// Returns why `path` can't be read, or throws when nothing can. What was read before it is indexed first.
+    func attempt(_ path: String) async throws -> (any Error)? {
+      do {
+        try await read(path)
+      } catch {
+        try state.markUnreadable(path)
+        misses += 1
+        guard SyncError.stopsReading(error) else { return error }
+        try flush()
+        throw error
       }
       if batch.count >= Self.batchSize { try flush() }
+      return nil
+    }
+    var failure: (any Error)?
+    for path in paths where !retried.contains(path) {
+      guard let error = try await attempt(path) else { continue }
+      failure = failure ?? error
+      if misses == Self.missLimit {
+        try flush()
+        throw error
+      }
     }
     try flush()
     try state.setMeta("indexed", "1")
+    misses = 0
+    for path in failedBefore where misses < Self.missLimit { _ = try await attempt(path) }
+    try flush()
+    if let failure { throw failure }
     return count
   }
 
@@ -144,6 +191,7 @@ public actor SyncedLibrary {
   /// Makes text this phone read in a Save's image searchable here. It isn't synced: the desktop reads its own.
   public func setRecognizedText(folder: String, text: String) throws {
     try index.setExtra(folder: folder, local: text)
+    changed.withLock { $0.text += 1 }
   }
 
   /// Text this phone already read in a Save's image, so it isn't read twice.
@@ -345,6 +393,21 @@ public actor SyncedLibrary {
     guard parts.count == 3, parts[0] == "items", parts[1].hasSuffix(".info"), parts[2] == Substring(file)
     else { return nil }
     return "\(parts[0])/\(parts[1])"
+  }
+}
+
+/// How much has changed in a Library since it opened. Keep the count from before a list was read,
+/// and compare it later to tell whether the list is out of date.
+public struct LibraryChanges: Equatable, Sendable {
+  /// Refreshes, edits, deletions, folders and requests.
+  var library = 0
+  /// Text read in images on this phone, which only a search shows.
+  var text = 0
+
+  /// Whether a list read at `read` may be out of date, or was never read.
+  public func isNewer(than read: LibraryChanges?, searching: Bool = false) -> Bool {
+    guard let read else { return true }
+    return library != read.library || (searching && text != read.text)
   }
 }
 

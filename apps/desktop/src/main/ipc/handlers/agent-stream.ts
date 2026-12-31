@@ -2,10 +2,32 @@ import { ipcMain } from "electron";
 import { agentStreamRequest } from "../../../shared/assistant";
 import type { AgentStreamRequest } from "../../../shared/assistant";
 import { IPC } from "../../../shared/constants";
+import { inSenderLibrary } from "../../core/window-library";
 import { labelWork } from "../../lib/main-thread-work";
 import { isTrustedSender } from "../helpers";
 
 type AgentStreamPayload = Parameters<typeof agentStreamRequest.safeParse>[0];
+
+type StreamTurn = (input: AgentStreamRequest) => Promise<Response>;
+
+async function streamTurn(input: AgentStreamRequest): Promise<Response> {
+  const { streamAgentTurn } = await import("../../core/agent/stream");
+  return streamAgentTurn(input);
+}
+
+/** What a chat turn needs of the port it answers on. */
+type ChatPort = Pick<Electron.MessagePortMain, "postMessage" | "close">;
+
+/** Answers a chat turn in the Library its window shows, and stays in it until the turn ends. */
+export function answerChatTurn(
+  senderId: number,
+  port: ChatPort,
+  input: AgentStreamRequest,
+  signal: AbortSignal,
+  turn: StreamTurn = streamTurn,
+): Promise<void> {
+  return inSenderLibrary(senderId, () => reply(port, input, signal, turn));
+}
 
 export function registerAgentStream(): void {
   ipcMain.on(IPC.agentStream, (event, payload: AgentStreamPayload) => {
@@ -29,18 +51,20 @@ export function registerAgentStream(): void {
     abort.signal.addEventListener("abort", () => {
       void stopAgentMessage(parsed.data.chatId, parsed.data.requestId);
     });
-    void labelWork("chat", () => reply(port, parsed.data, abort.signal));
+    void labelWork("chat", () =>
+      answerChatTurn(event.sender.id, port, parsed.data, abort.signal),
+    );
   });
 }
 
 async function reply(
-  port: Electron.MessagePortMain,
+  port: ChatPort,
   input: AgentStreamRequest,
   signal: AbortSignal,
+  turn: StreamTurn,
 ) {
   try {
-    const { streamAgentTurn } = await import("../../core/agent/stream");
-    const response = await streamAgentTurn(input);
+    const response = await turn(input);
     const body = response.body;
     if (!body) {
       await writeError(port, "Could not reply. Try again.");
@@ -64,7 +88,7 @@ async function reply(
   port.close();
 }
 
-async function writeError(port: Electron.MessagePortMain, message: string) {
+async function writeError(port: ChatPort, message: string) {
   const { uiMessageErrorResponse } = await import("../../core/agent/stream");
   const response = uiMessageErrorResponse(message);
   const body = response.body;

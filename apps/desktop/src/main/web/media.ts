@@ -3,7 +3,7 @@ import { EXCERPT_FILES_HOST } from "../../shared/constants";
 import { readSave } from "../core/pipeline/workers/apply";
 import { isPathInside } from "../lib/path-identity";
 import { saveDir, saveFile } from "../paths";
-import { servePondMedia } from "../protocol";
+import { servePondUrl } from "../protocol";
 
 export async function indexedMediaPath(
   saveId: string,
@@ -38,7 +38,7 @@ export async function serveWebMedia(
   }
   try {
     const url = new URL(request.url);
-    const response = await servePondMedia(
+    const response = await servePondUrl(
       new Request(
         `pond://${saveId}/${filename.split("/").map(encodeURIComponent).join("/")}${url.search}`,
         {

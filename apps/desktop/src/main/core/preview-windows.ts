@@ -31,22 +31,70 @@ import type {
 } from "../../shared/preview-window-contracts";
 import { userError } from "../../shared/user-error";
 import { getDb } from "../db";
-import { isTrustedSender, resolveSaveFilePath } from "../ipc/helpers";
+import {
+  inWindowLibrary,
+  libraryHandle,
+  resolveSaveFilePath,
+  safeHandle,
+} from "../ipc/helpers";
 import { toWireSave } from "../ipc/wire";
 import {
   detachedWindowChrome,
   detachedWindowTitle,
 } from "../lib/detached-window-chrome";
 import { followInterfaceZoom } from "../lib/follow-interface-zoom";
+import { followTextSize } from "../lib/follow-text-size";
 import { openSavedFile } from "../lib/open-saved-file";
+import { pondMediaHost } from "../lib/pond-url";
 import { resolveMainOut, resolvePreload } from "../lib/resolve-preload";
+import {
+  besideLibraryOfWindow,
+  followWindowLibrary,
+  forgetWindowLibrary,
+} from "../lib/window-libraries";
 import { mainWindowState } from "../window-state";
 import { copyExportFile } from "./export-files";
 import { getPrefs, setPrefs, subscribePrefs } from "./prefs";
 
+/** The part of a Library window's page a preview needs to ask it for a neighbor. */
+interface PreviewOpener {
+  isDestroyed: () => boolean;
+  send: (channel: string, request: PreviewNeighborRequest) => void;
+}
+
 interface PreviewEntry {
   window: BrowserWindow;
   state: PreviewWindowState;
+  /** The page that opened the preview: it knows the list the Save sits in. */
+  opener: PreviewOpener;
+}
+
+/**
+ * The page a preview asks for the Save before or after its own: the one that opened it.
+ * A preview of the first window's Library falls back to the first window, which may have
+ * closed and come back as another page. One opened from a second window never does: the
+ * first window shows another Library, and would answer with a Save of its own.
+ */
+export function previewNeighborAsks(input: {
+  opener: PreviewOpener;
+  first: PreviewOpener | null;
+  fromSecondWindow: boolean;
+}): PreviewOpener | null {
+  if (!input.opener.isDestroyed()) return input.opener;
+  if (input.fromSecondWindow) return null;
+  return input.first && !input.first.isDestroyed() ? input.first : null;
+}
+
+function askForNeighbor(
+  entry: PreviewEntry,
+  request: PreviewNeighborRequest,
+): void {
+  previewNeighborAsks({
+    opener: entry.opener,
+    first: mainWindowState.current?.webContents ?? null,
+    fromSecondWindow:
+      besideLibraryOfWindow(entry.window.webContents.id) !== undefined,
+  })?.send(IPC.previewNeighborRequest, request);
 }
 
 const entries = new Map<number, PreviewEntry>();
@@ -168,7 +216,7 @@ export function previewTargetForFile(input: {
   }
   return {
     title: input.title || input.file.path,
-    url: `pond://${input.saveId}/${encodeURIComponent(input.file.path).replaceAll(/%2F/gi, "/")}`,
+    url: `pond://${pondMediaHost(input.saveId)}/${encodeURIComponent(input.file.path).replaceAll(/%2F/gi, "/")}`,
     originalPath: input.file.path,
     ...profile,
   };
@@ -206,6 +254,7 @@ function sendState(entry: PreviewEntry): void {
 }
 
 async function createPreviewWindow(
+  event: { sender: PreviewOpener & { id: number } },
   input: PreviewWindowOpen,
 ): Promise<{ windowId: number }> {
   const generation = libraryGeneration;
@@ -215,7 +264,11 @@ async function createPreviewWindow(
     input.kind,
   );
   const prefs = await getPrefs();
-  if (generation !== libraryGeneration) throw userError("The Library changed.");
+  /** A switch in the first window closes its previews. One opened from a second window stays with that window's Library. */
+  const follows = besideLibraryOfWindow(event.sender.id) !== undefined;
+  if (!follows && generation !== libraryGeneration) {
+    throw userError("The Library changed.");
+  }
   const presentation = input.kind === "presentation";
   const options: BrowserWindowConstructorOptions = {
     title: detachedWindowTitle(target.title),
@@ -260,9 +313,15 @@ async function createPreviewWindow(
     zoom: null,
     videoMuted: prefs.viewer.videoMuted,
   };
-  const entry = { window, state };
+  const entry = { window, state, opener: event.sender };
   entries.set(window.id, entry);
-  window.on("closed", () => entries.delete(window.id));
+  /** The preview's own calls read the Save, so they run in the Library its opener shows. */
+  const pageId = window.webContents.id;
+  followWindowLibrary(pageId, event.sender.id);
+  window.on("closed", () => {
+    entries.delete(window.id);
+    forgetWindowLibrary(pageId);
+  });
   const updateFullscreen = () => {
     entry.state = { ...entry.state, fullscreen: window.isFullScreen() };
     sendState(entry);
@@ -274,6 +333,7 @@ async function createPreviewWindow(
     window.show();
   });
   followInterfaceZoom(window.webContents, { getPrefs, subscribePrefs });
+  followTextSize(window.webContents, { getPrefs, subscribePrefs });
   window.webContents.on("did-finish-load", () => sendState(entry));
   window.webContents.on("context-menu", (event) => {
     event.preventDefault();
@@ -340,12 +400,12 @@ function showPreviewContextMenu(entry: PreviewEntry): void {
       return;
     }
     if (action.kind === "neighbor") {
-      mainWindowState.current?.webContents.send(IPC.previewNeighborRequest, {
+      askForNeighbor(entry, {
         windowId: entry.state.windowId,
         saveId: entry.state.saveId,
         delta: action.delta,
         kind: entry.state.kind,
-      } satisfies PreviewNeighborRequest);
+      });
       return;
     }
     closePreviewWindow(entry.state.windowId);
@@ -467,7 +527,7 @@ function requestPreviewNeighbor(
   ) {
     throw userError("The preview window closed.");
   }
-  mainWindowState.current?.webContents.send(IPC.previewNeighborRequest, {
+  askForNeighbor(entry, {
     ...input,
     saveId: entry.state.saveId,
     kind: entry.state.kind,
@@ -484,11 +544,34 @@ export function openPreviewWindowCount(): number {
 
 export function closePreviewWindows(): void {
   libraryGeneration++;
-  for (const entry of entries.values()) {
-    if (!entry.window.isDestroyed()) entry.window.close();
+  for (const [id, entry] of entries) {
+    if (entry.window.isDestroyed()) {
+      entries.delete(id);
+      continue;
+    }
+    /** A preview opened from a second window shows that window's Library, which is still open. */
+    if (besideLibraryOfWindow(entry.window.webContents.id) !== undefined) {
+      continue;
+    }
+    entry.window.close();
+    entries.delete(id);
   }
-  entries.clear();
 }
+
+/** Closes the previews opened from a second window, whose Library closes with it. */
+export function closePreviewWindowsOf(libraryId: string): void {
+  for (const [id, entry] of entries) {
+    if (entry.window.isDestroyed()) continue;
+    if (besideLibraryOfWindow(entry.window.webContents.id) !== libraryId) {
+      continue;
+    }
+    entry.window.close();
+    entries.delete(id);
+  }
+}
+
+/** Opens a preview window on a Save of the Library the calling window shows. */
+export const openPreviewWindow = inWindowLibrary(createPreviewWindow);
 
 export function registerPreviewWindowHandlers(bus: IpcMain): void {
   subscribePrefs((prefs) => {
@@ -502,28 +585,44 @@ export function registerPreviewWindowHandlers(bus: IpcMain): void {
       sendState(entry);
     }
   });
-  bus.handle(IPC.previewOpen, (event, raw) => {
-    if (!isTrustedSender(event)) throw new Error("untrusted sender");
-    return createPreviewWindow(PreviewWindowOpenSchema.parse(raw));
-  });
-  bus.handle(IPC.previewConfigure, (event, raw) => {
-    if (!isTrustedSender(event)) throw new Error("untrusted sender");
-    configurePreviewWindow(PreviewWindowConfigureSchema.parse(raw));
-  });
-  bus.handle(IPC.previewNavigate, (event, raw) => {
-    if (!isTrustedSender(event)) throw new Error("untrusted sender");
-    return navigatePreviewWindow(PreviewWindowNavigateSchema.parse(raw));
-  });
-  bus.handle(IPC.previewNeighborRequest, (event, raw) => {
-    if (!isTrustedSender(event)) throw new Error("untrusted sender");
-    requestPreviewNeighbor(event, PreviewNeighborRequestSchema.parse(raw));
-  });
-  bus.handle(IPC.previewFileAction, (event, raw) => {
-    if (!isTrustedSender(event)) throw new Error("untrusted sender");
-    return runPreviewFileAction(event, PreviewFileActionSchema.parse(raw));
-  });
-  bus.handle(IPC.previewClose, (event, raw) => {
-    if (!isTrustedSender(event)) throw new Error("untrusted sender");
-    closePreviewWindow(PreviewWindowIdSchema.parse(raw));
-  });
+  /** Opening, moving to another file and acting on the file each read the Save, so they run in the Library the window shows. */
+  safeHandle(
+    IPC.previewOpen,
+    (event, raw) =>
+      openPreviewWindow(event, PreviewWindowOpenSchema.parse(raw)),
+    bus,
+  );
+  safeHandle(
+    IPC.previewConfigure,
+    (_event, raw) => {
+      configurePreviewWindow(PreviewWindowConfigureSchema.parse(raw));
+    },
+    bus,
+  );
+  libraryHandle(
+    IPC.previewNavigate,
+    (_event, raw) =>
+      navigatePreviewWindow(PreviewWindowNavigateSchema.parse(raw)),
+    bus,
+  );
+  safeHandle(
+    IPC.previewNeighborRequest,
+    (event, raw) => {
+      requestPreviewNeighbor(event, PreviewNeighborRequestSchema.parse(raw));
+    },
+    bus,
+  );
+  libraryHandle(
+    IPC.previewFileAction,
+    (event, raw) =>
+      runPreviewFileAction(event, PreviewFileActionSchema.parse(raw)),
+    bus,
+  );
+  safeHandle(
+    IPC.previewClose,
+    (_event, raw) => {
+      closePreviewWindow(PreviewWindowIdSchema.parse(raw));
+    },
+    bus,
+  );
 }

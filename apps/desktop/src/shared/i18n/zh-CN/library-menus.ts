@@ -360,6 +360,7 @@ export const libraryMenus = {
   viewPresetInventoryLabel: "清单",
 
   workspaceShowInFileManagerLabel: "在{fileManager}中显示",
+  workspaceOpenInNewWindowLabel: "在新窗口中打开",
   workspaceRemoveFromListLabel: "从列表中移除",
   workspaceLibraryActionsLabel: "{name} 操作",
   workspaceCurrentLibraryLabel: "当前资源库",
@@ -408,6 +409,7 @@ export const libraryMenus = {
   sidebarSectionFishLabel: "Fish",
   sidebarSectionCanvasesLabel: "画布",
   sidebarSectionFoldersLabel: "文件夹",
+  sidebarSectionExploreLabel: "探索",
   sidebarGroupLibraryLabel: "资源库",
   sidebarGroupHarvestingLabel: "采集",
   sidebarDestinationAllLabel: "全部",

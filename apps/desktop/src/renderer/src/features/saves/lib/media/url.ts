@@ -1,16 +1,26 @@
 import { THUMBNAIL_CACHE_VERSION } from "@shared/media-index";
+import { mediaHost } from "@shared/media-library";
 import type { Save, SaveFile } from "@/features/saves/types";
+import { mediaLibraryKey } from "@/shared/lib/library-scope";
 
 /** Encodes each path segment so spaces, `#`, `?`, and `%` survive the pond:// URL. */
-export function pondFileUrl(saveId: string, filePath: string): string {
+export function pondFileUrl(
+  saveId: string,
+  filePath: string,
+  libraryKey: string | null = mediaLibraryKey(),
+): string {
   const path = filePath.split("/").map(encodeURIComponent).join("/");
   return globalThis.document?.documentElement.dataset.runtime === "browser"
     ? `/web/media/${encodeURIComponent(saveId)}/${path}`
-    : `pond://${saveId}/${path}`;
+    : `pond://${mediaHost(saveId, libraryKey)}/${path}`;
 }
 
-export function buildPondUrl(saveId: string, file: SaveFile): string {
-  const base = pondFileUrl(saveId, file.path);
+export function buildPondUrl(
+  saveId: string,
+  file: SaveFile,
+  libraryKey: string | null = mediaLibraryKey(),
+): string {
+  const base = pondFileUrl(saveId, file.path, libraryKey);
   const bust = cacheBuster(file);
   return bust ? `${base}?v=${bust}` : base;
 }

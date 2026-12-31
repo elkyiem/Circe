@@ -23,8 +23,12 @@ import {
 } from "../../core/undo";
 import { hasUserTitle } from "../../core/user-metadata";
 import { openSavedFile } from "../../lib/open-saved-file";
+import {
+  besideLibraryOfWindow,
+  mediaKeyOfLibrary,
+} from "../../lib/window-libraries";
 import { getMainWindow } from "../../window";
-import { resolveSaveFilePath, safeHandle } from "../helpers";
+import { resolveSaveFilePath, libraryHandle } from "../helpers";
 import { takeArrival } from "../queries/library-location-runtime";
 import { assertRendererTransactions } from "../renderer-transactions";
 
@@ -33,10 +37,15 @@ const UndoStepIdSchema = z.string().min(1).max(64);
 export function registerAppHandlers(): void {
   ipcMain.on(IPC.libraryId, (event) => {
     try {
-      event.returnValue = currentLibraryId();
+      event.returnValue =
+        besideLibraryOfWindow(event.sender.id) ?? currentLibraryId();
     } catch {
       event.returnValue = "unbound";
     }
+  });
+  ipcMain.on(IPC.mediaLibrary, (event) => {
+    const beside = besideLibraryOfWindow(event.sender.id);
+    event.returnValue = beside === undefined ? null : mediaKeyOfLibrary(beside);
   });
   ipcMain.on(IPC.interfaceLocale, (event) => {
     event.returnValue = getLocale();
@@ -45,7 +54,7 @@ export function registerAppHandlers(): void {
     event.returnValue =
       event.sender === getMainWindow()?.webContents ? takeArrival() : null;
   });
-  safeHandle(IPC.appInfo, () => {
+  libraryHandle(IPC.appInfo, () => {
     let username = "Pond";
     try {
       const raw = userInfo().username;
@@ -69,9 +78,27 @@ export function registerAppHandlers(): void {
     };
   });
 
-  safeHandle(IPC.tx, (_, tx: Transaction) =>
-    withMutationScope(async () => {
-      assertRendererTransactions([tx]);
+  libraryHandle(IPC.tx, async (_, tx: Transaction) => {
+    assertRendererTransactions([tx]);
+    if (
+      tx.kind === "update" &&
+      tx.model === "save" &&
+      tx.patch.title !== undefined &&
+      !tx.titleLock
+    ) {
+      tx.titleLock = { before: hasUserTitle(tx.id), after: true };
+    }
+    /** Circé: an edit and its undo step share one turn, so a browser's Undo never lands between them. */
+    return withMutationScope(async () => {
+      const action = await executeTransaction(tx);
+      recordForUndo(tx);
+      return action;
+    });
+  });
+
+  libraryHandle(IPC.txBatch, async (_, txs: Array<Transaction>) => {
+    assertRendererTransactions(txs);
+    for (const tx of txs) {
       if (
         tx.kind === "update" &&
         tx.model === "save" &&
@@ -80,54 +107,37 @@ export function registerAppHandlers(): void {
       ) {
         tx.titleLock = { before: hasUserTitle(tx.id), after: true };
       }
-      const action = await executeTransaction(tx);
-      recordForUndo(tx);
-      return action;
-    }),
-  );
-
-  safeHandle(IPC.txBatch, (_, txs: Array<Transaction>) =>
-    withMutationScope(async () => {
-      assertRendererTransactions(txs);
-      for (const tx of txs) {
-        if (
-          tx.kind === "update" &&
-          tx.model === "save" &&
-          tx.patch.title !== undefined &&
-          !tx.titleLock
-        ) {
-          tx.titleLock = { before: hasUserTitle(tx.id), after: true };
-        }
-      }
+    }
+    return withMutationScope(async () => {
       const actions = await executeBatch(txs);
       recordBatchForUndo(txs);
       return actions;
-    }),
-  );
+    });
+  });
 
-  safeHandle(IPC.undo, async () => ({
+  libraryHandle(IPC.undo, async () => ({
     ...(await undoLatest()),
     canUndo: canUndo(),
     canRedo: canRedo(),
   }));
 
-  safeHandle(IPC.redo, async () => ({
+  libraryHandle(IPC.redo, async () => ({
     ...(await redoLatest()),
     canUndo: canUndo(),
     canRedo: canRedo(),
   }));
 
-  safeHandle(IPC.undoStep, async (_, step: string) => {
+  libraryHandle(IPC.undoStep, async (_, step: string) => {
     const outcome = await undoStep(UndoStepIdSchema.parse(step));
     return { outcome, canUndo: canUndo(), canRedo: canRedo() };
   });
 
-  safeHandle(IPC.redoStep, async (_, step: string) => {
+  libraryHandle(IPC.redoStep, async (_, step: string) => {
     const outcome = await redoStep(UndoStepIdSchema.parse(step));
     return { outcome, canUndo: canUndo(), canRedo: canRedo() };
   });
 
-  safeHandle(IPC.openExternal, async (_, url: string) => {
+  libraryHandle(IPC.openExternal, async (_, url: string) => {
     try {
       const parsed = new URL(String(url));
       /** mailto opens Mail. Other non-http schemes are an RCE vector via openExternal. */
@@ -146,14 +156,14 @@ export function registerAppHandlers(): void {
     }
   });
 
-  safeHandle(IPC.setDefaultMarkdownApp, async () => {
+  libraryHandle(IPC.setDefaultMarkdownApp, async () => {
     /** The default-app helper is a rare one-way action, so it stays out of the startup graph. */
     const { setPondAsDefaultMarkdownApp } =
       await import("../../core/default-markdown-app");
     return setPondAsDefaultMarkdownApp();
   });
 
-  safeHandle(IPC.openExtensionSettings, async () => {
+  libraryHandle(IPC.openExtensionSettings, async () => {
     try {
       await shell.openExternal(
         "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
@@ -165,14 +175,14 @@ export function registerAppHandlers(): void {
     }
   });
 
-  safeHandle(IPC.revealSave, async (_, id: string, fileIndex?: number) => {
+  libraryHandle(IPC.revealSave, async (_, id: string, fileIndex?: number) => {
     const target = await resolveSaveFilePath(id, fileIndex);
     if (!target.ok) return target;
     shell.showItemInFolder(target.path);
     return { ok: true as const };
   });
 
-  safeHandle(IPC.openSaveFile, async (_, id: string, fileIndex?: number) => {
+  libraryHandle(IPC.openSaveFile, async (_, id: string, fileIndex?: number) => {
     const target = await resolveSaveFilePath(id, fileIndex);
     if (!target.ok) return target;
     const err = await openSavedFile(target.path, shell);

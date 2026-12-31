@@ -12,6 +12,7 @@ import { DEFAULT_INGEST_PORT } from "../../shared/constants";
 import { pondMcpSnippet } from "../core/agent/mcp-hosts";
 import { LibraryTransitionError, libraryAccess } from "../core/library-access";
 import { getPrefs } from "../core/prefs";
+import { outsideLibrary } from "../database/guest";
 import { getIngestToken } from "../keychain";
 import { labelWork } from "../lib/main-thread-work";
 import type { ApiRuntime } from "./api-runtime";
@@ -142,7 +143,7 @@ export function buildApiApp(options: ApiAppOptions): Hono {
   if (options.libraryLocations) {
     api.route("/api/v2/library", libraryLocationRoutes());
   }
-  api.route("/api/v2/operations", operationRoutes());
+  api.route("/api/v2/operations", operationRoutes(options.runtime));
   api.post("/api/v2/session/import", sessionImportHandler);
   api.get("/api/v2/session/pending", sessionPendingHandler);
   if (options.mcp) api.route("/api/v2/mcp", mcpRoutes(options.version));
@@ -188,8 +189,11 @@ export async function listenApi(
   const nodeServer = await new Promise<ServerType>((resolve, reject) => {
     const server = serve(
       {
+        /** A request starts in no Library, wherever the server was started from: its route enters the one it is for. */
         fetch: (request, env) =>
-          labelWork("http", () => hono.fetch(request, env)),
+          outsideLibrary(() =>
+            labelWork("http", () => hono.fetch(request, env)),
+          ),
         hostname: host,
         port,
       },

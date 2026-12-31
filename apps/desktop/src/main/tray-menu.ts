@@ -7,6 +7,7 @@ import { listInstalledBlankDocuments } from "./core/blank-documents";
 import { readLibraryIdentity } from "./core/library-identity";
 import { readQueueSummary } from "./core/pipeline/queue-summary";
 import { getPrefs } from "./core/prefs";
+import { inFocusedLibrary } from "./core/window-library";
 import { getDb } from "./db";
 import { menuAccelerator } from "./lib/menu-accelerator";
 import { libraryRoot } from "./paths";
@@ -29,10 +30,7 @@ export async function buildMenu(
   inflight: number;
   dotSize: TrayDotSize;
 }> {
-  const [status, prefs] = await Promise.all([
-    loadTrayStatus(inflight),
-    getPrefs().catch(() => null),
-  ]);
+  const [status, prefs] = await loadTrayContents(inflight);
   const template = buildTrayTemplate(
     status,
     {
@@ -55,6 +53,15 @@ export async function buildMenu(
       prefs?.quickCapture.menuBarDotSize ??
       DEFAULT_PREFS.quickCapture.menuBarDotSize,
   };
+}
+
+/** The menu belongs to the app, so only what it shows is read inside a Library: the one whose window was focused last. */
+export function loadTrayContents(
+  inflight: number,
+): Promise<[TrayStatusInput, Awaited<ReturnType<typeof getPrefs>> | null]> {
+  return inFocusedLibrary(() =>
+    Promise.all([loadTrayStatus(inflight), getPrefs().catch(() => null)]),
+  );
 }
 
 async function loadTrayStatus(inflight: number): Promise<TrayStatusInput> {

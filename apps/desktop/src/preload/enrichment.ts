@@ -20,6 +20,7 @@ const ENRICHMENT_IPC = {
 };
 const IPC = {
   libraryId: "pond:library-id",
+  appInfo: "pond:app-info",
   syncAction: "pond:sync-action",
   prefsChanged: "pond:prefs-changed",
   machinePace: "pond:machine-pace",
@@ -43,6 +44,7 @@ contextBridge.exposeInMainWorld("pond", {
   query: (name: QueryName, params: QueryInput<QueryName>) =>
     ipcRenderer.invoke(ENRICHMENT_IPC.query, name, params),
   rendererReady: () => {},
+  appInfo: () => ipcRenderer.invoke(IPC.appInfo),
   onSyncAction: (callback: (value: WireSyncAction) => void) =>
     subscribe(IPC.syncAction, callback),
   onPrefsChanged: (callback: (value: Prefs) => void) =>

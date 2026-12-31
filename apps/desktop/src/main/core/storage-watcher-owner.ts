@@ -4,7 +4,7 @@ import { libraryAccess } from "./library-access";
 
 type StorageConfig = Prefs["storage"];
 
-const empty = (): StorageGuardStatus => ({
+export const unmeasuredStorage = (): StorageGuardStatus => ({
   state: "ok",
   pondBytes: 0,
   capBytes: null,
@@ -21,7 +21,7 @@ export function createStorageWatcher(dependencies: {
   pauseSync(): void;
   warn(error: Error): void;
 }) {
-  let status = empty();
+  let status = unmeasuredStorage();
   let generation = 0;
   let closed = false;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -121,9 +121,8 @@ export function createStorageWatcher(dependencies: {
     stop: async (permanent = false): Promise<void> => {
       if (permanent) closed = true;
       invalidate();
-      const current = generation;
+      status = unmeasuredStorage();
       await tail;
-      if (current === generation) status = empty();
     },
   };
 }

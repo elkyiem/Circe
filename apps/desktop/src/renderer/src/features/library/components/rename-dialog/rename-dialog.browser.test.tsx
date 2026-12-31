@@ -10,6 +10,8 @@ import {
 import { bridge } from "@/shared/test/pond-bridge";
 import { wireSave } from "@/shared/test/wire-save";
 import { RenameDialogHost } from "./host";
+/** The host loads the dialog on demand. Loading it here keeps its compile time out of the first test. */
+import ".";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -111,9 +113,12 @@ it("previews and applies a numbered format", async () => {
     replacement: null,
     textCase: null,
   });
-  await vi.waitFor(() => {
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
+  await vi.waitFor(
+    () => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    },
+    { timeout: 5000 },
+  );
 });
 
 it("replaces literal text and changes case", async () => {

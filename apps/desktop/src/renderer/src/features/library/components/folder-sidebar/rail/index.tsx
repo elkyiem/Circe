@@ -12,13 +12,14 @@ import { FISH_COLORS, FISH_SPECIES } from "@shared/fish-contracts";
 import { messages } from "@shared/i18n";
 import { QueueSummarySchema } from "@shared/queue-contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { FishMark, useFishList } from "@/features/fish";
 import { WorkspaceMenu } from "@/features/library/components/workspace-menu";
 import { useSidebarCounts } from "@/features/library/hooks/use-sidebar-counts";
 import { useInboxSignal } from "@/features/notifications";
-import { UpdateButton } from "@/features/settings";
+import { SidebarCustomizationDialog, UpdateButton } from "@/features/settings";
+import { SpecContextMenu } from "@/shared/components/spec-context-menu";
 import { preloadWhenIdle } from "@/shared/lib/lazy-with-preload";
 import { openExplore } from "@/shared/lib/open-explore";
 import { isCirce } from "@/shared/lib/platform";
@@ -27,6 +28,7 @@ import { usePrefs } from "@/shared/state/prefs";
 import { preloadLibraryNav, selectLibraryNav } from "../navigation";
 import { HelpMenu } from "./help-menu";
 import { Item } from "./item";
+import { railMenuItems } from "./menu";
 import { WhatsNewButton } from "./whats-new-button";
 import styles from "./styles.module.css";
 
@@ -34,7 +36,7 @@ const t = messages("library");
 
 export type RailSection = "library" | "fish" | "canvases";
 export type RailPage = "inbox" | "tags" | "sources" | "downloads";
-/** Explore is a page of its own, not a section with a panel, and the rail always shows it. */
+/** Explore is a page of its own, not a section with a panel. */
 export type RailItem = RailSection | RailPage | "explore";
 
 const SECTIONS: Array<RailSection> = ["fish", "library", "canvases"];
@@ -103,7 +105,21 @@ function icon(item: RailItem, active: boolean): ReactNode {
 }
 
 export function Rail({ value, sections, onSectionChange }: RailProps) {
-  const [sidebar] = usePrefs("sidebar");
+  const [sidebar, patch] = usePrefs("sidebar");
+  const [customizing, setCustomizing] = useState(false);
+  /** The dialog mounts closed when a menu first opens, so its entry transition still runs. */
+  const [dialogMounted, setDialogMounted] = useState(false);
+  const menu = (item?: RailItem) => () =>
+    railMenuItems({
+      item,
+      labels: LABELS,
+      sidebar,
+      patch: (next) => void patch(next),
+      customize: () => {
+        setDialogMounted(true);
+        setCustomizing(true);
+      },
+    });
   const counts = useSidebarCounts();
   const inbox = useInboxSignal();
   const queueSummary = useQuery({
@@ -147,6 +163,7 @@ export function Rail({ value, sections, onSectionChange }: RailProps) {
         count={badges.get(kind)}
         dot={dots.get(kind)}
         current={value === kind}
+        menu={menu(kind)}
         onSelect={() => selectLibraryNav({ kind })}
       />
     );
@@ -157,43 +174,55 @@ export function Rail({ value, sections, onSectionChange }: RailProps) {
       <Tooltip.Group>
         <WorkspaceMenu />
         <hr className={styles.divider} />
-        <ToggleGroup
-          className={styles.items}
-          variant="rail"
-          orientation="vertical"
-          aria-label={t("railSectionLabel")}
-          value={value ? [value] : []}
-        >
-          {SECTIONS.flatMap((section) =>
-            sections.includes(section)
-              ? [
-                  <Item
-                    key={section}
-                    value={section}
-                    label={LABELS[section]}
-                    icon={icon(section, value === section)}
-                    shortcut={SHORTCUTS.get(section)}
-                    onSelect={() => onSectionChange(section)}
-                  />,
-                ]
-              : [],
-          )}
-          <Item
-            value="explore"
-            label={LABELS.explore}
-            icon={icon("explore", value === "explore")}
-            current={value === "explore"}
-            onSelect={() => openExplore()}
-          />
-          {PAGES.flatMap((kind) =>
-            sidebar.destinations[kind] ? [page(kind)] : [],
-          )}
-          <span className={styles.spacer} aria-hidden />
-          {isCirce() ? null : <UpdateButton />}
-          <WhatsNewButton />
-        </ToggleGroup>
+        <SpecContextMenu buildItems={menu()}>
+          <ToggleGroup
+            className={styles.items}
+            variant="rail"
+            orientation="vertical"
+            aria-label={t("railSectionLabel")}
+            value={value ? [value] : []}
+          >
+            {SECTIONS.flatMap((section) =>
+              sections.includes(section)
+                ? [
+                    <Item
+                      key={section}
+                      value={section}
+                      label={LABELS[section]}
+                      icon={icon(section, value === section)}
+                      shortcut={SHORTCUTS.get(section)}
+                      menu={menu(section)}
+                      onSelect={() => onSectionChange(section)}
+                    />,
+                  ]
+                : [],
+            )}
+            {sidebar.sections.explore ? (
+              <Item
+                value="explore"
+                label={LABELS.explore}
+                icon={icon("explore", value === "explore")}
+                current={value === "explore"}
+                menu={menu("explore")}
+                onSelect={() => openExplore()}
+              />
+            ) : null}
+            {PAGES.flatMap((kind) =>
+              sidebar.destinations[kind] ? [page(kind)] : [],
+            )}
+            <span className={styles.spacer} aria-hidden />
+            {isCirce() ? null : <UpdateButton />}
+            <WhatsNewButton />
+          </ToggleGroup>
+        </SpecContextMenu>
         <HelpMenu />
       </Tooltip.Group>
+      {dialogMounted ? (
+        <SidebarCustomizationDialog
+          open={customizing}
+          onOpenChange={setCustomizing}
+        />
+      ) : null}
     </nav>
   );
 }

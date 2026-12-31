@@ -191,6 +191,15 @@ starting another host. No dev or watch command belongs in E2E verification.
   service, Touch ID, picking or replacing a watched folder in the browser
   (`web-host-maintenance-cases.cjs` covers it, only with `CI` set), Related search
   ranking, X article embeds and the iOS app.
+- Pond 2.13.0 additions run as shared scenarios
+  (`e2e/upstream-2-13-cases.cjs`). Smart Folder rules are replaced without
+  touching the name, a selection is summed up in one query, the open Library has
+  a status line, a link that is no album or Drive folder is refused, and Text
+  Size scales the page on both surfaces; a browser keeps its own size. The second
+  Library window, Google sign-in and `embedding.*` are host-only and stay pending.
+  Not covered end to end: two Library windows at once, watching a real iCloud
+  album or Drive folder, text vectors from the real model, Connect to Server, and
+  saves the extension sends while Circé is closed.
 - Circé-only features run as shared scenarios (`e2e/circe-*-cases.cjs`).
   `search.archived-page-body-text` saves a page from a local server, waits for
   its archive and text, finds it by a word that is only in the article body, and

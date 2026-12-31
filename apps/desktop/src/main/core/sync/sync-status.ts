@@ -66,7 +66,32 @@ export function isSyncing(accountId: string): boolean {
   return inFlight.has(accountId);
 }
 
+const stopListeners = new Set<() => void>();
+
+/** Hears about fetches ending early: canceled, over the storage cap, or because the Library or Pond closes. */
+export function subscribeToSyncStops(cb: () => void): void {
+  stopListeners.add(cb);
+}
+
+export function announceSyncStop(): void {
+  for (const cb of stopListeners) cb();
+}
+
+let allCancelled = 0;
+
+/**
+ * Answers, when asked later, whether every fetch has been cancelled since this call:
+ * the Library or Pond closed, or storage ran out. A run that starts fetches one after
+ * another asks before each, so it never starts the next one in a Library opened since.
+ */
+export function allSyncsCancelledSince(): () => boolean {
+  const at = allCancelled;
+  return () => allCancelled !== at;
+}
+
 export function cancelAllSyncs(): void {
+  allCancelled += 1;
+  announceSyncStop();
   for (const accountId of Array.from(inFlight.keys())) {
     cancelSync(accountId);
   }
@@ -102,6 +127,7 @@ export function cancelSync(accountId: string, byPerson = false): void {
   const entry = inFlight.get(accountId);
   if (!entry) return;
   if (byPerson) entry.cancelled = true;
+  announceSyncStop();
   entry.controller.abort();
   emit({
     accountId,

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { agentChats } from "@pond/schema/db";
 import { eq } from "drizzle-orm";
 import log from "electron-log/main.js";
@@ -11,6 +12,7 @@ import {
   ASSISTANT_MODELS,
   assistantMessages,
   assistantQuestion,
+  gatewayCreator,
 } from "../../../shared/assistant";
 import type {
   AssistantActivity,
@@ -28,6 +30,7 @@ import { displayName } from "../../../shared/provider-models";
 import type { OkResult } from "../../../shared/query-contracts-shared";
 import { getDb } from "../../db";
 import { broadcast } from "../../lib/broadcast";
+import { resolvePaths } from "../../paths";
 import { setFishPresence } from "../fish/presence";
 import { routineContext, routineTools } from "../fish/routine-tools";
 import { fishScopeFilter } from "../fish/scope";
@@ -35,6 +38,7 @@ import { listFish } from "../fish/store";
 import { listFolders } from "../folders";
 import { libraryAccess } from "../library-access";
 import { chatMemoryForActiveLibrary } from "../memory/active-memory";
+import { inSecondWindowLibrary } from "../open-library";
 import { getPrefs } from "../prefs";
 import { isTextAttachment } from "./attached-text";
 import type { CompletionInput } from "./complete";
@@ -51,6 +55,13 @@ import { loadModelTranscript } from "./transcript";
 import { imagesForSaves, visionEnabled } from "./vision";
 
 const chatDependencies = {
+  /** The Library a reply is written in, and whether a second window shows it. */
+  library() {
+    return {
+      id: resolvePaths().libraryId,
+      secondWindow: inSecondWindowLibrary(),
+    };
+  },
   async conversationExists(id: string) {
     const db = await getDb();
     return Boolean(
@@ -102,13 +113,40 @@ export { chatDependencies as defaultChatDependencies };
 /** A message this long is a pasted document, such as a memory export, rather than something said in chat. */
 const PASTED_DOCUMENT_CHARACTERS = 1500;
 
-const active = new Map<
-  string,
-  { requestId: string; controller: AbortController; settled: Promise<void> }
->();
+/** A fish keeps one chat for good, so a routine run sends only this many turns, its own included. */
+const ROUTINE_TURNS = 30;
+
+interface ActiveRun {
+  chatId: string;
+  requestId: string;
+  controller: AbortController;
+  libraryId: string;
+  /** A second window's reply goes on when the first window changes Library. */
+  secondWindow: boolean;
+  /** Resolves once the turn has ended and written what it had. */
+  ended: Promise<void>;
+}
+
+/** The replies being written, by Library and chat: a Fish has the same chat id in every Library. */
+const active = new Map<string, ActiveRun>();
+
+/** The runs of the Library the first window shows: every run but those of a second window's. */
+function firstWindowRuns(): Array<ActiveRun> {
+  return [...active.values()].filter((run) => !run.secondWindow);
+}
 
 /** Image loading starts early; its rejection surfaces at the later await, after the user message is saved. */
 function ignoreUntilAwaited(): void {}
+
+/** Starts at a user message, so every turn it keeps is whole. */
+function routineTurns<T extends { role: string }>(
+  messages: Array<T>,
+): Array<T> {
+  const starts = messages.flatMap((message, index) =>
+    message.role === "user" ? [index] : [],
+  );
+  return messages.slice(starts.at(-ROUTINE_TURNS) ?? 0);
+}
 
 /** A reply with breaks is stored as its ordered messages; its content stays readable as one reply. */
 function replyRow(assembled: string): {
@@ -122,24 +160,57 @@ function replyRow(assembled: string): {
 }
 
 export function stopMessage(chatId: string, requestId: string): OkResult {
-  const run = active.get(chatId);
-  if (!run || run.requestId !== requestId) {
+  /** A request id is one turn's own, so a stop finds its turn whichever Library asks. */
+  const run = [...active.values()].find(
+    (each) => each.chatId === chatId && each.requestId === requestId,
+  );
+  if (!run) {
     return { ok: false, error: "This reply already finished." };
   }
   run.controller.abort();
   return { ok: true };
 }
 
-export async function stopAllMessages(): Promise<void> {
-  const running = [...active.values()];
-  for (const run of running) {
-    run.controller.abort();
-  }
-  await Promise.all(running.map((run) => run.settled));
+/** Stops the replies of the Library the first window shows. A second window's go on. */
+export function stopAllMessages(): void {
+  for (const run of firstWindowRuns()) run.controller.abort();
 }
 
+/** Whether a reply is being written in the Library the first window shows. */
 export function hasActiveMessages(): boolean {
+  return firstWindowRuns().length > 0;
+}
+
+/** Whether a reply is being written in any Library, so what every chat shares must stay up. */
+export function anyActiveMessages(): boolean {
   return active.size > 0;
+}
+
+/** How long a stopped reply may take to end before its Library closes without it. */
+const STOP_WAIT_MS = 5000;
+
+/**
+ * Stops one Library's replies and waits for each to end: its window is closing. A reply
+ * that ignores its stop is not waited for past `waitMs`, so it cannot keep the Library open.
+ */
+export async function stopLibraryMessages(
+  libraryId: string,
+  waitMs = STOP_WAIT_MS,
+): Promise<void> {
+  const runs = [...active.values()].filter(
+    (run) => run.libraryId === libraryId,
+  );
+  if (runs.length === 0) return;
+  for (const run of runs) run.controller.abort();
+  const waited = new AbortController();
+  try {
+    await Promise.race([
+      Promise.all(runs.map((run) => run.ended)),
+      sleep(waitMs, undefined, { signal: waited.signal }).catch(() => {}),
+    ]);
+  } finally {
+    waited.abort();
+  }
 }
 
 export async function sendMessage(
@@ -157,12 +228,21 @@ async function runMessage(
   onEvent?: (event: AssistantEvent) => void,
 ): Promise<AssistantSendResult> {
   const { chatId, requestId, content, provider } = input;
-  if (active.has(chatId)) {
+  const library = deps.library();
+  const key = `${library.id}\n${chatId}`;
+  if (active.has(key)) {
     return { chatId, error: "Wait for the current reply or stop it first." };
   }
   const controller = new AbortController();
-  const settled = Promise.withResolvers<void>();
-  active.set(chatId, { requestId, controller, settled: settled.promise });
+  const ended = Promise.withResolvers<void>();
+  active.set(key, {
+    chatId,
+    requestId,
+    controller,
+    libraryId: library.id,
+    secondWindow: library.secondWindow,
+    ended: ended.promise,
+  });
   const startedAt = deps.now();
   let lastActivity: AssistantActivity | undefined;
   let fish: Fish | undefined;
@@ -202,9 +282,17 @@ async function runMessage(
     } else if (prefs.agent.enabledKeys[provider] !== true) {
       throw new Error("Add an enabled provider key in Settings.");
     }
-    const catalogPending = deps
-      .loadModelCatalog()
-      .catch(() => ({ models: [], fetchedAt: 0 }));
+    const connection = connectionFor(agentProvider, prefs.agent, model.model);
+    if (input.modelId) connection.modelId = input.modelId;
+    const modelId = connection.modelId;
+    const inCatalog: Parameters<typeof loadModelCatalog>[0] = (models) =>
+      catalogModelsForProvider(agentProvider, models, [
+        { id: modelId, name: displayName(modelId) },
+      ])[0]?.catalogId !== undefined;
+    /** Local models and hosts the catalog doesn't cover have nothing to look up. */
+    const catalogPending = gatewayCreator(agentProvider)
+      ? deps.loadModelCatalog(inCatalog).catch(() => ({ models: [] }))
+      : { models: [] };
     const toolsPending = deps
       .prepareTools()
       .catch((cause: unknown) =>
@@ -336,6 +424,7 @@ async function runMessage(
       ...previous,
       { role: "user", content, metadata: userMetadata },
     ];
+    const transcript = [...canonical, { role: "user" as const, content }];
     const reviews = previous.slice(-8).flatMap((row) =>
       (row.metadata?.changes ?? []).map((change) => {
         const outcome = {
@@ -366,9 +455,6 @@ async function runMessage(
     const hasImages =
       images.length > 0 ||
       files.some((file) => file.mediaType.startsWith("image/"));
-    const connection = connectionFor(agentProvider, prefs.agent, model.model);
-    if (input.modelId) connection.modelId = input.modelId;
-    const modelId = connection.modelId;
     const requestedControls =
       input.controls ??
       runControlsForOptions(
@@ -430,13 +516,13 @@ async function runMessage(
     emit({ type: "activity", activity: "thinking" });
     await deps.completeWithTools({
       threadId: chatId,
-      canonicalMessages: [...canonical, { role: "user", content }],
+      canonicalMessages: input.routine ? routineTurns(transcript) : transcript,
       provider: agentProvider,
       model: modelId,
       controls,
       apiKey,
       baseUrl: connection.baseUrl,
-      messages: history.map((row) => {
+      messages: (input.routine ? routineTurns(history) : history).map((row) => {
         const question = assistantQuestion.safeParse(row.metadata?.question);
         const text = row.metadata?.messages?.length
           ? joinMessages(row.metadata.messages)
@@ -531,8 +617,8 @@ ${setup}`.trim(),
     return { chatId, accepted, stopped, error };
   } finally {
     context?.finishPending();
-    active.delete(chatId);
-    settled.resolve();
+    active.delete(key);
+    ended.resolve();
     if (fish) deps.setFishPresence(fish.id, null);
   }
 }

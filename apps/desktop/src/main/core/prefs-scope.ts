@@ -1,5 +1,9 @@
 import { existsSync } from "node:fs";
-import { DEFAULT_PREFS, PrefsSchema } from "@pond/schema/db";
+import {
+  DEFAULT_PREFS,
+  PrefsSchema,
+  textSizeFromLegacyZoom,
+} from "@pond/schema/db";
 import type {
   DeepPartial,
   Prefs,
@@ -107,10 +111,35 @@ function isStoredPrefs(
   return StoredPrefsV3Schema.safeParse(stored).success;
 }
 
+const LegacyAccessSchema = z.object({
+  mcpSearch: z.boolean().catch(true),
+  mcpExport: z.boolean().catch(true),
+  mcpRemember: z.boolean().catch(false),
+  mcpEdit: z.boolean().catch(false),
+});
+
 export function normalizeStoredPrefs(stored: StoredPrefsInput): StoredPrefs {
-  return isStoredPrefs(stored)
-    ? stored
-    : { version: 3, app: {}, pending: null };
+  if (!isStoredPrefs(stored)) return { version: 3, app: {}, pending: null };
+  const agent = stored.app.agent;
+  if (!agent || agent.mcpAccess) return stored;
+  /** Every Library inherits the old switches until its first change on this computer. */
+  const legacy = LegacyAccessSchema.parse(agent);
+  const defaults = {
+    search: legacy.mcpSearch,
+    export: legacy.mcpExport,
+    remember: legacy.mcpRemember,
+    edit: legacy.mcpEdit,
+  };
+  return {
+    version: 3,
+    pending: stored.pending,
+    app: {
+      ...stored.app,
+      agent: PrefsSchema.parse({
+        agent: { ...agent, mcpAccess: { defaults, libraries: {} } },
+      }).agent,
+    },
+  };
 }
 
 /**
@@ -128,6 +157,29 @@ function mergeAutoImport(
   return legacy ? patch : { ...base, ...patch };
 }
 
+/** The first Text Size pass stored a percentage. Rewrite it before defaults fill in the new pixel field. */
+function migrateLegacyTextSize(prefs: DeepPartial<Prefs>): DeepPartial<Prefs> {
+  const windowPrefs = prefs.window;
+  if (
+    !windowPrefs ||
+    windowPrefs.textSize !== undefined ||
+    !("textZoom" in windowPrefs)
+  ) {
+    return prefs;
+  }
+  const legacy = z
+    .number()
+    .int()
+    .min(80)
+    .max(150)
+    .safeParse(windowPrefs.textZoom);
+  if (!legacy.success) return prefs;
+  return {
+    ...prefs,
+    window: { ...windowPrefs, textSize: textSizeFromLegacyZoom(legacy.data) },
+  };
+}
+
 /** Merges field by field, so changing one folder's zoom keeps the order another Mac just gave it. */
 function mergeEntries<T extends object, P extends object>(
   base: Record<string, T>,
@@ -139,7 +191,8 @@ function mergeEntries<T extends object, P extends object>(
   return { ...base, ...Object.fromEntries(changed) };
 }
 
-function mergeAll(base: Prefs, patch: DeepPartial<Prefs>): Prefs {
+function mergeAll(base: Prefs, rawPatch: DeepPartial<Prefs>): Prefs {
+  const patch = migrateLegacyTextSize(rawPatch);
   return PrefsSchema.parse({
     shortcuts: { ...base.shortcuts, ...patch.shortcuts },
     viewer: { ...base.viewer, ...patch.viewer },
@@ -193,7 +246,18 @@ function mergeAll(base: Prefs, patch: DeepPartial<Prefs>): Prefs {
     sync: { ...base.sync, ...patch.sync },
     storage: { ...base.storage, ...patch.storage },
     ai: { ...base.ai, ...patch.ai },
-    agent: { ...base.agent, ...patch.agent },
+    agent: {
+      ...base.agent,
+      ...patch.agent,
+      mcpAccess: {
+        defaults:
+          patch.agent?.mcpAccess?.defaults ?? base.agent.mcpAccess.defaults,
+        libraries: mergeEntries(
+          base.agent.mcpAccess.libraries,
+          patch.agent?.mcpAccess?.libraries,
+        ),
+      },
+    },
     saveRecents: { ...base.saveRecents, ...patch.saveRecents },
     notices: { ...base.notices, ...patch.notices },
     noteDock: { ...base.noteDock, ...patch.noteDock },
@@ -210,7 +274,7 @@ export function mergePrefs(
   app: DeepPartial<AppPrefs>,
   pond: DeepPartial<PondPrefs>,
 ): Prefs {
-  return mergeAll(mergeAll(DEFAULT_PREFS, app), pond);
+  return mergeAll(mergeAll(DEFAULT_PREFS, app), splitPrefsPatch(pond).pond);
 }
 
 export function mergePondSlice(
