@@ -1,8 +1,9 @@
+import { RawImage } from "@huggingface/transformers";
 import { DEFAULT_PREFS } from "@pond/schema";
 import { WebInferenceSchema } from "@shared/enrichment-contracts";
 import { expect, it } from "vitest";
 import { installBrowserAdapter } from "@/browser/adapter";
-import { inferEmbedTexts } from "./inference-client";
+import { inferEmbedTexts, inferFrames } from "./inference-client";
 
 it("batches a large browser vocabulary on the host and preserves result order", async () => {
   const original = window.pond;
@@ -45,4 +46,11 @@ it("batches a large browser vocabulary on the host and preserves result order", 
     delete document.documentElement.dataset.runtime;
     delete document.documentElement.dataset.hostPlatform;
   }
+});
+
+it("prepares a picture for the model outside the enrichment owner", async () => {
+  const pixels = new Uint8ClampedArray(96 * 96 * 3).fill(128);
+  const [frame] = await inferFrames([new RawImage(pixels, 96, 96, 3)], "image");
+  expect(frame?.pixels.length).toBeGreaterThan(0);
+  expect(frame?.positions.length).toBeGreaterThan(0);
 });

@@ -400,10 +400,13 @@ export function inferClipImage(image: RawImage): Promise<Float32Array> {
 }
 
 /** Pictures or a video's frames, cut into what the embedding model's own process reads. */
-export function inferFrames(
+export async function inferFrames(
   images: Array<RawImage>,
   kind: keyof typeof FRAME_TOKENS,
 ): Promise<Array<EmbeddingFrame>> {
+  /** Only the enrichment owner has a worker, and this step needs no model. */
+  if (document.documentElement.dataset.enrichmentOwner !== "true")
+    return (await import("./embedding-frames")).embeddingFrames(images, kind);
   return viaWorker(
     () => {
       const serialized = images.map(serializeImage);
