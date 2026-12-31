@@ -37,24 +37,24 @@ export function createCanvasClient<Result>(
   request: (name: string, params: CanvasClientParams) => Promise<Result>,
 ) {
   const versions = new Map<string, string>();
-  /** Boards sent without an answer. The host may have saved them before the reply was lost. */
-  const unanswered = new Map<string, string>();
+  /** Boards sent without an answer. The host may have saved any of them, even after a later read. */
+  const unanswered = new Map<string, Set<string>>();
   const pending = new Map<string, Promise<Result>>();
   async function perform(name: string, params: CanvasClientParams) {
     if (name === "canvases.update") {
       const input = WriteInput.parse(params);
-      const sent = unanswered.get(input.id);
-      if (sent !== undefined) {
+      const sent = unanswered.get(input.id) ?? new Set<string>();
+      if (sent.size) {
         const stored = CanvasSnapshotSchema.nullable().parse(
           await request("canvases.get", { id: input.id }),
         );
-        if (stored && canvasContentKey(stored) === sent)
+        if (stored && sent.has(canvasContentKey(stored)))
           versions.set(input.id, stored.contentVersion);
       }
       const expectedContent = input.expectedContent ?? versions.get(input.id);
       if (!expectedContent)
         throw new Error("Reload this Canvas before editing.");
-      unanswered.set(input.id, canvasContentKey(input.content));
+      unanswered.set(input.id, sent.add(canvasContentKey(input.content)));
       const result = await request(name, { ...input, expectedContent });
       versions.set(
         input.id,

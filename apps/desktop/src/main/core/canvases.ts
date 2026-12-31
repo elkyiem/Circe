@@ -65,7 +65,7 @@ function write(root: string, canvas: Canvas): Canvas {
 
 function requireCanvas(id: string, root: string): Canvas {
   const canvas = readCanvas(id, root);
-  if (!canvas) throw new Error("This canvas no longer exists.");
+  if (!canvas) throw userError("This canvas no longer exists.");
   return canvas;
 }
 

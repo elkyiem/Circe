@@ -139,6 +139,26 @@ it.each([
   },
 );
 
+it("keeps saving when a lost save reaches the host after the next one was prepared", async () => {
+  const canvas = await sharedCanvas();
+  const late: Array<CanvasClientParams> = [];
+  let dropped = false;
+  const editor = await canvas.open(async (name, params) => {
+    if (name === "canvases.update" && !dropped) {
+      dropped = true;
+      late.push(params);
+      throw new Error("Connection lost");
+    }
+    if (name === "canvases.update")
+      for (const missed of late.splice(0)) await canvas.host(name, missed);
+    return canvas.host(name, params);
+  });
+  await expect(editor.save(10)).rejects.toThrow("Connection lost");
+  await expect(editor.save(20)).rejects.toThrow("another window");
+  await editor.save(30);
+  expect(canvas.noteX()).toBe(30);
+});
+
 it("stores each Canvas as a plain file in the Library and lists them in creation order", async () => {
   const root = await library();
   const first = createCanvas({ name: "App idea" }, root, 1);

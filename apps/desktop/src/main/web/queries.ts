@@ -40,7 +40,6 @@ import { transferJobsQueries } from "../ipc/queries/transfer-jobs";
 import { updateQueries } from "../ipc/queries/updates";
 import { watchesQueries } from "../ipc/queries/watches";
 import { libraryId } from "../paths";
-import { updateWebCanvas } from "./canvases";
 import { WebRequestError } from "./errors";
 import { webExcerptMedia } from "./excerpts";
 import { runWebWrite } from "./web-write";
@@ -135,14 +134,9 @@ export async function runWebQuery(
         throw new WebRequestError(
           "The active Library changed. Reload before editing.",
         );
-      const value =
-        name === "canvases.update"
-          ? updateWebCanvas(params ?? {})
-          : await handlers[name](
-              name === "excerpts.createMedia"
-                ? webExcerptMedia(params)
-                : params,
-            );
+      const value = await handlers[name](
+        name === "excerpts.createMedia" ? webExcerptMedia(params) : params,
+      );
       return { value, revision: undoRevision() };
     };
     return runWebWrite(name, write);
