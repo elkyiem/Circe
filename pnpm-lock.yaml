@@ -614,6 +614,9 @@ importers:
       motion:
         specifier: 'catalog:'
         version: 13.3.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+      onnxruntime-node:
+        specifier: 1.30.0
+        version: 1.30.0
       onnxruntime-web:
         specifier: 1.31.0-dev.20260914-8d85527a0
         version: 1.31.0-dev.20260914-8d85527a0

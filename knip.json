@@ -24,7 +24,8 @@
         "@types/better-sqlite3",
         "app-builder-lib",
         "drizzle-kit",
-        "ffprobe-static"
+        "ffprobe-static",
+        "onnxruntime-node"
       ]
     },
     "apps/website": {
