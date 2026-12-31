@@ -9,11 +9,12 @@ export function SizeLimitNotice() {
     queryKey: ["storage-guard"],
     queryFn: () => window.pond.query("storage.guardState", {}),
   });
+  /** The event reaches every window, so each one asks about the Library it shows. */
   useEffect(
     () =>
-      window.pond.onStorageStatus((status) => {
-        client.setQueryData(["storage-guard"], status);
-      }),
+      window.pond.onStorageStatus(
+        () => void client.invalidateQueries({ queryKey: ["storage-guard"] }),
+      ),
     [client],
   );
   if (!guard.data || guard.data.state === "ok") return null;
