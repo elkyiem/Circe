@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { createWebEventQueue } from "./event-queue";
 
 it("retains every event during temporary closure and resumes in order without aborting", async () => {
@@ -8,7 +8,7 @@ it("retains every event during temporary closure and resumes in order without ab
   const queue = createWebEventQueue({
     sessionValid: () => true,
     scopeCurrent: () => {
-      libraryAccess.assertDatabaseAvailable();
+      libraryAccess.assertOpen();
       return true;
     },
     write: async ({ data }) => {
@@ -21,17 +21,13 @@ it("retains every event during temporary closure and resumes in order without ab
   queue.start();
   try {
     await libraryAccess.transition({
-      prepare: async () => {
-        queue.offer({ event: "enrichment", data: "paused" });
-      },
       operation: async () => {
-        libraryAccess.sealDatabase();
+        queue.offer({ event: "enrichment", data: "paused" });
         queue.offer({ event: "sync", data: "merge-1" });
         queue.offer({ event: "sync", data: "merge-2" });
         expect(delivered).toEqual([]);
         expect(aborted).toBe(false);
       },
-      keepClosed: () => false,
     });
     await Promise.resolve();
     await Promise.resolve();
@@ -59,12 +55,10 @@ it("discards queued events if reopening points at another Library", async () => 
   queue.start();
   try {
     await libraryAccess.transition({
-      prepare: async () => {},
       operation: async () => {
         current = false;
         queue.offer({ event: "sync", data: "foreign-Library" });
       },
-      keepClosed: () => false,
     });
     expect(aborted).toBe(true);
     expect(delivered).toEqual([]);
@@ -80,7 +74,7 @@ it("bounds pending events and rejects expired sessions even while paths are seal
     const queue = createWebEventQueue({
       sessionValid: () => valid,
       scopeCurrent: () => {
-        libraryAccess.assertDatabaseAvailable();
+        libraryAccess.assertOpen();
         return true;
       },
       write: async () => {
@@ -92,9 +86,7 @@ it("bounds pending events and rejects expired sessions even while paths are seal
     });
     try {
       await libraryAccess.transition({
-        prepare: async () => {},
         operation: async () => {
-          libraryAccess.sealDatabase();
           if (reason === "expired") valid = false;
           for (
             let index = 0;
@@ -104,7 +96,6 @@ it("bounds pending events and rejects expired sessions even while paths are seal
             queue.offer({ event: "sync", data: "fixture" });
           expect(aborted).toBe(true);
         },
-        keepClosed: () => false,
       });
     } finally {
       queue.dispose();

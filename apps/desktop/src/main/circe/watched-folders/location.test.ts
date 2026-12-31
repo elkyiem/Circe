@@ -9,8 +9,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { isWindowsSymlinkPrivilegeError } from "../test/symlink";
-import { autoImportLocation } from "./auto-import-location";
+import { isWindowsSymlinkPrivilegeError } from "../../test/symlink";
+import { autoImportLocation } from "./location";
 
 it("accepts a disjoint real folder and rejects files and both overlap directions", async () => {
   const temporary = await mkdtemp(join(tmpdir(), "circe-watch-location-"));

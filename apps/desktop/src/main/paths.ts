@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appPath } from "./app-paths";
-import { libraryAccess } from "./core/library-access";
 import { guestLibrary } from "./database/guest";
 import {
   resolveLibraryId,
@@ -68,7 +67,6 @@ export function resolvePaths(
   const guest = guestLibrary.getStore();
   /** Keep guest paths paired with their database because overrides create folders and replace the open path cache. */
   if (guest) return guest.paths;
-  libraryAccess.assertDatabaseAvailable();
   if (cached && !libraryRootOverride && !appDataOverride) {
     return cached;
   }

@@ -10,7 +10,7 @@ import {
   WebReplayTicketSchema,
 } from "../../shared/web-replay-contracts";
 import type { WebReplayTicket } from "../../shared/web-replay-contracts";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { createWebSessions } from "./auth";
 import { createReplayCache } from "./replay-cache";
 import { createReplayHost } from "./replay-host";
@@ -48,9 +48,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   // This also detects an accidentally unconsumed libraryResponse body.
   await libraryAccess.transition({
-    prepare: async () => {},
     operation: async () => {},
-    keepClosed: () => false,
     drainTimeoutMs: 500,
   });
 });
@@ -539,11 +537,9 @@ it("keeps delayed public asset work inside the Library lease and rechecks sessio
   await entered.promise;
   let changed = false;
   const transition = libraryAccess.transition({
-    prepare: async () => {},
     operation: async () => {
       changed = true;
     },
-    keepClosed: () => false,
     drainTimeoutMs: 500,
   });
   await setImmediate();

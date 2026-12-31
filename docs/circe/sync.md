@@ -27,6 +27,17 @@ sync has no renamed text to merge. If new upstream code uses the bare value
 in a path the rules don't recognise, add the pattern to the kept list and a case
 to `circe-brand.test.ts` under `apps/desktop/src/shared`.
 
+Our artwork differs from Pond's in every file, so `apps/.gitattributes` and
+`packages/.gitattributes` tell a merge to keep ours. Git reads what "ours" means from
+each clone's own settings. Run this once per clone; its worktrees share it:
+
+```sh
+git config merge.ours.driver true
+```
+
+Without it, a merge stops on each picture both sides changed. New Pond artwork still
+arrives either way.
+
 Resolve conflicts while retaining both upstream behavior and Circé's browser
 adapters. Review new query names in `src/shared/web-capabilities.ts` under
 `apps/desktop`: native paths and OS controls remain host-only. Check new events

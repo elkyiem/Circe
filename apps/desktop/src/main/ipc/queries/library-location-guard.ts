@@ -1,8 +1,8 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { userError } from "../../../shared/user-error";
+import { changeOpenLibrary } from "../../circe/library-switch/change-library";
 import { pondBundlePath } from "../../core/ensure-default-library";
-import { changeOpenLibrary } from "../../core/library-transition";
 import { ensurePondSuffix } from "./library-location-paths";
 import type { QueryParams } from "./params";
 

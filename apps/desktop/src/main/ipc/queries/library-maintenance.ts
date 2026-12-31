@@ -4,10 +4,10 @@ import { MEDIA_TYPES } from "@pond/schema/db";
 import { dialog, session, shell } from "electron";
 import log from "electron-log/main.js";
 import { z } from "zod";
-import { IPC } from "../../../shared/constants";
 import { messages } from "../../../shared/i18n";
 import { LibraryMarkSourceSchema } from "../../../shared/library-mark";
 import type { QueryResult } from "../../../shared/query-contracts";
+import { announceLibraryIdentity } from "../../circe/library-switch/announce-identity";
 import {
   readLibraryIdentity,
   updateLibraryIdentity,
@@ -32,14 +32,8 @@ import {
 } from "../../core/web-cache";
 import { closeDb, getDb } from "../../db";
 import { showDock } from "../../dock";
-import { broadcast } from "../../lib/broadcast";
 import { VIDEO_CACHE_DIR } from "../../lib/library-format";
-import {
-  appDataRoot,
-  libraryId,
-  libraryRoot,
-  thumbnailCacheRoot,
-} from "../../paths";
+import { appDataRoot, libraryRoot, thumbnailCacheRoot } from "../../paths";
 import { proxyConfig, proxySessions } from "../../proxy";
 import { runtimeControls } from "../../runtime";
 import { query } from "./params";
@@ -79,7 +73,7 @@ export const libraryMaintenanceQueries = {
           const { applyPreferredAppIcon } = await import("../../core/app-icon");
           await applyPreferredAppIcon();
         }
-        broadcast(IPC.libraryIdentityChanged, libraryId());
+        announceLibraryIdentity();
         return { ok: true as const, ...identity };
       } catch (error) {
         return {

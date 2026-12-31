@@ -13,7 +13,7 @@ import { IPC } from "../shared/constants";
 import type { ShortcutId } from "../shared/shortcuts";
 import { fishMcp } from "./core/agent/fish-mcp/live";
 import { endMcpProcesses } from "./core/agent/mcp-processes";
-import { shutdownAutoImport, startAutoImport } from "./core/auto-import";
+import { startAutoImport, stopAutoImport } from "./core/auto-import";
 import { captures } from "./core/captures";
 import { closeCombineImagesWindow } from "./core/combine-images-window";
 import { registerSyncActionListener } from "./core/executor";
@@ -316,9 +316,7 @@ export async function stopBackgroundServices(
   globalShortcut.unregisterAll();
   try {
     await waitForLibraryLocationChanges();
-    const { stopLibraryRepairs } = await import("./core/library-repair-jobs");
-    await stopLibraryRepairs();
-    await shutdownAutoImport();
+    await stopAutoImport();
     await stopLibraryTransfers("interrupt");
   } catch (error) {
     log.warn("[pond] auto import shutdown failed", error);
@@ -329,7 +327,7 @@ export async function stopBackgroundServices(
     log.warn("[pond] queue release failed", error);
   }
   try {
-    await stopStorageWatcher(true);
+    stopStorageWatcher();
   } catch (error) {
     log.warn("[pond] storage watcher stop failed", error);
   }

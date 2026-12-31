@@ -37,7 +37,10 @@ import { stringifyWebValue } from "../../shared/web-serialization";
 import { WebVideoRequestSchema } from "../../shared/web-video-contracts";
 import { WebWatchedFolderRequestSchema } from "../../shared/web-watched-folder-contracts";
 import type { UndoStepOutcome, WireSyncAction } from "../../shared/wire";
-import { LibraryTransitionError, libraryAccess } from "../core/library-access";
+import {
+  LibraryTransitionError,
+  libraryAccess,
+} from "../circe/library-switch/library-access";
 import {
   createWebSessions,
   REMEMBERED_BROWSER_SECONDS,

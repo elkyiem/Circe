@@ -17,7 +17,6 @@ import type {
 import { isRoutineDue } from "../../../shared/fish-routine";
 import type { OkSuccess } from "../../../shared/query-contracts-shared";
 import { getDb } from "../../db";
-import { libraryAccess } from "../library-access";
 import { libraryScopeClauses } from "../library-retrieval";
 import { getPrefs } from "../prefs";
 import { announceFishChanged } from "./presence";
@@ -122,21 +121,11 @@ function providerFor(fish: Fish, prefs: Prefs) {
 }
 
 /** Runs one routine in its fish's conversation; any changes it proposes wait for review. */
-export function runFishRoutine(
+export async function runFishRoutine(
   fish: Fish,
   routine: FishRoutine,
   trigger: RoutineTrigger,
   deps: RoutineDependencies = defaultDependencies,
-): Promise<FishRun | null> {
-  if (!libraryAccess.isOpen()) return Promise.resolve(null);
-  return libraryAccess.run(() => runRoutine(fish, routine, trigger, deps));
-}
-
-async function runRoutine(
-  fish: Fish,
-  routine: FishRoutine,
-  trigger: RoutineTrigger,
-  deps: RoutineDependencies,
 ): Promise<FishRun | null> {
   if (running.has(fish.id)) return null;
   running.add(fish.id);
@@ -223,17 +212,14 @@ async function runRoutine(
 export async function runDueRoutines(
   deps: RoutineDependencies = defaultDependencies,
 ): Promise<void> {
-  if (!libraryAccess.isOpen()) return;
-  await libraryAccess.run(async () => {
-    const now = deps.now();
-    for (const fish of deps.listFish()) {
-      for (const routine of fish.routines) {
-        if (isRoutineDue(routine, now)) {
-          await runFishRoutine(fish, routine, { kind: "schedule" }, deps);
-        }
+  const now = deps.now();
+  for (const fish of deps.listFish()) {
+    for (const routine of fish.routines) {
+      if (isRoutineDue(routine, now)) {
+        await runFishRoutine(fish, routine, { kind: "schedule" }, deps);
       }
     }
-  });
+  }
 }
 
 async function runArrivalRoutines(
@@ -241,27 +227,24 @@ async function runArrivalRoutines(
   saveIds: ReadonlyArray<string>,
   deps: RoutineDependencies,
 ): Promise<void> {
-  if (!libraryAccess.isOpen()) return;
-  await libraryAccess.run(async () => {
-    for (const fish of deps.listFish()) {
-      const routines = fish.routines.filter(
-        (routine) => routine.when.kind === kind && !routine.paused,
-      );
-      if (!routines.length) continue;
-      const inScope = await deps.savesInScope(saveIds, fish, kind === "inbox");
-      if (!inScope.length) {
-        continue;
-      }
-      for (const routine of routines) {
-        await runFishRoutine(
-          fish,
-          routine,
-          { kind, saveIds: inScope.slice(0, MAX_NEW_SAVES) },
-          deps,
-        );
-      }
+  for (const fish of deps.listFish()) {
+    const routines = fish.routines.filter(
+      (routine) => routine.when.kind === kind && !routine.paused,
+    );
+    if (!routines.length) continue;
+    const inScope = await deps.savesInScope(saveIds, fish, kind === "inbox");
+    if (!inScope.length) {
+      continue;
     }
-  });
+    for (const routine of routines) {
+      await runFishRoutine(
+        fish,
+        routine,
+        { kind, saveIds: inScope.slice(0, MAX_NEW_SAVES) },
+        deps,
+      );
+    }
+  }
 }
 
 export function runNewSaveRoutines(

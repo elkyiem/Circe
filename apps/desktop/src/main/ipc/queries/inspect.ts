@@ -5,11 +5,11 @@ import { z } from "zod";
 import { messages } from "../../../shared/i18n";
 import type { QueryResult } from "../../../shared/query-contracts";
 import { parseRemoteFolderLink } from "../../../shared/remote-folder-link";
+import { overlapsLibrary } from "../../circe/watched-folders/watch";
 import {
   autoImportStatus,
   editWatchedFolders,
   startAutoImport,
-  watchFolder,
 } from "../../core/auto-import";
 import { saveCropCopy } from "../../core/crop-copy";
 import { applyImageTransformToFile } from "../../core/image-transform";
@@ -21,7 +21,11 @@ import {
   forgetGivenUp,
   REMOTE_CHECKPOINT_FILE,
 } from "../../core/remote-folders/worker";
-import { updateWatchedFolder } from "../../core/watched-folders";
+import {
+  addWatchedFolder,
+  moveWatchedFolder,
+  updateWatchedFolder,
+} from "../../core/watched-folders";
 import { probeVideoDims } from "../../lib/video-dims";
 import { libraryRoot } from "../../paths";
 import { resolveSaveFilePath } from "../helpers";
@@ -150,7 +154,13 @@ export const inspectQueries = {
       if (result.canceled || !path) {
         return { ok: false, reason: "cancelled" };
       }
-      const picked = await watchFolder(path, id);
+      if (await overlapsLibrary(path)) return { ok: false, reason: "library" };
+      const library = libraryRoot();
+      const picked = await editWatchedFolders((folders) =>
+        id
+          ? moveWatchedFolder(folders, id, path, { library })
+          : addWatchedFolder(folders, path, { library }),
+      );
       return picked.ok ? picked : { ok: false, reason: picked.reason };
     },
   ),

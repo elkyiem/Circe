@@ -13,7 +13,7 @@ import {
   replayDocumentPolicy,
   WebReplayRequestSchema,
 } from "../../shared/web-replay-contracts";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { WebRequestError } from "./errors";
 import { libraryResponse } from "./library-response";
 import type { PreparedReplayArchive } from "./replay-archive";
@@ -155,7 +155,7 @@ export function createReplayHost(dependencies: {
     scope: ReplayScope,
     signal?: AbortSignal,
   ) {
-    libraryAccess.assertNewWorkAllowed();
+    libraryAccess.assertOpen();
     if (
       stopping ||
       !scope.valid() ||
@@ -163,7 +163,7 @@ export function createReplayHost(dependencies: {
     )
       throw new WebRequestError("Reload Circé before opening an archive.");
     await prune();
-    libraryAccess.assertNewWorkAllowed();
+    libraryAccess.assertOpen();
     if (stopping || !scope.valid())
       throw new WebRequestError("The archive session has ended.");
     if (opening.size >= 2 || grants.size + opening.size >= 20)
@@ -205,14 +205,14 @@ export function createReplayHost(dependencies: {
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();
-      libraryAccess.assertNewWorkAllowed();
+      libraryAccess.assertOpen();
       if (!scope.valid() || scope.library !== dependencies.libraryId())
         throw new WebRequestError(
           "The Library changed while opening this archive. Reload Circé.",
         );
       hostname = await dependencies.routes.register();
       controller.signal.throwIfAborted();
-      libraryAccess.assertNewWorkAllowed();
+      libraryAccess.assertOpen();
       if (stopping || !scope.valid())
         throw new WebRequestError("The archive session has ended.");
       const origin = `https://${hostname}`;

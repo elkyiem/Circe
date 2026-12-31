@@ -10,7 +10,7 @@ import {
   PairingCodeSchema,
 } from "../../shared/web-connections-contracts";
 import type { WireSyncAction } from "../../shared/wire";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { createKeychain } from "../keychain";
 import { createWebApp } from "./app";
 import type { WebHost } from "./app";
@@ -271,11 +271,9 @@ it.each(["media", "preview", "download"])(
     expect(new TextDecoder().decode((await reader.read()).value)).toBe("first");
     let changed = false;
     const transition = libraryAccess.transition({
-      prepare: async () => {},
       operation: async () => {
         changed = true;
       },
-      keepClosed: () => false,
     });
     try {
       await new Promise<void>((resolve) => {
@@ -400,7 +398,7 @@ describe("browser host boundary", () => {
       };
     };
     test.config.libraryId = () => {
-      libraryAccess.assertDatabaseAvailable();
+      libraryAccess.assertOpen();
       return "test-library";
     };
     const cookie = await test.login();
@@ -413,12 +411,9 @@ describe("browser host boundary", () => {
     await reader?.read();
     try {
       await libraryAccess.transition({
-        prepare: async () => {
+        operation: async () => {
           for (const listener of statuses)
             listener({ name: "enrichment", data: "paused-fixture" });
-        },
-        operation: async () => {
-          libraryAccess.sealDatabase();
           const action: WireSyncAction = {
             id: 7,
             batchId: null,
@@ -434,7 +429,6 @@ describe("browser host boundary", () => {
           expect(statuses.size).toBe(1);
           expect(test.listeners.size).toBe(1);
         },
-        keepClosed: () => false,
       });
       for (const listener of statuses)
         listener({ name: "enrichment", data: "resumed-fixture" });
@@ -672,7 +666,7 @@ describe("browser host boundary", () => {
     expect(invoked).toBe(0);
   });
 
-  it("keeps a dormant stream without reading sealed Library paths during prepared shutdown", async () => {
+  it("keeps a dormant stream without reading Library paths while the Library changes", async () => {
     const test = await host();
     const status = new Set<(event: { name: string; data: string }) => void>();
     test.config.subscribeStatus = (listener) => {
@@ -680,7 +674,7 @@ describe("browser host boundary", () => {
       return () => status.delete(listener);
     };
     test.config.libraryId = () => {
-      libraryAccess.assertDatabaseAvailable();
+      libraryAccess.assertOpen();
       return "test-library";
     };
     const cookie = await test.login();
@@ -692,10 +686,9 @@ describe("browser host boundary", () => {
     const reader = response.body?.getReader();
     await reader?.read();
     expect(status.size).toBe(1);
-    await libraryAccess.transition({
-      prepare: async () => {},
-      operation: async () => libraryAccess.sealDatabase(),
-      keepClosed: () => true,
+    const release = Promise.withResolvers<void>();
+    const transition = libraryAccess.transition({
+      operation: () => release.promise,
     });
     try {
       expect(() => {
@@ -711,11 +704,8 @@ describe("browser host boundary", () => {
     } finally {
       controller.abort();
       await reader?.cancel().catch(() => {});
-      await libraryAccess.transition({
-        prepare: async () => {},
-        operation: async () => {},
-        keepClosed: () => false,
-      });
+      release.resolve();
+      await transition;
     }
   });
   it("drains an admitted HTTP read and rejects new queries while keeping process liveness available", async () => {
@@ -743,13 +733,10 @@ describe("browser host boundary", () => {
     const reading = request();
     await began.promise;
     const transition = libraryAccess.transition({
-      prepare: async () => {},
       operation: async () => {
-        libraryAccess.sealDatabase();
         renamed.resolve();
         await finish.promise;
       },
-      keepClosed: () => false,
     });
     try {
       expect((await request()).status).toBe(503);
@@ -1318,12 +1305,10 @@ it("serves public app assets during a Library transition while private requests 
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const transition = libraryAccess.transition({
-    prepare: async () => {},
     operation: async () => {
       entered.resolve();
       await release.promise;
     },
-    keepClosed: () => false,
   });
   await entered.promise;
   try {

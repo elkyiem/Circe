@@ -1,4 +1,4 @@
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 
 interface HostEvent {
   event: string;

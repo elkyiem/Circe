@@ -1,22 +1,16 @@
 import { shell } from "electron";
 import log from "electron-log/main.js";
+import { undoFailedEdits } from "../circe/watched-folders/edit";
 import { libraryScope } from "../database/guest";
 import { libraryRoot } from "../paths";
-import {
-  autoImportLocation,
-  LibraryOverlapError,
-} from "./auto-import-location";
 import { claimLoggedImports } from "./auto-import-owners";
 import { createAutoImport } from "./auto-import-runtime";
 import { emitFeedback } from "./feedback";
-import { libraryAccess } from "./library-access";
 import { createManualSave } from "./manual-import";
 import { inShownLibrary, libraryStillOpen } from "./open-library";
 import { getPrefs, setPrefs } from "./prefs";
 import { remoteFolderClient } from "./remote-folders";
 import { adoptWatchedFolders } from "./watched-folder-owners";
-import { addWatchedFolder, moveWatchedFolder } from "./watched-folders";
-import type { MoveWatchedFolderResult } from "./watched-folders";
 
 const autoImport = createAutoImport({
   libraryRoot,
@@ -38,15 +32,11 @@ const autoImport = createAutoImport({
     }),
   trash: (path) => shell.trashItem(path),
   imported: () => emitFeedback("autoImport"),
-  locate: autoImportLocation,
-  track: (work) => libraryAccess.run(work),
   remoteClient: remoteFolderClient,
 });
-let quitting = false;
 
 /** Asked for at launch and after a Library opens, from outside it: the watching is for the Library shown then. */
-export async function startAutoImport(): Promise<void> {
-  if (quitting) return;
+export function startAutoImport(): Promise<void> {
   return inShownLibrary(async () => {
     try {
       await adoptWatchedFolders();
@@ -66,32 +56,5 @@ export async function startAutoImport(): Promise<void> {
 }
 
 export const stopAutoImport = autoImport.stop;
-export async function shutdownAutoImport(): Promise<void> {
-  quitting = true;
-  await autoImport.close();
-}
 export const autoImportStatus = autoImport.status;
-export const editWatchedFolders = autoImport.edit;
-
-/**
- * Watches a picked folder, or points the folder `id` at it. Circé: links are
- * followed first, since a watcher can move the files it finds.
- */
-export async function watchFolder(
-  path: string,
-  id?: string,
-): Promise<MoveWatchedFolderResult> {
-  const library = libraryRoot();
-  try {
-    await autoImportLocation(path, library);
-  } catch (error) {
-    if (error instanceof LibraryOverlapError)
-      return { ok: false, reason: "library" };
-    throw error;
-  }
-  return editWatchedFolders<MoveWatchedFolderResult>((folders) =>
-    id
-      ? moveWatchedFolder(folders, id, path, { library })
-      : addWatchedFolder(folders, path, { library }),
-  );
-}
+export const editWatchedFolders = undoFailedEdits(autoImport.edit);

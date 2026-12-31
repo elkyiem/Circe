@@ -1,6 +1,6 @@
 import { Button, Settings } from "@pond/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { SizeLimitNotice } from "@/circe/library-switch/size-limit-notice";
 import { formatBytes } from "@/shared/lib/format";
 import { systemLocale } from "@/shared/lib/system-locale";
 import { StorageBreakdown } from "./breakdown";
@@ -10,17 +10,6 @@ export function StorageSummary() {
   const query = useStorageSnapshot();
   const client = useQueryClient();
   const data = query.data;
-  const guard = useQuery({
-    queryKey: ["storage-guard"],
-    queryFn: () => window.pond.query("storage.guardState", {}),
-  });
-  useEffect(
-    () =>
-      window.pond.onStorageStatus((status) => {
-        client.setQueryData(["storage-guard"], status);
-      }),
-    [client],
-  );
   return (
     <Settings.List>
       <Settings.Item>
@@ -45,26 +34,7 @@ export function StorageSummary() {
           </Button>
         </Settings.ItemControl>
       </Settings.Item>
-      {guard.data && guard.data.state !== "ok" ? (
-        <Settings.Item>
-          <Settings.ItemDetails>
-            <Settings.ItemTitle>
-              {guard.data.state === "exceeded"
-                ? "Library size limit reached"
-                : "Library is approaching its size limit"}
-            </Settings.ItemTitle>
-            <Settings.ItemDescription role="status">
-              {guard.data.state === "exceeded" &&
-              guard.data.action === "pauseSync"
-                ? "Fetching is paused. Increase the limit or free space to resume."
-                : guard.data.state === "exceeded" &&
-                    guard.data.action === "pauseVideo"
-                  ? "Automatic video downloads are paused. Increase the limit or free space to resume."
-                  : "Increase the limit or free space in the Library."}
-            </Settings.ItemDescription>
-          </Settings.ItemDetails>
-        </Settings.Item>
-      ) : null}
+      <SizeLimitNotice />
       {data ? <StorageBreakdown breakdown={data.breakdown} /> : null}
     </Settings.List>
   );

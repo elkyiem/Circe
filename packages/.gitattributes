@@ -1,0 +1,3 @@
+# Circé: a merge keeps our artwork. Each clone needs `git config merge.ours.driver true`.
+/icons/brand/icon.svg merge=ours
+/icons/brand/tints/** merge=ours

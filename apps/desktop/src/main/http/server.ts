@@ -10,7 +10,6 @@ import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { DEFAULT_INGEST_PORT } from "../../shared/constants";
 import { pondMcpSnippet } from "../core/agent/mcp-hosts";
-import { LibraryTransitionError, libraryAccess } from "../core/library-access";
 import { getPrefs } from "../core/prefs";
 import { outsideLibrary } from "../database/guest";
 import { getIngestToken } from "../keychain";
@@ -68,16 +67,6 @@ const desktopCors: MiddlewareHandler = async (c, next) => {
   await next();
 };
 
-const libraryGate: MiddlewareHandler = async (c, next) => {
-  try {
-    await libraryAccess.run(next);
-  } catch (error) {
-    if (error instanceof LibraryTransitionError)
-      return apiError(c, "library_unavailable", error.message);
-    throw error;
-  }
-};
-
 export interface ApiAppOptions {
   version: string;
   /** Runs before every route, so it also answers preflight requests. */
@@ -99,7 +88,6 @@ export interface ApiAppOptions {
 
 export function buildApiApp(options: ApiAppOptions): Hono {
   const api = new Hono();
-  api.use("*", libraryGate);
 
   api.use("*", options.guard);
 

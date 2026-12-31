@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { PairingCodeSchema } from "../../shared/web-connections-contracts";
-import { libraryAccess } from "../core/library-access";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { createWebSessions } from "./auth";
 import type { SavedWebSession } from "./auth";
 import { createWebConnections } from "./connections";
@@ -412,14 +412,12 @@ describe("browser connections", () => {
     const test = fixture();
     const grant = test.connections.nativeCreateCode();
     await libraryAccess.transition({
-      prepare: async () => {},
       operation: async () => {
         expect(() => test.connections.nativeCreateCode()).toThrow("reopening");
         await expect(
           test.connections.redeem(scope, { ...login, code: grant.code }),
         ).rejects.toThrow("reopening");
       },
-      keepClosed: () => false,
     });
     expect(libraryAccess.isOpen()).toBe(true);
     await test.sessions.close();

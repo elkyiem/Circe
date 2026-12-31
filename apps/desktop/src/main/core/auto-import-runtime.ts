@@ -4,8 +4,8 @@ import type { RemoteFolder, WatchedFolder } from "@pond/schema/db";
 import { remoteFolderKey } from "@shared/remote-folder-link";
 import log from "electron-log/main.js";
 import { z } from "zod";
+import { createAutoImportWorker } from "../circe/watched-folders/worker";
 import { labelWork } from "../lib/main-thread-work";
-import { createAutoImportWorker } from "./auto-import-worker";
 import type { AutoImportWorkerOptions } from "./auto-import-worker";
 import type {
   RemoteFetch,
@@ -16,8 +16,6 @@ import {
   createRemoteImportWorker,
   REMOTE_CHECKPOINT_FILE,
 } from "./remote-folders/worker";
-import { guardReplacedFolder } from "./replaced-folder-guard";
-import type { LocateFolder } from "./replaced-folder-guard";
 import {
   entryFolderId,
   nameRemoteFolder,
@@ -76,10 +74,6 @@ export interface AutoImportHost {
   trash: AutoImportWorkerOptions["trash"];
   /** Runs after a file is imported, to tell the person. */
   imported(): Promise<void>;
-  /** Circé: resolves links to the folder on disk, and throws when it overlaps the Library. */
-  locate?: LocateFolder;
-  /** Circé: holds the Library open while a scan runs. */
-  track?(work: () => Promise<void>): Promise<void>;
   /** Reads an album or folder added from a link. Without it those folders stay idle. */
   remoteClient?(remote: RemoteFolder): RemoteFolderClient;
   /** Downloads the files of those albums and folders. Defaults to the network. */
@@ -149,7 +143,6 @@ export function createAutoImport(host: AutoImportHost) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let generation = 0;
   let edits: Promise<void> = Promise.resolve();
-  let ended = false;
 
   /** Whether the Library the running scan is in has closed. */
   const closed = (): boolean => host.stillOpen?.() === false;
@@ -200,7 +193,7 @@ export function createAutoImport(host: AutoImportHost) {
       if (host.remoteFetch) remote.fetch = host.remoteFetch;
       return createRemoteImportWorker(remote);
     }
-    const worker = createAutoImportWorker({
+    return createAutoImportWorker({
       ...shared,
       directory: resolve(folder.path),
       checkpointPath: join(root, "auto-import-checkpoints.json"),
@@ -208,9 +201,6 @@ export function createAutoImport(host: AutoImportHost) {
       mode: folder.mode,
       trash: host.trash,
     });
-    return host.locate
-      ? guardReplacedFolder(worker, () => host.locate?.(folder.path, root))
-      : worker;
   }
 
   /** Saves an album's or folder's new name without starting the watching over. */
@@ -241,7 +231,6 @@ export function createAutoImport(host: AutoImportHost) {
    * An album or folder from a link downloads between its turns, so it never holds the others up.
    */
   async function start(): Promise<void> {
-    if (ended) return;
     const stopping = stop();
     /** Taken before waiting, so of two starts at once only the last one watches. */
     const current = generation;
@@ -286,8 +275,7 @@ export function createAutoImport(host: AutoImportHost) {
         for (const worker of started) {
           if (current !== generation || closed()) return;
           try {
-            const scan = () => worker.scan();
-            await (host.track ? host.track(scan) : scan());
+            await worker.scan();
           } catch (error) {
             log.warn("[pond auto-import] scan failed", error);
           }
@@ -338,15 +326,7 @@ export function createAutoImport(host: AutoImportHost) {
       const next = change(folders);
       if (next.folders !== folders) {
         await host.writeFolders(next.folders);
-        try {
-          await start();
-        } catch (error) {
-          await host.writeFolders(folders);
-          await start().catch((cause: unknown) =>
-            log.warn("[pond auto-import] restoring folders failed", cause),
-          );
-          throw error;
-        }
+        await start();
       }
       return next.result;
     });
@@ -357,12 +337,5 @@ export function createAutoImport(host: AutoImportHost) {
     return run;
   }
 
-  /** Stops for good at quit, once an edit already under way has saved. */
-  async function close(): Promise<void> {
-    ended = true;
-    await stop();
-    await edits;
-  }
-
-  return { start, stop, close, status, edit };
+  return { start, stop, status, edit };
 }

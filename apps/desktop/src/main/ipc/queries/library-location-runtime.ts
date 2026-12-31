@@ -21,7 +21,6 @@ import { captures } from "../../core/captures";
 import { closeCombineImagesWindow } from "../../core/combine-images-window";
 import { resumeMutations, suspendMutations } from "../../core/executor";
 import { closeFileRingOverlay } from "../../core/file-ring-overlay";
-import { libraryAccess } from "../../core/library-access";
 import { downloadLibraryIndexFiles } from "../../core/library-cloud-files";
 import { libraryHealthService } from "../../core/library-health";
 import { readLibraryIdentity } from "../../core/library-identity";
@@ -54,7 +53,7 @@ import { recoverInterruptedSyncs } from "../../core/sync";
 import { startLaunchSync } from "../../core/sync/launch";
 import { cancelAllSyncs, inFlight } from "../../core/sync/sync-status";
 import { clearUndoHistory } from "../../core/undo";
-import { closeDb, drainDb } from "../../db";
+import { closeDb } from "../../db";
 import { broadcast } from "../../lib/broadcast";
 import { rotateBundleBackups } from "../../lib/library-config";
 import {
@@ -88,8 +87,6 @@ export async function suspendLibraryWork(
   mode?: LibraryWorkSuspension,
 ): Promise<void> {
   await libraryWork.suspend(mode);
-  libraryAccess.sealDatabase();
-  await drainDb();
 }
 
 export async function resumeLibraryWork(): Promise<void> {
@@ -237,7 +234,7 @@ export async function reopenLibrary(): Promise<void> {
   /** The first window's draft names a Folder of the Library it leaves, whoever Quick Capture opened for last. */
   dropQuickCaptureDraftOf(null);
   stopLibraryBackgroundWork();
-  await stopStorageWatcher();
+  stopStorageWatcher();
   libraryHealthService.cancel();
   cancelAllSyncs();
   stopAllMessages();

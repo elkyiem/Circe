@@ -16,6 +16,7 @@ import type {
   EnrichmentTask,
   HostInference,
 } from "../../shared/enrichment-contracts";
+import { libraryAccess } from "../circe/library-switch/library-access";
 import { getDb } from "../db";
 import { safeHandle } from "../ipc/helpers";
 import { embeddingQueries } from "../ipc/queries/embedding";
@@ -37,7 +38,6 @@ import { resolveMainOut, resolvePreload } from "../lib/resolve-preload";
 import { libraryId } from "../paths";
 import { invalidateEnrichmentTask } from "./enrichment-tasks";
 import { executeTransaction, withMutationScope } from "./executor";
-import { libraryAccess } from "./library-access";
 import { inShownLibrary } from "./open-library";
 import { persistSave } from "./persist-save";
 import { getPrefs } from "./prefs";
@@ -107,7 +107,7 @@ function current(sender: number): Owner {
 }
 /** The window's calls come from Electron, outside any Library, and work on the one it was started for. */
 function inOwnerLibrary<T>(run: () => Promise<T>): Promise<T> {
-  return libraryAccess.run(() => inShownLibrary(run));
+  return inShownLibrary(run);
 }
 function publish(next: EnrichmentStatus): void {
   state = EnrichmentStatusSchema.parse(next);
@@ -217,7 +217,7 @@ export async function startEnrichmentOwner(): Promise<void> {
   if (quitting) throw new Error("The host is shutting down.");
   if (owner && state.state === "failed") stopEnrichmentOwner();
   if (owner) return owner.ready;
-  libraryAccess.assertNewWorkAllowed();
+  libraryAccess.assertOpen();
   register();
   const window = new BrowserWindow({
     show: false,
@@ -230,6 +230,10 @@ export async function startEnrichmentOwner(): Promise<void> {
     },
   });
   const { promise: ready, resolve, reject } = Promise.withResolvers<void>();
+  /** Stopping rejects this whether or not a start still waits for it. */
+  ready.catch((cause: unknown) =>
+    log.debug("[enrichment owner] did not get ready", cause),
+  );
   const active = {
     window,
     library: libraryId(),
@@ -315,9 +319,9 @@ async function command(
   kind: "task" | "infer",
   input: EnrichmentTask | HostInference,
 ): Promise<EnrichmentCommandValue> {
-  libraryAccess.assertNewWorkAllowed();
+  libraryAccess.assertOpen();
   await startEnrichmentOwner();
-  libraryAccess.assertNewWorkAllowed();
+  libraryAccess.assertOpen();
   if (!owner || owner.library !== libraryId())
     throw new Error("The Library changed. Retry this action.");
   if (pending.size >= 16)
@@ -366,7 +370,7 @@ async function command(
 export const enrichmentOwner = {
   status: () => state,
   run: async (input: EnrichmentTask) => {
-    libraryAccess.assertNewWorkAllowed();
+    libraryAccess.assertOpen();
     const result = await invalidateEnrichmentTask(input, {
       prefs: getPrefs,
       rows: async (ids) => {
