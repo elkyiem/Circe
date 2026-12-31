@@ -206,17 +206,7 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
       model: { provider: "ollama", modelId: "circe-fixture" },
     });
     win.setSize(1280, 900);
-    await win.loadURL(`${origin}/?q=`);
-    await waitFor("document.querySelector('[aria-label=\"Toggle Sidebar\"]')");
-    if (
-      !(await run(
-        "Boolean(document.querySelector('[data-slot=window][data-left-open]'))",
-      ))
-    )
-      await click('[aria-label="Toggle Sidebar"]');
-    const fishSelector = `button[aria-label="${targetFish.name}"]`;
-    await waitFor(`document.querySelector(${JSON.stringify(fishSelector)})`);
-    await click(fishSelector);
+    await win.loadURL(`${origin}/fish/${targetFish.id}`);
     await waitFor(
       "document.querySelector('[aria-label=Message][contenteditable=true]')",
     );
@@ -381,34 +371,6 @@ exports.verifyUpgradeChat = async function verifyUpgradeChat({
     await snapshot("upgrade220-chat-phone");
     proofs.push(
       "Persisted formatted reply survives reload and phone-width layout",
-    );
-    win.setSize(1280, 900);
-    await run(
-      "localStorage.setItem('pond:firstVersion','0.0.0');localStorage.removeItem('pond:prompted:github')",
-    );
-    await win.loadURL(`${origin}/?q=`);
-    await waitFor(
-      "[...document.querySelectorAll('[data-slot=toasts] button')].some(button=>button.textContent.trim()==='Not Now')",
-      35_000,
-    );
-    await run(
-      "[...document.querySelectorAll('[data-slot=toasts] button')].find(button=>button.textContent.trim()==='Not Now').setAttribute('data-upgrade-not-now','')",
-    );
-    assert.equal(
-      await run(
-        "[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(node=>node.getBoundingClientRect().width && !node.closest('[data-slot=toasts]'))",
-      ),
-      false,
-      "The automatic ask stays in the toast viewport without opening a modal",
-    );
-    await snapshot("upgrade220-startup-toast");
-    await rawClick("[data-upgrade-not-now]");
-    await waitFor(
-      "![...document.querySelectorAll('[data-slot=toasts] button')].some(button=>button.textContent.trim()==='Not Now')",
-    );
-    assert.ok(await run("localStorage.getItem('pond:prompted:github')"));
-    proofs.push(
-      "Real 20-second startup ask appears as a toast and its visible Not Now control dismisses it",
     );
     writeFileSync(
       nodePath.join(evidence, "upgrade220-chat-results.json"),

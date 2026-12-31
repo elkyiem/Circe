@@ -221,6 +221,18 @@ app
         ...point,
       });
     };
+    const clearSearch = async () => {
+      await waitFor("document.querySelector('[data-library-search]')");
+      await run("document.querySelector('[data-library-search]').focus()");
+      win.webContents.selectAll();
+      await waitFor(
+        "!document.querySelector('[data-library-search]').textContent.trim() || getSelection().toString().trim()",
+      );
+      win.webContents.delete();
+      await waitFor(
+        "!document.querySelector('[data-library-search]').textContent.trim()",
+      );
+    };
     const titles = new Map();
     const openSave = async (id) => {
       const selector = `[data-save-id="${id}"] [role="option"]`;
@@ -229,12 +241,7 @@ app
           `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
         ))
       ) {
-        if (
-          await run(
-            "Boolean(document.querySelector('[aria-label=\"Clear Search\"]'))",
-          )
-        )
-          await click('[aria-label="Clear Search"]');
+        await clearSearch();
         const title = titles.get(id);
         assert.ok(title, "The fixture must have a searchable title.");
         await run("document.querySelector('[data-library-search]').focus()");
@@ -768,8 +775,6 @@ app
           origin,
           evidence,
           sandbox,
-          refreshSession,
-          settingsOnly: process.argv.includes("--identity-settings"),
         });
         clearTimeout(timer);
         app.exit(0);
@@ -954,7 +959,7 @@ app
       } finally {
         await setSearchTitle(searchTitle, image.title);
       }
-      await click('[aria-label="Clear Search"]');
+      await clearSearch();
       await waitFor('document.querySelectorAll("[data-save-id]").length >= 3');
       if (process.argv.includes("--disconnect")) {
         console.log("WEB_BROWSER_READY_FOR_DISCONNECT");
@@ -986,12 +991,7 @@ app
       await openSave(quote.id);
       await waitFor('document.querySelector("[data-save-details]")');
       await click('[aria-label="Back"]');
-      if (
-        await run(
-          `Boolean(document.querySelector('[aria-label="Clear Search"]'))`,
-        )
-      )
-        await click('[aria-label="Clear Search"]');
+      await clearSearch();
       const library = await query("library.info");
       assert.ok(library.path.startsWith(sandbox));
       for (const sourceId of [
@@ -1137,8 +1137,8 @@ app
       );
       await snapshot("video-seeking");
       assert.equal(
-        new URL(win.webContents.getURL()).pathname,
-        `/save/${video.id}`,
+        new URL(win.webContents.getURL()).searchParams.get("save"),
+        video.id,
       );
       const reloaded = new Promise((resolve) => {
         win.webContents.once("did-finish-load", resolve);
@@ -1173,7 +1173,7 @@ app
       );
       await win.loadURL(origin);
       await waitFor(
-        'document.body.innerText.includes("Search your library") && document.querySelector("#fixture-kind")',
+        'document.querySelector("[data-library-search]") && document.querySelector("#fixture-kind")',
       );
       await waitFor(
         '!document.querySelector(\'[data-slot="left"]\').hasAttribute("data-open")',

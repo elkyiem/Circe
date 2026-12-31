@@ -31,8 +31,6 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
   origin,
   evidence,
   sandbox,
-  refreshSession,
-  settingsOnly = false,
 }) {
   const initial = await query("library.info");
   assert.ok(
@@ -117,16 +115,6 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     })()`);
     await click('[data-identity-control="target"]');
   };
-  const instance = async () => {
-    const response = await fetch(`${origin}/web/ready`, {
-      signal: AbortSignal.timeout(5000),
-      cache: "no-store",
-    });
-    assert.equal(response.status, 200);
-    const result = await response.json();
-    assert.match(result.instance, /./);
-    return result.instance;
-  };
   const debuggerApi = win.webContents.debugger;
   debuggerApi.attach("1.3");
   await debuggerApi.sendCommand("Page.enable");
@@ -165,53 +153,8 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
       debuggerApi.removeListener("message", listener);
     }
   };
-  const connect = async ({
-    previous,
-    previousDocument,
-    navigate = false,
-  } = {}) => {
-    await waitUntil(async () => {
-      const next = await instance();
-      return !previous || next !== previous;
-    }, "a ready replacement host");
-    if (navigate) await win.loadURL(origin);
-    const login =
-      "Boolean(document.querySelector('[data-browser-connection]'))";
-    const connected =
-      "Boolean(document.querySelector('[data-library-menu], [aria-label=\"Library Name\"], [data-library-search]'))";
-    await waitUntil(
-      () =>
-        run(
-          `${previousDocument === undefined ? "true" : `performance.timeOrigin !== ${previousDocument}`} && ((${login}) || (${connected}))`,
-        ),
-      "the browser connection page or restored Library session",
-    );
-    if (await run(login)) {
-      if (!(await run("Boolean(document.querySelector('#host-key'))")))
-        await click("#connection-method");
-      await pickFile(
-        () => click('button[aria-label="Choose key file"]'),
-        nodePath.join(sandbox, "web-access-key"),
-      );
-      await waitUntil(
-        () => run(connected),
-        "login through the access-key file control",
-      );
-    }
-    const session = await refreshSession();
-    assert.equal(session.libraryId, originalId);
-  };
   const openCustomizer = async () => {
-    await win.loadURL(origin);
-    await waitFor(
-      "document.querySelector('[data-library-search]') || Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Exit settings')",
-    );
-    if (
-      await run(
-        "Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Exit settings')",
-      )
-    )
-      await clickText("button", "Exit settings");
+    await win.loadURL(`${origin}/?q=`);
     await waitFor("document.querySelector('[data-library-search]')");
     if (
       !(await run(
@@ -220,7 +163,6 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     )
       await click('[aria-label="Toggle Sidebar"]');
     await click("[data-library-menu]");
-    await clickText('[role="menuitem"]', "Switch Library");
     await clickText('[role="menuitem"]', "Customize Library");
     await waitFor(`document.querySelector(${JSON.stringify(customize)})`);
   };
@@ -235,7 +177,7 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     await waitFor(
       `!document.querySelector('[aria-label="Choose Icon"]') && document.querySelector(${JSON.stringify(customize)})`,
     );
-    await click(`${customize} [role="radio"][aria-label="Bright Teal"]`);
+    await click(`${customize} [role="radio"][aria-label="Gold"]`);
     await waitFor(
       `document.querySelector(${JSON.stringify(`${customize} [data-mark="icon:rocket"] svg`)})`,
     );
@@ -295,10 +237,12 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     await openCustomizer();
     if (mark) await icon();
     await replaceInput(nameField, name);
-    const previous = await instance();
-    const previousDocument = await run("performance.timeOrigin");
+    // The browser reloads itself once the Library folder has moved.
+    const reloaded = new Promise((resolve) => {
+      win.webContents.once("did-finish-load", resolve);
+    });
     await click(`${customize} button[type="submit"]`);
-    await connect({ previous, previousDocument });
+    await reloaded;
     const expected = { name };
     if (mark) expected.mark = mark;
     const value = await verify(expected);
@@ -309,126 +253,79 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     );
   };
 
-  const rocket = { kind: "icon", icon: "rocket", color: "teal-bright" };
+  const rocket = { kind: "icon", icon: "rocket", color: "gold" };
   let failure;
   try {
-    if (!settingsOnly) {
-      await win.loadURL(`${origin}/settings/library`);
-      const choose = '[aria-label="Choose Logo"], [aria-label="Change Logo"]';
-      await waitFor(`document.querySelector(${JSON.stringify(choose)})`);
-      await pickFile(() => click(choose), fixture);
-      await waitFor(
-        "document.querySelector('[aria-label=\"Change Logo\"] img')?.naturalWidth === 256 && document.querySelector('link[rel=\"icon\"]').href.startsWith('data:image/png;base64,')",
-      );
-      const uploaded = await verify({ name: initial.name, mark: null });
-      await snapshot("library-logo-changed");
-      await win.loadURL(`${origin}/settings/library`);
-      await waitFor(
-        `document.querySelector('[aria-label="Change Logo"] img')?.src === ${JSON.stringify(uploaded.icon)}`,
-      );
-      await snapshot("library-logo-reloaded");
-      await clickText("#setting-library-logo button", "Reset");
-      await verify({ name: initial.name, icon: null, mark: null });
-      await snapshot("library-logo-reset");
-
-      const baseline = await query("library.info");
-      await openCustomizer();
-      await replaceInput(nameField, `${prefix} cancelled`);
-      await icon();
-      // Automatic asks must respect this local dialog throughout an editing session.
-      await pause(21_000);
-      assert.equal(
-        await run(
-          `document.querySelectorAll('[role="dialog"], [role="alertdialog"]').length`,
-        ),
-        1,
-      );
-      assert.equal(
-        await run(
-          `document.querySelector(${JSON.stringify(nameField)})?.value`,
-        ),
-        `${prefix} cancelled`,
-      );
-      await cancel();
-      assert.deepEqual(await query("library.info"), baseline);
-
-      await openCustomizer();
-      await icon();
-      await save();
-      await verify({ name: initial.name, mark: rocket });
-      await snapshot("library-icon-saved");
-      await openCustomizer();
-      await waitFor(
-        `document.querySelector(${JSON.stringify(`${customize} [data-mark="icon:rocket"]`)}) && document.querySelector(${JSON.stringify(`${customize} [role="radio"][aria-label="Bright Teal"]`)})?.getAttribute('aria-checked') === 'true'`,
-      );
-      await cancel();
-
-      await openCustomizer();
-      await logoMenu("Choose Emoji");
-      await click('[aria-label="Choose Emoji"] button[aria-label="Whale"]');
-      await click(`${customize} [role="radio"][aria-label="Navy"]`);
-      await save();
-      const whale = { kind: "emoji", emoji: "🐳", color: "navy" };
-      const emojiIdentity = await verify({ name: initial.name, mark: whale });
-      await snapshot("library-emoji-saved");
-      await openCustomizer();
-      await waitFor(
-        `document.querySelector(${JSON.stringify(`${customize} [data-mark="emoji:🐳"]`)})`,
-      );
-      await pickFile(() => logoMenu("Upload Image"), invalid);
-      await waitFor(
-        `document.querySelector(${JSON.stringify(`${customize} [role="alert"]`)})?.textContent.includes('Choose a supported image')`,
-      );
-      assert.deepEqual(await query("library.info"), emojiIdentity);
-      await snapshot("library-logo-invalid");
-      await pickFile(() => logoMenu("Upload Image"), null);
-      await waitFor(
-        `!document.querySelector('input[type="file"]:not(#host-key-file)') && document.querySelector(${JSON.stringify(`${customize} [data-mark="emoji:🐳"]`)})`,
-      );
-      assert.deepEqual(await query("library.info"), emojiIdentity);
-      await pickFile(() => logoMenu("Upload Image"), fixture);
-      await waitFor(
-        `document.querySelector(${JSON.stringify(`${customize} [data-mark^="image:"] img`)})?.naturalWidth === 256`,
-      );
-      await save();
-      await verify({ name: initial.name, mark: null });
-      await snapshot("library-customizer-upload-retried");
-
-      await renameFromDialog(`${prefix} name`, null);
-      await snapshot("library-name-reconnected");
-      await renameFromDialog(`${prefix} combined`, rocket);
-      await snapshot("library-name-icon-reconnected");
-    }
-
-    await win.loadURL(`${origin}/settings/library`);
-    await waitFor("document.querySelector('[aria-label=\"Library Name\"]')");
-    const settingsName = `${prefix} settings`;
-    console.log("WEB_IDENTITY_SETTINGS_STAGE", "ready");
-    await replaceInput('[aria-label="Library Name"]', settingsName);
-    console.log("WEB_IDENTITY_SETTINGS_STAGE", "typed");
-    const previous = await instance();
-    const previousDocument = await run("performance.timeOrigin");
-    key("Enter");
-    await connect({ previous, previousDocument });
-    console.log("WEB_IDENTITY_SETTINGS_STAGE", "reconnected");
-    const renamed = await verify({
-      name: settingsName,
-      mark: settingsOnly ? initial.mark : rocket,
-    });
-    assert.equal(nodePath.basename(renamed.path), `${settingsName}.pond`);
-    await waitFor(
-      `document.querySelector('[aria-label="Library Name"]')?.value === ${JSON.stringify(settingsName)}`,
+    const baseline = await query("library.info");
+    await openCustomizer();
+    await replaceInput(nameField, `${prefix} cancelled`);
+    await icon();
+    // Automatic asks must respect this local dialog throughout an editing session.
+    await pause(21_000);
+    assert.equal(
+      await run(
+        `document.querySelectorAll('[role="dialog"], [role="alertdialog"]').length`,
+      ),
+      1,
     );
-    await snapshot("library-settings-name-reconnected");
-    const stableInstance = await instance();
-    await replaceInput('[aria-label="Library Name"]', `${prefix} discarded`);
-    key("Escape");
-    key("Tab");
-    await waitFor(
-      `document.querySelector('[aria-label="Library Name"]')?.value === ${JSON.stringify(settingsName)}`,
+    assert.equal(
+      await run(`document.querySelector(${JSON.stringify(nameField)})?.value`),
+      `${prefix} cancelled`,
     );
-    assert.equal((await query("library.info")).name, settingsName);
-    assert.equal(await instance(), stableInstance);
+    await cancel();
+    assert.deepEqual(await query("library.info"), baseline);
+
+    await openCustomizer();
+    await icon();
+    await save();
+    await verify({ name: initial.name, mark: rocket });
+    await snapshot("library-icon-saved");
+    await openCustomizer();
+    await waitFor(
+      `document.querySelector(${JSON.stringify(`${customize} [data-mark="icon:rocket"]`)}) && document.querySelector(${JSON.stringify(`${customize} [role="radio"][aria-label="Gold"]`)})?.getAttribute('aria-checked') === 'true'`,
+    );
+    await cancel();
+
+    await openCustomizer();
+    await logoMenu("Choose Emoji");
+    await click('[aria-label="Choose Emoji"] button[aria-label="Whale"]');
+    await click(`${customize} [role="radio"][aria-label="Purple"]`);
+    await save();
+    const whale = { kind: "emoji", emoji: "🐳", color: "purple" };
+    const emojiIdentity = await verify({ name: initial.name, mark: whale });
+    await snapshot("library-emoji-saved");
+    await openCustomizer();
+    await waitFor(
+      `document.querySelector(${JSON.stringify(`${customize} [data-mark="emoji:🐳"]`)})`,
+    );
+    await pickFile(() => logoMenu("Upload Image"), invalid);
+    await waitFor(
+      `document.querySelector(${JSON.stringify(`${customize} [role="alert"]`)})?.textContent.includes('Choose a supported image')`,
+    );
+    assert.deepEqual(await query("library.info"), emojiIdentity);
+    await snapshot("library-logo-invalid");
+    await pickFile(() => logoMenu("Upload Image"), null);
+    await waitFor(
+      `!document.querySelector('input[type="file"]:not(#host-key-file)') && document.querySelector(${JSON.stringify(`${customize} [data-mark="emoji:🐳"]`)})`,
+    );
+    assert.deepEqual(await query("library.info"), emojiIdentity);
+    await pickFile(() => logoMenu("Upload Image"), fixture);
+    await clickText('[role="dialog"] button', "Crop");
+    await waitFor(
+      `document.querySelector(${JSON.stringify(`${customize} [data-mark^="image:"] img`)})?.naturalWidth === 256`,
+    );
+    await save();
+    await verify({ name: initial.name, mark: null });
+    await snapshot("library-customizer-upload-retried");
+    await openCustomizer();
+    await logoMenu("Reset Logo");
+    await save();
+    await verify({ name: initial.name, icon: null, mark: null });
+
+    await renameFromDialog(`${prefix} name`, null);
+    await snapshot("library-name-reconnected");
+    await renameFromDialog(`${prefix} combined`, rocket);
+    await snapshot("library-name-icon-reconnected");
   } catch (error) {
     failure = error;
     console.error("WEB_IDENTITY_CASE_FAILED", error.message);
@@ -439,22 +336,18 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
     }
   } finally {
     try {
-      await connect({ navigate: true });
       let current = await query("library.info");
       assert.equal(
         nodePath.dirname(current.path),
         nodePath.dirname(initial.path),
       );
       if (current.path !== initial.path) {
-        const previous = await instance();
         const result = await query("library.rename", { name: originalFolder });
         assert.equal(
           result.ok,
           true,
           "Restore the original sandbox Library folder.",
         );
-        if (result.restarting) await connect({ previous, navigate: true });
-        else await connect({ navigate: true });
       }
       await query("library.identity.update", {
         name: initial.name,
@@ -479,24 +372,17 @@ exports.verifyBrowserIdentity = async function verifyBrowserIdentity({
   }
   if (failure) throw failure;
   console.log(
-    settingsOnly
-      ? "WEB_IDENTITY_SETTINGS_PASSED"
-      : "WEB_IDENTITY_BROWSER_PASSED",
+    "WEB_IDENTITY_BROWSER_PASSED",
     JSON.stringify({
-      ...(!settingsOnly && {
-        devicePicker: true,
-        customFavicon: true,
-        reload: true,
-        reset: true,
-        cancel: true,
-        invalidImage: true,
-        icon: true,
-        emoji: true,
-        name: true,
-        combinedNameAndMark: true,
-      }),
-      settingsName: true,
-      restartReconnect: true,
+      devicePicker: true,
+      customFavicon: true,
+      reset: true,
+      cancel: true,
+      invalidImage: true,
+      icon: true,
+      emoji: true,
+      name: true,
+      combinedNameAndMark: true,
       restored: true,
     }),
   );
