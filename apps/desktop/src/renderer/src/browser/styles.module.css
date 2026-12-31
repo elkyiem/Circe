@@ -113,10 +113,10 @@
 @media (max-width: 700px) {
   :global(html[data-runtime="browser"])
     :global([data-slot="left"][data-open])
-    > div,
+    > div:not([data-slot="handle"]),
   :global(html[data-runtime="browser"])
     :global([data-slot="right"][data-open])
-    > div {
+    > div:not([data-slot="handle"]) {
     width: 100%;
     min-width: 0;
     transform: none;
