@@ -9,6 +9,20 @@ export function browserPwa(): Plugin {
     name: "circe-pwa",
     enforce: "post",
     async generateBundle(_options, bundle) {
+      const page = bundle["browser.html"];
+      const app = Object.values(bundle).find(
+        (file) =>
+          file.type === "chunk" &&
+          file.facadeModuleId?.endsWith("/src/main.tsx"),
+      );
+      if (page?.type !== "asset" || app?.type !== "chunk")
+        throw new Error("The browser entry was not built");
+      const startup =
+        String(page.source).split('="/assets/').length + app.imports.length;
+      if (startup > 40)
+        throw new Error(
+          `The browser loads about ${startup} files at startup, enough to overflow the host's connection queue. Check the browser-start group in vite.browser.config.ts.`,
+        );
       const offline = bundle["offline.html"];
       if (offline?.type !== "asset")
         throw new Error("The offline entry was not built");
