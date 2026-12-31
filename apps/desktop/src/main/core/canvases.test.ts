@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createCanvasClient } from "../../shared/canvas-client";
 import type { CanvasClientParams } from "../../shared/canvas-client";
+import { CanvasWriteSchema } from "../../shared/canvas-contracts";
+import { USER_ERROR_NAME } from "../../shared/user-error";
 import {
   addExcerptsToCanvas,
   addSavesToCanvas,
@@ -31,57 +33,111 @@ async function library(): Promise<string> {
   return root;
 }
 
-it("rejects stale desktop and browser autosaves, permits refresh and keeps concurrent renames", async () => {
+/** One Canvas on the host, reached the way the Mac app's preload and a browser both reach it. */
+async function sharedCanvas() {
   const root = await library();
-  const canvas = createCanvas({}, root, 1);
-  const requireCanvas = () => {
-    const current = readCanvas(canvas.id, root);
+  const { id } = createCanvas({}, root, 1);
+  const stored = () => {
+    const current = readCanvas(id, root);
     if (!current) throw new Error("Canvas missing");
     return current;
   };
-  const request = async (name: string, params: CanvasClientParams) => {
-    if (name === "canvases.get") return canvasSnapshot(requireCanvas());
-    const { CanvasWriteSchema } = await import("../../shared/canvas-contracts");
+  const host = async (name: string, params: CanvasClientParams) => {
+    if (name === "canvases.get") return canvasSnapshot(stored());
     const input = CanvasWriteSchema.parse(params);
     return {
       ok: true,
       ...updateCanvas(input.id, input.content, input.expectedContent, root),
     };
   };
-  const desktop = createCanvasClient(request);
-  const browser = createCanvasClient(request);
-  const read = { id: canvas.id };
-  await Promise.all([
-    desktop.query("canvases.get", read),
-    browser.query("canvases.get", read),
-  ]);
-  const change = (x: number) => ({
-    id: canvas.id,
-    content: { ...canvas, viewport: { x, y: 0, zoom: 1 } },
-  });
-  await desktop.query("canvases.update", change(10));
-  await expect(browser.query("canvases.update", change(20))).rejects.toThrow(
-    "another window",
+  const open = async (request = host) => {
+    const client = createCanvasClient(request);
+    await client.query("canvases.get", { id });
+    return {
+      reload: () => client.query("canvases.get", { id }),
+      save: (noteX: number, scroll = 0) =>
+        client.query("canvases.update", {
+          id,
+          content: {
+            grid: true,
+            viewport: { x: scroll, y: 0, zoom: 1 },
+            items: [{ ...blankNote("note"), x: noteX }],
+            connectors: [],
+          },
+        }),
+    };
+  };
+  return { id, root, host, open, stored, noteX: () => stored().items[0]?.x };
+}
+
+it("rejects stale desktop and browser autosaves, permits refresh and keeps concurrent renames", async () => {
+  const canvas = await sharedCanvas();
+  const desktop = await canvas.open();
+  const browser = await canvas.open();
+  const conflict = {
+    name: USER_ERROR_NAME,
+    message:
+      "This Canvas changed in another window. Reload before saving your changes.",
+  };
+  await desktop.save(10);
+  await expect(browser.save(20)).rejects.toMatchObject(conflict);
+  await expect(browser.save(21)).rejects.toMatchObject(conflict);
+  expect(canvas.noteX()).toBe(10);
+  await browser.reload();
+  renameCanvas(canvas.id, "Renamed elsewhere", canvas.root);
+  await browser.save(30);
+  await expect(desktop.save(40)).rejects.toMatchObject(conflict);
+  expect(canvas.stored().name).toBe("Renamed elsewhere");
+  expect(canvas.noteX()).toBe(30);
+  await desktop.reload();
+  await desktop.save(50);
+  expect(canvas.noteX()).toBe(50);
+  const file = JSON.parse(
+    await readFile(join(canvas.root, "canvases", `${canvas.id}.json`), "utf8"),
   );
-  expect(readCanvas(canvas.id, root)?.viewport.x).toBe(10);
-  await browser.query("canvases.get", read);
-  renameCanvas(canvas.id, "Renamed elsewhere", root);
-  await browser.query("canvases.update", change(30));
-  await expect(desktop.query("canvases.update", change(40))).rejects.toThrow(
-    "another window",
-  );
-  expect(readCanvas(canvas.id, root)).toMatchObject({
-    name: "Renamed elsewhere",
-    viewport: { x: 30 },
-  });
-  await desktop.query("canvases.get", read);
-  await desktop.query("canvases.update", change(50));
-  expect(readCanvas(canvas.id, root)?.viewport.x).toBe(50);
-  const stored = JSON.parse(
-    await readFile(join(root, "canvases", `${canvas.id}.json`), "utf8"),
-  );
-  expect(stored.data).not.toHaveProperty("contentVersion");
+  expect(file.data).not.toHaveProperty("contentVersion");
 });
+
+it("saves an edit after another window only scrolled the same Canvas", async () => {
+  const canvas = await sharedCanvas();
+  await (await canvas.open()).save(10);
+  const desktop = await canvas.open();
+  const browser = await canvas.open();
+  await browser.save(10, 400);
+  await desktop.save(20);
+  expect(canvas.noteX()).toBe(20);
+});
+
+it.each([
+  { lost: "request", commits: false },
+  { lost: "reply", commits: true },
+])(
+  "keeps saving after a lost $lost, unless another window edited meanwhile",
+  async ({ commits }) => {
+    const canvas = await sharedCanvas();
+    let offline = false;
+    const editor = await canvas.open(async (name, params) => {
+      if (!offline) return canvas.host(name, params);
+      if (commits && name === "canvases.update")
+        await canvas.host(name, params);
+      throw new Error("Connection lost");
+    });
+    const cut = async (noteX: number) => {
+      offline = true;
+      await expect(editor.save(noteX)).rejects.toThrow("Connection lost");
+      offline = false;
+    };
+    await cut(10);
+    await editor.save(20);
+    await editor.save(30);
+    expect(canvas.noteX()).toBe(30);
+
+    await cut(40);
+    await (await canvas.open()).save(99);
+    await expect(editor.save(50)).rejects.toThrow("another window");
+    expect(canvas.noteX()).toBe(99);
+  },
+);
 
 it("stores each Canvas as a plain file in the Library and lists them in creation order", async () => {
   const root = await library();
@@ -251,14 +307,14 @@ it("keeps the stored name when content is updated and rejects connectors to miss
 });
 
 const blankNote = (id: string) => ({
-  kind: "note",
+  kind: "note" as const,
   id,
   x: 0,
   y: 0,
   width: 200,
   height: 200,
   text: "",
-  color: "yellow",
+  color: "yellow" as const,
 });
 
 it("starts a Canvas with the background grid it is given and keeps a change to it", async () => {

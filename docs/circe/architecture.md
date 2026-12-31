@@ -358,9 +358,11 @@ cannot safely decide whether to roll back a copied journal.
 Canvas snapshots carry a host-issued content version outside the portable JSON
 format. Both preload and browser transports use `shared/canvas-client.ts` to save
 against their last acknowledged snapshot and serialize their own requests. Main
-rejects stale content while preserving independent renames. An uncertain write
-requires a fresh read before retry; optimistic renderer state never supplies the
-expected host version.
+rejects stale content while preserving independent renames; the version leaves out
+the scroll position, so looking around a board never blocks another window's edits.
+After a failed write the client keeps its last acknowledged version, and the next
+save first reads the Canvas to see whether the failed one was stored. Optimistic
+renderer state never supplies the expected host version.
 
 ### Browser archive replay
 

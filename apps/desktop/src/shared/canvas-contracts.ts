@@ -297,6 +297,12 @@ export const CanvasContentSchema = z
 export type CanvasContent = z.infer<typeof CanvasContentSchema>;
 export type CanvasContentInput = z.input<typeof CanvasContentSchema>;
 
+/** What makes two boards the same. Where a window has scrolled is not an edit to protect. */
+export function canvasContentKey(content: CanvasContentInput): string {
+  const { viewport: _viewport, ...board } = CanvasContentSchema.parse(content);
+  return JSON.stringify(board);
+}
+
 export const CanvasSchema = z
   .object({
     id: CanvasIdSchema,

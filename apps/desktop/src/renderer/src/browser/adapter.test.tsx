@@ -1,5 +1,6 @@
 import { DEFAULT_PREFS } from "@pond/schema";
 import { afterEach, expect, it, vi } from "vitest";
+import { errorCopy } from "@/shared/lib/error-copy";
 import { version } from "../../../../package.json";
 import { installBrowserAdapter } from "./adapter";
 import type { BrowserDevice, HostEventStream } from "./adapter";
@@ -209,6 +210,37 @@ it("delivers deletion feedback on the visiting device without a host query or fa
   } finally {
     window.removeEventListener("iris-error", receive);
   }
+});
+
+it("shows why the host refused a Canvas edit instead of the generic retry copy", async () => {
+  const refusal =
+    "This Canvas changed in another window. Reload before saving your changes.";
+  const device = visitingDevice(async (path, init) => {
+    if (path === "/web/capabilities")
+      return Response.json({ host: { platform: "darwin" } });
+    if (path === "/web/history")
+      return Response.json({ revision: 0, canUndo: false, canRedo: false });
+    const { name } = JSON.parse(String(init?.body));
+    return name === "canvases.update"
+      ? Response.json({ error: refusal }, { status: 409 })
+      : Response.json(DEFAULT_PREFS);
+  });
+  await installBrowserAdapter("canvas-refusal-test", device);
+  await expect(
+    window.pond.query("canvases.update", {
+      id: "board",
+      content: {
+        viewport: { x: 0, y: 0, zoom: 1 },
+        grid: true,
+        items: [],
+        connectors: [],
+      },
+      expectedContent: "a".repeat(64),
+    }),
+  ).rejects.toSatisfy(
+    (error) =>
+      errorCopy(error, "Your next change retries the save.") === refusal,
+  );
 });
 
 it("delivers Are.na conversion progress through the browser subscription and removes listeners", async () => {

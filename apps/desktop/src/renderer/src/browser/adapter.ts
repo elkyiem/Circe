@@ -11,6 +11,7 @@ import type { NoteLockStatus } from "@shared/locked-note";
 import type { QueryClient, QueryResult } from "@shared/query-contracts";
 import type { EagleImportProgress } from "@shared/saves-import-contracts";
 import type { UpdateNotice } from "@shared/update-notice";
+import { userError } from "@shared/user-error";
 import { WebQueryNameSchema } from "@shared/web-contracts";
 import { WebHistorySchema } from "@shared/web-mutations";
 import {
@@ -184,7 +185,7 @@ export async function webRequest(path: string, body?: string, method = "POST") {
           ? failure.data.error
           : "The host could not complete this action.";
     window.dispatchEvent(new CustomEvent("iris-error", { detail: message }));
-    throw new Error(message);
+    throw response.status === 409 ? userError(message) : new Error(message);
   }
   return parseWebValue(await response.text());
 }

@@ -49,25 +49,14 @@ it("serializes reads and writes against acknowledged versions in both UI transpo
   expect(calls[2]?.[1].expectedContent).toBe("b".repeat(64));
 });
 
-it("requires a fresh read after an uncertain write and recovers its queue", async () => {
+it("never sends an edit without a version the host issued", async () => {
   const calls: Array<string> = [];
-  const request = async (name: string) => {
+  const client = createCanvasClient(async (name) => {
     calls.push(name);
-    if (name === "canvases.get") return snapshot();
-    throw new Error("Connection lost");
-  };
-  const client = createCanvasClient(request);
-  await client.query("canvases.get", { id: "board" });
-  await expect(
-    client.query("canvases.update", { id: "board", content }),
-  ).rejects.toThrow("Connection lost");
+    return null;
+  });
   await expect(
     client.query("canvases.update", { id: "board", content }),
   ).rejects.toThrow("Reload");
-  expect(calls).toHaveLength(2);
-  await client.query("canvases.get", { id: "board" });
-  await expect(
-    client.query("canvases.update", { id: "board", content }),
-  ).rejects.toThrow("Connection lost");
-  expect(calls).toHaveLength(4);
+  expect(calls).toEqual([]);
 });

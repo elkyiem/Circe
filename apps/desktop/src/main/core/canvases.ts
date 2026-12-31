@@ -4,6 +4,7 @@ import { join } from "node:path";
 import log from "electron-log/main.js";
 import {
   CANVAS_ITEM_LIMIT,
+  canvasContentKey,
   CanvasContentSchema,
   CanvasIdSchema,
   CanvasSchema,
@@ -25,6 +26,7 @@ import {
   stackSaves,
 } from "../../shared/canvas-saves";
 import type { SaveLook } from "../../shared/canvas-saves";
+import { userError } from "../../shared/user-error";
 import { readBundleJson, writeBundleJson } from "../lib/library-config";
 import { resolvePaths } from "../paths";
 
@@ -231,18 +233,8 @@ export function renameCanvas(
   write(root, { ...requireCanvas(id, root), name: trimmed, updatedAt: now });
 }
 
-export class CanvasConflictError extends Error {
-  constructor() {
-    super(
-      "This Canvas changed in another window. Reload before saving your changes.",
-    );
-  }
-}
-
 export function canvasContentVersion(content: CanvasContentInput): string {
-  return createHash("sha256")
-    .update(JSON.stringify(CanvasContentSchema.parse(content)))
-    .digest("hex");
+  return createHash("sha256").update(canvasContentKey(content)).digest("hex");
 }
 
 export function canvasSnapshot(canvas: Canvas): CanvasSnapshot {
@@ -259,7 +251,9 @@ export function updateCanvas(
   const parsed = CanvasContentSchema.parse(content);
   const current = requireCanvas(id, root);
   if (canvasContentVersion(current) !== expectedContent) {
-    throw new CanvasConflictError();
+    throw userError(
+      "This Canvas changed in another window. Reload before saving your changes.",
+    );
   }
   write(root, { ...current, ...parsed, updatedAt: now });
   return { updatedAt: now, contentVersion: canvasContentVersion(parsed) };

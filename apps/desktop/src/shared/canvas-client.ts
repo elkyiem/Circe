@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  canvasContentKey,
   CanvasContentSchema,
   CanvasContentVersionSchema,
   CanvasIdSchema,
@@ -36,36 +37,41 @@ export function createCanvasClient<Result>(
   request: (name: string, params: CanvasClientParams) => Promise<Result>,
 ) {
   const versions = new Map<string, string>();
+  /** Boards sent without an answer. The host may have saved them before the reply was lost. */
+  const unanswered = new Map<string, string>();
   const pending = new Map<string, Promise<Result>>();
   async function perform(name: string, params: CanvasClientParams) {
-    const id =
-      name === "canvases.create" ? null : CanvasIdSchema.parse(params.id);
-    try {
-      if (name === "canvases.update") {
-        const input = WriteInput.parse(params);
-        const expectedContent = input.expectedContent ?? versions.get(input.id);
-        if (!expectedContent)
-          throw new Error("Reload this Canvas before editing.");
-        const result = await request(name, { ...input, expectedContent });
-        versions.set(
-          input.id,
-          CanvasWriteResultSchema.parse(result).contentVersion,
+    if (name === "canvases.update") {
+      const input = WriteInput.parse(params);
+      const sent = unanswered.get(input.id);
+      if (sent !== undefined) {
+        const stored = CanvasSnapshotSchema.nullable().parse(
+          await request("canvases.get", { id: input.id }),
         );
-        return result;
+        if (stored && canvasContentKey(stored) === sent)
+          versions.set(input.id, stored.contentVersion);
       }
-      const result = await request(name, params);
-      if (result === null) {
-        if (id) versions.delete(id);
-      } else {
-        const canvas = CanvasSnapshotSchema.parse(result);
-        versions.set(canvas.id, canvas.contentVersion);
-      }
+      const expectedContent = input.expectedContent ?? versions.get(input.id);
+      if (!expectedContent)
+        throw new Error("Reload this Canvas before editing.");
+      unanswered.set(input.id, canvasContentKey(input.content));
+      const result = await request(name, { ...input, expectedContent });
+      versions.set(
+        input.id,
+        CanvasWriteResultSchema.parse(result).contentVersion,
+      );
+      unanswered.delete(input.id);
       return result;
-    } catch (error) {
-      /** A failed transport can have committed on the host. Require a fresh read either way. */
-      if (id) versions.delete(id);
-      throw error;
     }
+    const result = await request(name, params);
+    if (result === null) {
+      if (params.id) versions.delete(params.id);
+    } else {
+      const canvas = CanvasSnapshotSchema.parse(result);
+      versions.set(canvas.id, canvas.contentVersion);
+      unanswered.delete(canvas.id);
+    }
+    return result;
   }
 
   return {
