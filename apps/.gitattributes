@@ -1,0 +1,5 @@
+# Circé: a merge keeps our artwork. Each clone needs `git config merge.ours.driver true`.
+/alfred/workflow/icon.png merge=ours
+/desktop/resources/tray*.png merge=ours
+/desktop/src/renderer/src/assets/setup/app-icon.png merge=ours
+/extension/public/icons/*.png merge=ours
