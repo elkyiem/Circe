@@ -4,6 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -163,6 +164,7 @@ export function createWebApp(host: WebHost) {
   const inLibrary = host.inLibrary ?? (<T>(run: () => Promise<T>) => run());
   const app = new Hono<WebAppEnv>();
   const instance = randomUUID();
+  app.use(compress());
   app.use("*", async (c, next) => {
     await next();
     const fingerprinted =

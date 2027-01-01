@@ -490,6 +490,56 @@ describe("browser host boundary", () => {
     expect((await send(grant)).status).toBe(200);
     expect(copies).toEqual(["test-library:save-a"]);
   });
+  it("compresses Library data but leaves the event stream and video ranges alone", async () => {
+    const test = await host();
+    const rows = Array.from({ length: 200 }, (_, id) => ({
+      id,
+      title: "Save",
+    }));
+    test.config.query = async () => Response.json(rows);
+    test.config.media = async () =>
+      new Response("x".repeat(2000), {
+        status: 206,
+        headers: {
+          "content-type": "video/mp4",
+          "content-length": "2000",
+          "content-range": "bytes 0-1999/9000",
+        },
+      });
+    const cookie = await test.login();
+    const headers = { cookie, "accept-encoding": "gzip" };
+    const query = await test.request("/web/query", {
+      method: "POST",
+      headers: {
+        ...headers,
+        origin: test.config.origin,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "saves.get",
+        params: { id: "save" },
+        libraryId: "test-library",
+      }),
+    });
+    expect(query.headers.get("content-encoding")).toBe("gzip");
+    expect(await query.json()).toEqual(rows);
+
+    const video = await test.request("/web/media/owned/video-1.mp4", {
+      headers: { ...headers, range: "bytes=0-1999" },
+    });
+    expect(video.status).toBe(206);
+    expect(video.headers.get("content-encoding")).toBeNull();
+    expect(video.headers.get("content-length")).toBe("2000");
+    await video.body?.cancel();
+
+    const controller = new AbortController();
+    const events = await test.request("/web/events", {
+      headers,
+      signal: controller.signal,
+    });
+    expect(events.headers.get("content-encoding")).toBeNull();
+    controller.abort();
+  });
   it("permits only the browser preview page to be framed by its own origin", async () => {
     const test = await host();
     const preview = await test.request("/browser-preview.html");
