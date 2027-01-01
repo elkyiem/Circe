@@ -13,8 +13,41 @@ const channels = {
   libraryId: "iris:canvas-render-library-id",
   finish: "iris:canvas-render-finish",
 };
-const query: QueryClient = (name, ...args) =>
+const invoke: QueryClient = (name, ...args) =>
   ipcRenderer.invoke(channels.query, name, args[0]);
+
+const nextFrame = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+
+function isWaiting(image: HTMLImageElement) {
+  const box = image.getBoundingClientRect();
+  const onScreen =
+    box.right > 0 &&
+    box.bottom > 0 &&
+    box.left < window.innerWidth &&
+    box.top < window.innerHeight;
+  const covered = image.naturalWidth > 0 && image.dataset.loaded === "false";
+  return onScreen && (!image.complete || covered);
+}
+
+/** A decoded picture stays under its placeholder until the page repaints, and the board captures without waiting for that. */
+async function picturesShown() {
+  while ([...document.images].some(isWaiting)) await nextFrame();
+  await Promise.all(
+    [...document.images].flatMap((image) =>
+      image.complete ? [image.decode().catch(() => undefined)] : [],
+    ),
+  );
+  await nextFrame();
+  await nextFrame();
+}
+
+const query: QueryClient = async (name, ...args) => {
+  if (name === "canvases.capture") await picturesShown();
+  return invoke(name, ...args);
+};
 contextBridge.exposeInMainWorld("pond", {
   query,
   libraryId(): string {
