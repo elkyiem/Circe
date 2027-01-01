@@ -483,10 +483,18 @@ exports.upstream212Cases = [
     id: "ui.pond-2-12-5-1-tour",
     queries: ["settings.getPrefs", "settings.setPrefs"],
     async verify(controls) {
-      const { query, run, waitFor, mode, snapshot } = controls;
+      const { query, run, waitFor, mode, snapshot, exercised } = controls;
       const { navigate } = createNavigation(controls);
       const before = (await query("settings.getPrefs")).system.language;
       const body = "document.body.innerText";
+      // The new language can reload the page before the browser has the host's answer, so none is awaited.
+      const setLanguage = async (language) => {
+        await waitFor("Boolean(window.pond)");
+        await run(
+          `void window.pond.query('settings.setPrefs', ${JSON.stringify({ system: { language } })}).catch(() => {}); true`,
+        );
+        exercised("settings.setPrefs");
+      };
       try {
         await navigate(
           "/settings/general",
@@ -501,14 +509,14 @@ exports.upstream212Cases = [
           mode !== "web",
         );
         // A new language reloads the window and reopens Settings where it was.
-        await query("settings.setPrefs", { system: { language: "ko" } });
+        await setLanguage("ko");
         await waitFor(
           `document.querySelector('[role=dialog]') && ${body}.includes('언어')`,
           30_000,
         );
         assert.equal(await run(`/\\bPond\\b/.test(${body})`), false);
         await snapshot(`${mode}-settings-korean`);
-        await query("settings.setPrefs", { system: { language: before } });
+        await setLanguage(before);
         await waitFor(
           `document.querySelector('[role=dialog]') && ${body}.includes('Language')`,
           30_000,
@@ -516,7 +524,7 @@ exports.upstream212Cases = [
         await navigate("/", LIBRARY_READY);
         return { settingsDialog: true, syncHostOnly: true, korean: true };
       } finally {
-        await query("settings.setPrefs", { system: { language: before } });
+        await setLanguage(before);
       }
     },
   },

@@ -1,6 +1,15 @@
 const assert = require("node:assert/strict");
+const childProcess = require("node:child_process");
+const { syncBuiltinESMExports } = require("node:module");
 const { setTimeout: delay } = require("node:timers/promises");
-const { app, BrowserWindow, dialog, session, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  powerMonitor,
+  session,
+  shell,
+} = require("electron");
 const {
   chmodSync,
   copyFileSync,
@@ -101,6 +110,18 @@ mkdirSync(nodePath.join(sandbox, "app-data", "transfer-jobs"), {
   recursive: true,
 });
 writeFileSync(jobsFile, JSON.stringify(transferFixtures(libraryRoot)));
+// Pond stops reading photos while the Mac is hot or short of memory, which other work on it can cause.
+powerMonitor.getCurrentThermalState = () => "nominal";
+const { execFile } = childProcess;
+childProcess.execFile = Object.defineProperties(
+  (file, args, ...rest) =>
+    args?.includes?.("kern.memorystatus_vm_pressure_level")
+      ? rest.at(-1)(null, "1")
+      : execFile(file, args, ...rest),
+  // Keeps the form util.promisify uses.
+  Object.getOwnPropertyDescriptors(execFile),
+);
+syncBuiltinESMExports();
 let running = false;
 const timer = setTimeout(() => {
   console.error("UPSTREAM_PARITY_TIMEOUT");
@@ -254,31 +275,54 @@ function driver(win) {
     contents.sendInputEvent({ type: "mouseMove", x, y });
     await settle();
   };
-  /** Presses at `from`, moves to `to` in steps with the button held, and releases, like a marquee drag. */
+  /**
+   * Presses at `from`, moves to `to` in steps with the button held, and releases, like a marquee drag.
+   * Someone using the Mac meanwhile must not change the result: their pointer is kept out of the window,
+   * and a drag the app cancels because the window lost focus starts again.
+   */
   const drag = async (from, to, steps = 16) => {
-    await hover(from);
-    contents.sendInputEvent({
-      type: "mouseDown",
-      ...from,
-      button: "left",
-      clickCount: 1,
-    });
-    for (let step = 1; step <= steps; step += 1) {
-      contents.sendInputEvent({
-        type: "mouseMove",
-        x: Math.round(from.x + ((to.x - from.x) * step) / steps),
-        y: Math.round(from.y + ((to.y - from.y) * step) / steps),
-        modifiers: ["leftButtonDown"],
-      });
-      await settle();
+    let lostFocus;
+    const onBlur = () => {
+      lostFocus = true;
+    };
+    win.setIgnoreMouseEvents(true);
+    win.on("blur", onBlur);
+    try {
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        win.show();
+        win.focus();
+        contents.focus();
+        await waitFor("document.hasFocus()");
+        lostFocus = false;
+        await hover(from);
+        contents.sendInputEvent({
+          type: "mouseDown",
+          ...from,
+          button: "left",
+          clickCount: 1,
+        });
+        for (let step = 1; step <= steps; step += 1) {
+          contents.sendInputEvent({
+            type: "mouseMove",
+            x: Math.round(from.x + ((to.x - from.x) * step) / steps),
+            y: Math.round(from.y + ((to.y - from.y) * step) / steps),
+            modifiers: ["leftButtonDown"],
+          });
+          await settle();
+        }
+        contents.sendInputEvent({
+          type: "mouseUp",
+          ...to,
+          button: "left",
+          clickCount: 1,
+        });
+        await settle();
+        if (!lostFocus) return;
+      }
+    } finally {
+      win.off("blur", onBlur);
+      win.setIgnoreMouseEvents(false);
     }
-    contents.sendInputEvent({
-      type: "mouseUp",
-      ...to,
-      button: "left",
-      clickCount: 1,
-    });
-    await settle();
   };
   return {
     run,
