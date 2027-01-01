@@ -10,8 +10,14 @@ exports.verifyExtensionSetup = async ({
   query,
 }) => {
   await win.loadURL(`${origin}/sources`);
-  await waitFor("document.querySelector('[aria-label=\"New Source\"]')");
-  await click('[aria-label="New Source"]');
+  // An empty Sources page offers New Source in its introduction.
+  await waitFor(
+    `[...document.querySelectorAll('button')].some(button=>button.innerText.trim()==='New Source')`,
+  );
+  await run(
+    `[...document.querySelectorAll('button')].find(button=>button.innerText.trim()==='New Source').setAttribute('data-iris-source-test','menu')`,
+  );
+  await click('[data-iris-source-test="menu"]');
   await waitFor(
     'Array.from(document.querySelectorAll(\'[role="menuitem"]\')).some(el=>el.innerText.trim()==="New Source")',
   );

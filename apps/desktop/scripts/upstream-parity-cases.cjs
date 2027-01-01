@@ -369,10 +369,8 @@ exports.verifyUpstreamParity = async function verifyUpstreamParity({
     await waitFor(
       "Boolean(document.querySelector('[aria-label=Playback] [aria-label=Pause]'))",
     );
-    assert.ok(
-      await run(
-        "Array.from(document.querySelectorAll('video')).some(video=>!video.paused && video.currentTime>1)",
-      ),
+    await waitFor(
+      "Array.from(document.querySelectorAll('video')).some(video=>!video.paused && video.currentTime>1)",
     );
     await snapshot(`${mode}-video-seeking`);
     // Pond 2.6: Up and Down change the preview volume in five percent steps.

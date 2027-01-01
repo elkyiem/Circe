@@ -74,26 +74,6 @@ exports.verifyBrowserRelease = async function verifyBrowserRelease({
       clickCount: 1,
     });
   };
-  const nav = async (label, path) => {
-    if (
-      !(await run(
-        "document.querySelector('[data-slot=window]')?.hasAttribute('data-left-open')",
-      ))
-    )
-      await click('[aria-label="Toggle Sidebar"]');
-    await waitFor(
-      `Array.from(document.querySelectorAll('button, [role="button"], a')).some(node => node.getBoundingClientRect().width > 0 && node.textContent.trim() === ${JSON.stringify(label)})`,
-    );
-    await run(`(() => {
-      document.querySelectorAll('[data-release-control]').forEach(node => node.removeAttribute('data-release-control'));
-      const controls = Array.from(document.querySelectorAll('button, [role="button"], a')).filter(node => node.getBoundingClientRect().width > 0);
-      const button = controls.find(node => node.textContent.trim() === ${JSON.stringify(label)} || Array.from(node.querySelectorAll('span')).some(span => span.textContent.trim() === ${JSON.stringify(label)}));
-      if (!button) throw new Error('Missing Settings navigation: ' + ${JSON.stringify(label)} + ' in ' + JSON.stringify(controls.map(node => node.textContent.trim())));
-      button.setAttribute('data-release-control', 'target');
-    })()`);
-    await click('[data-release-control="target"]');
-    await waitFor(`location.pathname === ${JSON.stringify(path)}`);
-  };
   try {
     assert.equal(await run("navigator.platform"), platform);
     assert.equal(
@@ -193,21 +173,6 @@ exports.verifyBrowserRelease = async function verifyBrowserRelease({
     );
     results.checks.deviceSoundPersistence = true;
 
-    await nav("Preferences", "/settings/general");
-    await nav("Appearance", "/settings/appearance");
-    await nav("Storage", "/settings/storage");
-    const index = await run("history.state.__TSR_index");
-    await sideButton("back", 8);
-    await waitFor("location.pathname === '/settings/appearance'");
-    await pause(350);
-    assert.equal(await run("location.pathname"), "/settings/appearance");
-    assert.equal(await run("history.state.__TSR_index"), index - 1);
-    await sideButton("forward", 16);
-    await waitFor("location.pathname === '/settings/storage'");
-    await pause(350);
-    assert.equal(await run("history.state.__TSR_index"), index);
-    results.checks.sideButtons = { oneStepBack: true, oneStepForward: true };
-    await snapshot(`release-${platform}-side-buttons`);
     results.checks.nativeEventAdapters = await run(`(() => {
       const swipe = window.pond.onNavigationSwipe(() => {});
       const fullscreen = window.pond.onFullScreenChange(() => {});
@@ -245,20 +210,11 @@ exports.verifyBrowserRelease = async function verifyBrowserRelease({
     );
     // An explicit library URL bypasses the saved "continue last page" startup choice.
     await win.loadURL(`${origin}/?q=`);
-    if (
-      await run(
-        "Array.from(document.querySelectorAll('button')).some(node => node.textContent.trim() === 'Exit settings')",
-      )
-    ) {
-      await run(
-        "Array.from(document.querySelectorAll('button')).find(node => node.textContent.trim() === 'Exit settings').setAttribute('data-release-exit', 'true')",
-      );
-      await click('[data-release-exit="true"]');
-    }
     await waitFor("document.querySelector('[data-library-search]')");
     await click("[data-library-search]");
     win.webContents.selectAll();
-    await win.webContents.insertText("imported:files");
+    // The trailing space turns the typed filter into a chip.
+    await win.webContents.insertText("imported:files ");
     const filtered = await query("saves.query", {
       deletedOnly: false,
       limit: 1000,
@@ -280,6 +236,24 @@ exports.verifyBrowserRelease = async function verifyBrowserRelease({
       reload: true,
       searchFilter: true,
     };
+    const card = `[data-save-id="${importedId}"] [role="option"]`;
+    await waitFor(`document.querySelector(${JSON.stringify(card)})`);
+    const index = await run("history.state.__TSR_index");
+    await click(card);
+    await click(card, 2);
+    const viewing = `new URLSearchParams(location.search).get('save') === ${JSON.stringify(importedId)}`;
+    await waitFor(viewing);
+    assert.equal(await run("history.state.__TSR_index"), index + 1);
+    await sideButton("back", 8);
+    await waitFor("!new URLSearchParams(location.search).has('save')");
+    await pause(350);
+    assert.equal(await run("history.state.__TSR_index"), index);
+    await sideButton("forward", 16);
+    await waitFor(viewing);
+    await pause(350);
+    assert.equal(await run("history.state.__TSR_index"), index + 1);
+    results.checks.sideButtons = { oneStepBack: true, oneStepForward: true };
+    await snapshot(`release-${platform}-side-buttons`);
   } finally {
     if (importedId)
       await query("saves.bulkEdit", {

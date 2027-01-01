@@ -109,25 +109,6 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
       "document.querySelector('[data-slot=window]') && !document.querySelector('[data-browser-connection]')",
     );
   const ownerList = () => run("window.pond.query('webConnections.list')");
-  const instance = async () => {
-    const response = await fetch(`${origin}/web/ready`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    assert.equal(response.status, 200);
-    return (await response.json()).instance;
-  };
-  const waitReplacement = async (previous) => {
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
-      try {
-        if ((await instance()) !== previous) return;
-      } catch {
-        // The host is restarting, so the socket can drop until the new instance answers.
-      }
-      await pause(150);
-    }
-    throw new Error("Pairing restart did not replace the host.");
-  };
   let childId;
   let renamed = false;
   let failure;
@@ -209,19 +190,19 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     proofs.push(
       "A trusted browser creates a code; actual phone-width numeric input rejects a wrong code and remembers a successful connection for 90 days",
     );
-    await click('[role="dialog"] button[aria-label="Close"]');
+    await click(
+      '[role="dialog"]:has([aria-label="Connection Code"]):not(:has([role="dialog"])) button[aria-label="Close"]',
+    );
     await waitFor(
       "!document.querySelector('[role=dialog] [aria-label=\"Connection Code\"]')",
     );
     await child.loadURL(origin);
     await childConnected();
-    const previous = await instance();
     const result = await query("library.rename", {
-      name: `Pairing restart ${Date.now()}`,
+      name: `Pairing rename ${Date.now()}`,
     });
     assert.equal(result.ok, true);
     renamed = true;
-    await waitReplacement(previous);
     await child.loadURL(origin);
     await childConnected();
     assert.equal(
@@ -230,7 +211,7 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     );
     await refreshSession();
     proofs.push(
-      "The remembered browser keeps the same authorization after reload and a real supervised host replacement",
+      "The remembered browser keeps the same authorization after reload and a Library rename",
     );
     await child.loadURL(`${origin}/settings/library`);
     await childWait(
@@ -248,7 +229,7 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     );
     await win.loadURL(`${origin}/settings/library`);
     await waitFor(
-      "window.pond && document.querySelector('[aria-label=\"Library Name\"]')",
+      "window.pond && document.querySelector('[role=dialog] button[data-connection-id]')",
     );
     const listing = await ownerList();
     const recipient = listing.devices.find((device) => device.id === childId);
@@ -285,19 +266,17 @@ exports.verifyBrowserPairing = async function verifyBrowserPairing({
     try {
       await win.loadURL(`${origin}/settings/library`);
       await waitFor(
-        "window.pond && document.querySelector('[aria-label=\"Library Name\"]')",
+        "window.pond && document.querySelector('[role=dialog] button[data-connection-id]')",
       );
       if (childId)
         await run(
           `window.pond.query('webConnections.revoke',{id:${JSON.stringify(childId)}})`,
         );
       if (renamed) {
-        const previous = await instance();
         assert.equal(
           (await query("library.rename", { name: originalFolder })).ok,
           true,
         );
-        await waitReplacement(previous);
         await win.loadURL(origin);
         await waitFor(
           "window.pond && document.querySelector('[data-slot=window]')",

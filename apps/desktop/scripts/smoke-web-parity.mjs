@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import JSZip from "jszip";
@@ -83,23 +82,20 @@ const content = {
   items: canvas.items,
   connectors: canvas.connectors,
 };
-const expectedContent = createHash("sha256")
-  .update(JSON.stringify(content))
-  .digest("hex");
-const moved = {
-  ...content,
-  viewport: { ...content.viewport, x: content.viewport.x + 10 },
-};
 await host.query("canvases.update", {
   id: canvas.id,
-  content: moved,
-  expectedContent,
+  content: { ...content, grid: false },
+  expectedContent: canvas.contentVersion,
 });
 assert.equal(
   (
     await host.request("query", {
       name: "canvases.update",
-      params: { id: canvas.id, content, expectedContent },
+      params: {
+        id: canvas.id,
+        content,
+        expectedContent: canvas.contentVersion,
+      },
     })
   ).status,
   409,

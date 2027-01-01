@@ -332,7 +332,8 @@ export async function setSaveDeleted(
 export async function removeSave(id: string): Promise<void> {
   const path = saveDir(id);
   if (existsSync(path)) {
-    await rm(path, { recursive: true, force: true });
+    /** A cover still being drawn can add a file while the folder empties. */
+    await rm(path, { recursive: true, force: true, maxRetries: 5 });
   }
   const trashPath = join(resolvePaths().trashDir, `${id}.info`);
   if (existsSync(trashPath)) {
