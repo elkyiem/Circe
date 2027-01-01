@@ -48,6 +48,11 @@
 :global(html[data-runtime="browser"]) :global([data-slot="window"]) {
   --window-chrome-start: 8px;
 }
+/* The drawer slide already moved the panes, so their columns take the new widths at once. */
+:global([data-slot="window"][data-drawer-slide])
+  > :global([data-slot="panes"]) {
+  transition: none;
+}
 :global(body) {
   display: flex;
   flex-direction: column;

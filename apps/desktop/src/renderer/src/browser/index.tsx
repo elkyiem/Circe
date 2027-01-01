@@ -136,8 +136,11 @@ function BrowserConnection() {
       localStorage.setItem("pond.details", "0");
     }
     void installBrowserAdapter(session.libraryId)
-      .then(() => import("../main"))
-      .then(() => setReady(true))
+      .then(() => Promise.all([import("../main"), import("./drawer-slide")]))
+      .then(([, { slideDrawersAtClick }]) => {
+        slideDrawersAtClick();
+        setReady(true);
+      })
       .catch((cause: unknown) => {
         log.error("Circé browser startup failed", cause);
         setError(
