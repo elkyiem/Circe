@@ -2,7 +2,15 @@
 const LIMIT = 512;
 const thumbnails = new Map<string, string>();
 
-export function rememberCardThumbnail(original: string, shown: string): void {
+/** A card shows `photo.jpg_thumbnail.webp` while the viewer asks for `photo.jpg`, each with its own version. */
+function withoutVersion(url: string): string {
+  return url.replace(/\?.*$/, "");
+}
+
+export function rememberCardThumbnail(url: string, shown: string): void {
+  const file = withoutVersion(url);
+  const source = file.replace(/_thumbnail\.(?:webp|png)$/, "");
+  const original = source === file ? url : source;
   thumbnails.delete(original);
   thumbnails.set(original, shown);
   if (thumbnails.size <= LIMIT) return;
@@ -11,5 +19,7 @@ export function rememberCardThumbnail(original: string, shown: string): void {
 }
 
 export function cardThumbnailFor(original: string): string | null {
-  return thumbnails.get(original) ?? null;
+  return (
+    thumbnails.get(original) ?? thumbnails.get(withoutVersion(original)) ?? null
+  );
 }
