@@ -9,6 +9,11 @@ import {
   BrowserConnectionForm,
   BrowserConnectionHeader,
 } from "./connection-form";
+import {
+  firstOutlineShown,
+  forgetFirstOutline,
+  rememberFirstOutline,
+} from "./first-outline";
 import { BrowserFixtureControls } from "./fixture-controls";
 import { registerBrowserPwa } from "./pwa";
 import { connectBrowser, readBrowserSession } from "./session";
@@ -115,7 +120,10 @@ function BrowserConnection() {
       .then((current) => {
         if (!active) return;
         if (current) setSession(current);
-        else setStatus("Connect to your private library");
+        else {
+          forgetFirstOutline();
+          setStatus("Connect to your private library");
+        }
         setCheckingSession(false);
       })
       .catch(() => {
@@ -140,6 +148,7 @@ function BrowserConnection() {
       .then(() => Promise.all([import("../main"), import("./drawer-slide")]))
       .then(([, { slideDrawersAtClick }]) => {
         slideDrawersAtClick();
+        rememberFirstOutline();
         setReady(true);
       })
       .catch((cause: unknown) => {
@@ -151,6 +160,9 @@ function BrowserConnection() {
         );
       });
   }, [session]);
+  /** The outline already says the page is loading. */
+  if (firstOutlineShown && !error && !ready && (checkingSession || session))
+    return null;
   if (checkingSession && !session)
     return (
       <section
