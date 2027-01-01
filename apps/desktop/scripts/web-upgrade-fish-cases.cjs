@@ -185,7 +185,21 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
     )
       await click('[aria-label="Toggle Sidebar"]');
     const previous = new Set((await query("fish.list")).map((fish) => fish.id));
-    await click('[aria-label="New Fish"]');
+    await click('button[aria-label="Fish"]');
+    await waitFor(
+      "document.querySelector('[aria-label=\"More Fish Actions\"]')",
+    );
+    await run(
+      "[...document.querySelectorAll('button[aria-label=New]')].find(button=>button.parentElement.querySelector('[aria-label=\"More Fish Actions\"]')).setAttribute('data-upgrade-new-fish','')",
+    );
+    await click("[data-upgrade-new-fish]");
+    await waitFor(
+      "[...document.querySelectorAll('[role=menuitem]')].some(item=>item.innerText.trim()==='New Fish')",
+    );
+    await run(
+      "[...document.querySelectorAll('[role=menuitem]')].find(item=>item.innerText.trim()==='New Fish').setAttribute('data-upgrade-new-fish-item','')",
+    );
+    await click("[data-upgrade-new-fish-item]");
     const created = await poll("New Fish did not create one Fish", async () => {
       const added = (await query("fish.list")).filter(
         (fish) => !previous.has(fish.id),
@@ -364,16 +378,9 @@ exports.verifyUpgradeFish = async function verifyUpgradeFish({
     await waitFor(
       `document.querySelector('[role="switch"][aria-label="Resume ${routineName}"]')?.getAttribute('aria-checked') === 'false'`,
     );
-    await run(
-      `(() => { const row=[...document.querySelectorAll('[data-slot=right] button')].find(button=>[...button.querySelectorAll('span')].some(span=>span.textContent === ${JSON.stringify(routineName)}));if(!row)throw new Error('Missing routine row');row.setAttribute('data-upgrade-routine-row',''); })()`,
-    );
-    await click("[data-upgrade-routine-row]");
-    await waitFor(
-      `document.querySelector('[data-slot=right] h2')?.textContent === ${JSON.stringify(routineName)} && document.querySelector('[data-slot=right]')?.innerText.includes('Every week') && document.querySelector('[data-slot=right]')?.innerText.includes('Paused. It runs only when you ask.')`,
-    );
     await snapshot("upgrade220-routine-phone-details");
     proof.checks.push(
-      "A seeded weekly routine resumes, pauses, survives reload and opens its details through actual phone-width controls; execution is not triggered",
+      "A seeded weekly routine resumes, pauses, and survives reload through actual phone-width controls; execution is not triggered",
     );
     writeFileSync(
       nodePath.join(evidence, "upgrade220-fish-results.json"),

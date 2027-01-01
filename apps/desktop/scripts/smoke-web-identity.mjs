@@ -32,9 +32,14 @@ const pick = (paths) =>
   host.call("files", { name: "library.identity.pickIcon", params: { paths } });
 const chosen = await pick([await upload(bytes, "library-logo-fixture.png")]);
 assert.equal(chosen.ok, true);
-assert.ok(chosen.icon.startsWith("data:image/png;base64,"));
+assert.equal(chosen.image.width, 320);
+assert.equal(chosen.image.height, 180);
+const { icon: logo } = await host.query("library.identity.cropIcon", {
+  src: chosen.image.src,
+  crop: { x: 70, y: 0, size: 180 },
+});
 const decoded = await sharp(
-  Buffer.from(chosen.icon.split(",")[1], "base64"),
+  Buffer.from(logo.split(",")[1], "base64"),
 ).metadata();
 assert.equal(decoded.width, 256);
 assert.equal(decoded.height, 256);
@@ -67,14 +72,14 @@ assert.equal(
 );
 try {
   assert.equal(
-    (await host.query("library.identity.update", { icon: chosen.icon })).ok,
+    (await host.query("library.identity.update", { icon: logo })).ok,
     true,
   );
-  assert.equal((await host.query("library.info")).icon, chosen.icon);
+  assert.equal((await host.query("library.info")).icon, logo);
   const metadata = JSON.parse(
     await readFile(join(initial.path, "metadata.json"), "utf8"),
   );
-  assert.equal(metadata.icon, chosen.icon);
+  assert.equal(metadata.icon, logo);
   assert.equal(metadata.name ?? initial.name, initial.name);
   assert.equal(metadata.id, host.libraryId);
   assert.equal(
@@ -84,7 +89,7 @@ try {
   assert.equal((await host.query("library.info")).icon, null);
 } finally {
   const current = await host.query("library.info");
-  if (current.icon === chosen.icon || current.icon === null)
+  if (current.icon === logo || current.icon === null)
     await host.query("library.identity.update", {
       icon: initial.icon,
       mark: initial.mark,

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -19,9 +18,6 @@ const content = {
   items: canvas.items,
   connectors: canvas.connectors,
 };
-const expectedContent = createHash("sha256")
-  .update(JSON.stringify(content))
-  .digest("hex");
 const note = {
   id: "iris-note",
   kind: "note",
@@ -45,7 +41,7 @@ const figure = {
 };
 await host.query("canvases.update", {
   id: canvas.id,
-  expectedContent,
+  expectedContent: canvas.contentVersion,
   content: {
     ...content,
     items: [...content.items, note, figure],
