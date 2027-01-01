@@ -1,7 +1,17 @@
 import { isHTMLElement } from "@pond/ui/dom";
+import { messages } from "@shared/i18n";
+
+const t = messages("library");
 
 const KEY = "circe:first-outline";
-const MOST_BLOCKS = 160;
+const MOST_BOXES = 160;
+/** How long the outline may wait for the app, then for the app's first cards. */
+const APP_LIMIT_MS = 10_000;
+const CARDS_LIMIT_MS = 3000;
+/** A page that is neither loading nor showing cards has none to wait for. */
+const NO_CARDS_MS = 100;
+
+type Box = [x: number, y: number, width: number, height: number];
 
 /** Read by the script in browser.html, which runs before any module. */
 interface FirstOutline {
@@ -19,26 +29,42 @@ interface FirstOutline {
   ];
   sidebar: number;
   details: number;
-  blocks: Array<[x: number, y: number, width: number, height: number]>;
+  cards: Array<Box>;
+  labels: Array<Box>;
 }
 
-function visibleBlocks(): FirstOutline["blocks"] {
-  const blocks: FirstOutline["blocks"] = [];
-  const add = ({ left, top, width, height }: DOMRect) => {
-    const inside =
-      top >= 0 && top < innerHeight && left >= 0 && left < innerWidth;
-    if (inside && width > 4 && height > 4 && blocks.length < MOST_BLOCKS)
-      blocks.push([
-        Math.round(left),
-        Math.round(top),
-        Math.round(width),
-        Math.round(height),
-      ]);
-  };
+/** Adds the part of an element that shows inside `area`. */
+function add(boxes: Array<Box>, element: DOMRect, area: DOMRect): void {
+  const left = Math.max(element.left, area.left);
+  const top = Math.max(element.top, area.top);
+  const width = Math.min(element.right, area.right) - left;
+  const height = Math.min(element.bottom, area.bottom) - top;
+  if (width > 4 && height > 4 && boxes.length < MOST_BOXES)
+    boxes.push([
+      Math.round(left),
+      Math.round(top),
+      Math.round(width),
+      Math.round(height),
+    ]);
+}
+
+function visibleCards(): Array<Box> {
+  const boxes: Array<Box> = [];
+  const area = document
+    .querySelector("[data-library-grid-viewport]")
+    ?.getBoundingClientRect();
+  if (!area) return boxes;
   for (const card of document.querySelectorAll(
     "[data-library-card] [data-card-thumb]",
   ))
-    if (!card.closest("[data-suppressed]")) add(card.getBoundingClientRect());
+    if (!card.closest("[data-suppressed]"))
+      add(boxes, card.getBoundingClientRect(), area);
+  return boxes;
+}
+
+function visibleLabels(): Array<Box> {
+  const boxes: Array<Box> = [];
+  const page = new DOMRect(0, 0, innerWidth, innerHeight);
   for (const side of document.querySelectorAll(
     '[data-slot="rail"], [data-slot="left"][data-open]',
   )) {
@@ -46,12 +72,12 @@ function visibleBlocks(): FirstOutline["blocks"] {
     const range = document.createRange();
     while (text.nextNode()) {
       range.selectNodeContents(text.currentNode);
-      add(range.getBoundingClientRect());
+      add(boxes, range.getBoundingClientRect(), page);
     }
     for (const icon of side.querySelectorAll("svg, img"))
-      add(icon.getBoundingClientRect());
+      add(boxes, icon.getBoundingClientRect(), page);
   }
-  return blocks;
+  return boxes;
 }
 
 const slot = (name: string) => document.querySelector(`[data-slot="${name}"]`);
@@ -85,7 +111,8 @@ function measure(): FirstOutline | null {
     ],
     sidebar: middle.left - box.left,
     details: box.right - middle.right,
-    blocks: visibleBlocks(),
+    cards: visibleCards(),
+    labels: visibleLabels(),
   };
 }
 
@@ -106,6 +133,51 @@ export function forgetFirstOutline(): void {
   localStorage.removeItem(KEY);
 }
 
+const outline = document.getElementById("first-outline");
+
 /** Whether browser.html drew the outline this page is loading behind. */
-export const firstOutlineShown =
-  document.getElementById("boot")?.hidden === false;
+export const firstOutlineShown = outline?.hidden === false;
+
+export function removeFirstOutline(): void {
+  outline?.remove();
+}
+
+/** Calls `onEnd` once the page has its first cards, or something else to show. Returns a function that stops waiting. */
+export function followFirstOutline(onEnd: () => void): () => void {
+  const root = document.getElementById("root");
+  if (!outline || !root) return () => {};
+  let limit = window.setTimeout(onEnd, APP_LIMIT_MS);
+  let noCards: number | undefined;
+  const check = () => {
+    if (!root.hasChildNodes()) return;
+    if (outline.dataset.cardsOnly === undefined) {
+      outline.dataset.cardsOnly = "";
+      window.clearTimeout(limit);
+      limit = window.setTimeout(onEnd, CARDS_LIMIT_MS);
+    }
+    const title = root.querySelector("[data-library-grid] h2")?.textContent;
+    const loading = title === t("emptyLoadingTitle");
+    if (
+      (title && !loading) ||
+      document.querySelector(
+        '[data-library-card], [role="alert"], [role="dialog"], [role="alertdialog"]',
+      )
+    ) {
+      onEnd();
+    } else if (loading) {
+      window.clearTimeout(noCards);
+      noCards = undefined;
+    } else {
+      noCards ??= window.setTimeout(onEnd, NO_CARDS_MS);
+    }
+  };
+  const changes = new MutationObserver(check);
+  changes.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("resize", onEnd);
+  return () => {
+    changes.disconnect();
+    window.removeEventListener("resize", onEnd);
+    window.clearTimeout(limit);
+    window.clearTimeout(noCards);
+  };
+}

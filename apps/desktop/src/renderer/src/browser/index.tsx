@@ -2,7 +2,7 @@ import { Button } from "@pond/ui";
 import type { WebSessionSchema } from "@shared/web-contracts";
 import log from "electron-log/renderer";
 import { MotionConfig } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { installBrowserAdapter } from "./adapter";
 import {
@@ -11,8 +11,10 @@ import {
 } from "./connection-form";
 import {
   firstOutlineShown,
+  followFirstOutline,
   forgetFirstOutline,
   rememberFirstOutline,
+  removeFirstOutline,
 } from "./first-outline";
 import { BrowserFixtureControls } from "./fixture-controls";
 import { registerBrowserPwa } from "./pwa";
@@ -104,12 +106,22 @@ function BrowserConnection() {
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [outlined, setOutlined] = useState(firstOutlineShown);
   const connecting = useRef(false);
+  const fail = (message: string) => {
+    setError(message);
+    setOutlined(false);
+  };
+  useLayoutEffect(() => {
+    if (outlined) return followFirstOutline(() => setOutlined(false));
+    removeFirstOutline();
+    return undefined;
+  }, [outlined]);
   useEffect(() => {
     void registerBrowserPwa();
     let active = true;
     const onError = (event: Event) => {
-      if ("detail" in event) setError(String(event.detail));
+      if ("detail" in event) fail(String(event.detail));
     };
     const onConnection = (event: Event) => {
       if ("detail" in event) setStatus(String(event.detail));
@@ -122,13 +134,14 @@ function BrowserConnection() {
         if (current) setSession(current);
         else {
           forgetFirstOutline();
+          setOutlined(false);
           setStatus("Connect to your private library");
         }
         setCheckingSession(false);
       })
       .catch(() => {
         if (active)
-          setError(
+          fail(
             "Your Mac is unavailable. Check that Circé and Tailscale are running, then reload.",
           );
       });
@@ -153,7 +166,7 @@ function BrowserConnection() {
       })
       .catch((cause: unknown) => {
         log.error("Circé browser startup failed", cause);
-        setError(
+        fail(
           cause instanceof Error
             ? cause.message
             : "The application could not start. Reload to retry.",
@@ -161,8 +174,7 @@ function BrowserConnection() {
       });
   }, [session]);
   /** The outline already says the page is loading. */
-  if (firstOutlineShown && !error && !ready && (checkingSession || session))
-    return null;
+  if (outlined && !ready) return null;
   if (checkingSession && !session)
     return (
       <section

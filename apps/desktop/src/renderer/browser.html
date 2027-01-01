@@ -60,33 +60,44 @@
 				height: 100%;
 				isolation: isolate;
 			}
-			/* The outline of the last visit, behind the app. Pond's BootScreen removes it once the app is ready. */
-			#boot {
+			/* The outline of the last visit, behind the app. Once the app shows, only the card boxes stay, in front of it. */
+			#first-outline {
 				position: fixed;
 				inset: 0;
 				overflow: hidden;
+				pointer-events: none;
 				zoom: calc(1 / var(--browser-interface-zoom, 1));
 			}
-			#boot[hidden] {
+			#first-outline[hidden] {
 				display: none;
 			}
-			#boot div {
+			#first-outline div {
 				position: absolute;
 				box-sizing: border-box;
 			}
-			#boot .block {
+			#first-outline :is(.card, .label) {
 				border-radius: 6px;
+			}
+			#first-outline[data-cards-only] {
+				z-index: 1;
+				background: none !important;
+			}
+			#first-outline[data-cards-only] > :not(.card) {
+				display: none;
+			}
+			#first-outline[data-cards-only] ~ #root [data-library-grid] [role="status"] {
+				visibility: hidden;
 			}
 		</style>
 	</head>
 	<body>
-		<div id="boot" aria-hidden="true" hidden></div>
+		<div id="first-outline" aria-hidden="true" hidden></div>
 		<script>
 			(() => {
 				try {
 					const outline = JSON.parse(localStorage.getItem("circe:first-outline"));
 					if (!outline) return;
-					const host = document.getElementById("boot");
+					const host = document.getElementById("first-outline");
 					const [page, pane, border, block] = outline.colors;
 					const [top, right, bottom, left, radius] = outline.panes;
 					const draw = (parent, style, name = "") => {
@@ -113,10 +124,11 @@
 						outline.view[0] === innerWidth &&
 						outline.view[1] === innerHeight
 					)
-						for (const [x, y, width, height] of outline.blocks)
-							draw(host, {
-								left: px(x), top: px(y), width: px(width), height: px(height), background: block,
-							}, "block");
+						for (const name of ["card", "label"])
+							for (const [x, y, width, height] of outline[name + "s"])
+								draw(host, {
+									left: px(x), top: px(y), width: px(width), height: px(height), background: block,
+								}, name);
 					host.hidden = false;
 				} catch {
 					/* Without a readable outline the page starts as it did before. */
