@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -19,9 +18,6 @@ const content = {
   items: canvas.items,
   connectors: canvas.connectors,
 };
-const expectedContent = createHash("sha256")
-  .update(JSON.stringify(content))
-  .digest("hex");
 const note = {
   id: "iris-note",
   kind: "note",
@@ -45,7 +41,7 @@ const figure = {
 };
 await host.query("canvases.update", {
   id: canvas.id,
-  expectedContent,
+  expectedContent: canvas.contentVersion,
   content: {
     ...content,
     items: [...content.items, note, figure],
@@ -105,6 +101,39 @@ for (const format of ["png", "pdf"]) {
       right.channels[2].mean > right.channels[0].mean,
       "The blue figure on the second tile must be captured.",
     );
+    const middle = (start, size) =>
+      (Math.min(...stored.items.map((item) => item[start])) +
+        Math.max(...stored.items.map((item) => item[start] + item[size]))) /
+      2;
+    const save = stored.items.find((item) => item.kind === "save");
+    // Points in the fixture picture: its background, then its circle.
+    for (const [across, expected] of [
+      [0.15, [184, 201, 177]],
+      [0.5, [247, 238, 224]],
+    ]) {
+      const point = await sharp(bytes)
+        .extract({
+          left: Math.round(
+            metadata.width / 2 +
+              (save.x + save.width * across - middle("x", "width")) * scale,
+          ),
+          top: Math.round(
+            metadata.height / 2 +
+              (save.y + save.height * 0.35 - middle("y", "height")) * scale,
+          ),
+          width: 1,
+          height: 1,
+        })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      assert.ok(
+        expected.every(
+          (value, channel) => Math.abs(value - point[channel]) < 5,
+        ),
+        `The exported picture must keep its colours: ${[...point]} instead of ${expected}.`,
+      );
+    }
   } else assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
   assert.equal((await fetch(`${host.origin}${artifact.download}`)).status, 401);
   assert.deepEqual(
