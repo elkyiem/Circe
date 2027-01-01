@@ -1,6 +1,15 @@
 const assert = require("node:assert/strict");
+const childProcess = require("node:child_process");
+const { syncBuiltinESMExports } = require("node:module");
 const { setTimeout: delay } = require("node:timers/promises");
-const { app, BrowserWindow, dialog, session, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  powerMonitor,
+  session,
+  shell,
+} = require("electron");
 const {
   chmodSync,
   copyFileSync,
@@ -101,6 +110,18 @@ mkdirSync(nodePath.join(sandbox, "app-data", "transfer-jobs"), {
   recursive: true,
 });
 writeFileSync(jobsFile, JSON.stringify(transferFixtures(libraryRoot)));
+// Pond stops reading photos while the Mac is hot or short of memory, which other work on it can cause.
+powerMonitor.getCurrentThermalState = () => "nominal";
+const { execFile } = childProcess;
+childProcess.execFile = Object.defineProperties(
+  (file, args, ...rest) =>
+    args?.includes?.("kern.memorystatus_vm_pressure_level")
+      ? rest.at(-1)(null, "1")
+      : execFile(file, args, ...rest),
+  // Keeps the form util.promisify uses.
+  Object.getOwnPropertyDescriptors(execFile),
+);
+syncBuiltinESMExports();
 let running = false;
 const timer = setTimeout(() => {
   console.error("UPSTREAM_PARITY_TIMEOUT");
