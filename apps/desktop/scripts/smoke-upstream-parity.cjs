@@ -275,31 +275,54 @@ function driver(win) {
     contents.sendInputEvent({ type: "mouseMove", x, y });
     await settle();
   };
-  /** Presses at `from`, moves to `to` in steps with the button held, and releases, like a marquee drag. */
+  /**
+   * Presses at `from`, moves to `to` in steps with the button held, and releases, like a marquee drag.
+   * Someone using the Mac meanwhile must not change the result: their pointer is kept out of the window,
+   * and a drag the app cancels because the window lost focus starts again.
+   */
   const drag = async (from, to, steps = 16) => {
-    await hover(from);
-    contents.sendInputEvent({
-      type: "mouseDown",
-      ...from,
-      button: "left",
-      clickCount: 1,
-    });
-    for (let step = 1; step <= steps; step += 1) {
-      contents.sendInputEvent({
-        type: "mouseMove",
-        x: Math.round(from.x + ((to.x - from.x) * step) / steps),
-        y: Math.round(from.y + ((to.y - from.y) * step) / steps),
-        modifiers: ["leftButtonDown"],
-      });
-      await settle();
+    let lostFocus;
+    const onBlur = () => {
+      lostFocus = true;
+    };
+    win.setIgnoreMouseEvents(true);
+    win.on("blur", onBlur);
+    try {
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        win.show();
+        win.focus();
+        contents.focus();
+        await waitFor("document.hasFocus()");
+        lostFocus = false;
+        await hover(from);
+        contents.sendInputEvent({
+          type: "mouseDown",
+          ...from,
+          button: "left",
+          clickCount: 1,
+        });
+        for (let step = 1; step <= steps; step += 1) {
+          contents.sendInputEvent({
+            type: "mouseMove",
+            x: Math.round(from.x + ((to.x - from.x) * step) / steps),
+            y: Math.round(from.y + ((to.y - from.y) * step) / steps),
+            modifiers: ["leftButtonDown"],
+          });
+          await settle();
+        }
+        contents.sendInputEvent({
+          type: "mouseUp",
+          ...to,
+          button: "left",
+          clickCount: 1,
+        });
+        await settle();
+        if (!lostFocus) return;
+      }
+    } finally {
+      win.off("blur", onBlur);
+      win.setIgnoreMouseEvents(false);
     }
-    contents.sendInputEvent({
-      type: "mouseUp",
-      ...to,
-      button: "left",
-      clickCount: 1,
-    });
-    await settle();
   };
   return {
     run,
