@@ -152,6 +152,11 @@
   position: static;
 }
 
+/* An open Save covers the Library. Skipping what it covers saves restyling every card on each opening. */
+:global(html[data-runtime="browser"]) :global([data-suppressed]) {
+  content-visibility: hidden;
+}
+
 /* Viewport units stay unscaled when CSS zoom enlarges a fixed dialog. */
 :global(html[data-runtime="browser"]) :global([role="dialog"]),
 :global(html[data-runtime="browser"]) :global([role="alertdialog"]) {
