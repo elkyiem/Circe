@@ -55,7 +55,7 @@ import styles from "./styles.module.css";
 export type PackedItem = CardLayoutItem;
 
 const END_THRESHOLD_ITEMS = 8;
-const BAND_OVERSCAN = 3;
+const BAND_OVERSCAN = 1;
 const RUNWAY_BANDS = 6;
 const estimateBandSize = () => PACKED_GRID_BAND_PX;
 const virtualBandKey = (index: number) => `packed-grid-band-${index}`;
