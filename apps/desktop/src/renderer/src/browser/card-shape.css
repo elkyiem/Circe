@@ -1,0 +1,34 @@
+/*
+ * A still loading shape in place of the blurred picture on Library cards, in Skullet's colors.
+ * The blur is drawn in the canvas's content box, so padding it away leaves only the background, at the card's own size
+ * and corners. Moving the drawing aside with object-position instead tripled the slow frames while scrolling.
+ * A sensitive Save keeps its blur, which hides the picture there.
+ */
+html[data-runtime="browser"]
+  [data-library-card]
+  [data-card-thumb]:not([data-sensitive])
+  canvas[width="16"][aria-hidden] {
+  padding-inline-start: 100%;
+  background-color: rgb(0 0 0 / 0.07);
+}
+
+html[data-runtime="browser"][data-theme="dark"]
+  [data-library-card]
+  [data-card-thumb]:not([data-sensitive])
+  canvas[width="16"][aria-hidden] {
+  background-color: rgb(255 255 255 / 0.08);
+}
+
+/* A picture that arrives almost at once never shows a shape first. */
+html[data-runtime="browser"]
+  [data-library-card]
+  [data-card-thumb]:not([data-sensitive])
+  canvas[width="16"][aria-hidden]:not([data-covered]) {
+  animation: card-shape-wait 150ms step-end;
+}
+
+@keyframes card-shape-wait {
+  from {
+    visibility: hidden;
+  }
+}

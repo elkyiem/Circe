@@ -14,6 +14,7 @@ import { registerBrowserPwa } from "./pwa";
 import { connectBrowser, readBrowserSession } from "./session";
 import "../styles.css";
 import "../app/boot-shell";
+import "./card-shape.css";
 import styles from "./styles.module.css";
 
 /**
