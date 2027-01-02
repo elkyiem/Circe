@@ -23,6 +23,7 @@ import { connectBrowser, readBrowserSession } from "./session";
 import "../styles.css";
 import "../app/boot-shell";
 import "./card-shape.css";
+import "./card-shimmer.css";
 import styles from "./styles.module.css";
 
 /**
