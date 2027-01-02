@@ -28,6 +28,7 @@ import { webAgentStream } from "./agent";
 import { createWebApp } from "./app";
 import type { WebHost } from "./app";
 import { webAccessKey } from "./auth";
+import { startCardThumbnails } from "./card-thumbnails";
 import { runWebCommand, WebCommandSchema } from "./commands";
 import { webHostConfig } from "./config";
 import { createWebConnections, registerWebConnections } from "./connections";
@@ -262,6 +263,7 @@ export async function startWebHost() {
         { headers: { "content-type": "application/json" } },
       ),
     agent: webAgentStream,
+    cardLook: startCardThumbnails(),
     removeUpload: files.removeUpload,
     upload: async (request, filename, expected) =>
       Response.json(await files.upload(request, filename, expected)),

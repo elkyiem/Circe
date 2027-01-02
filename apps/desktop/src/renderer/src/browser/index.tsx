@@ -159,11 +159,18 @@ function BrowserConnection() {
       localStorage.setItem("pond.details", "0");
     }
     void installBrowserAdapter(session.libraryId)
-      .then(() => Promise.all([import("../main"), import("./drawer-slide")]))
-      .then(([, { slideDrawersAtClick }]) => {
+      .then(() =>
+        Promise.all([
+          import("../main"),
+          import("./drawer-slide"),
+          import("./card-look"),
+        ]),
+      )
+      .then(([, { slideDrawersAtClick }, { reportCardLook }]) => {
         slideDrawersAtClick();
         rememberFirstOutline();
         setReady(true);
+        reportCardLook(session.libraryId);
       })
       .catch((cause: unknown) => {
         log.error("Circé browser startup failed", cause);
