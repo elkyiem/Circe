@@ -136,9 +136,16 @@ function BrowserConnection() {
       localStorage.setItem("pond.details", "0");
     }
     void installBrowserAdapter(session.libraryId)
-      .then(() => Promise.all([import("../main"), import("./drawer-slide")]))
-      .then(([, { slideDrawersAtClick }]) => {
+      .then(() =>
+        Promise.all([
+          import("../main"),
+          import("./drawer-slide"),
+          import("./card-look"),
+        ]),
+      )
+      .then(([, { slideDrawersAtClick }, { reportCardLook }]) => {
         slideDrawersAtClick();
+        reportCardLook(session.libraryId);
         setReady(true);
       })
       .catch((cause: unknown) => {

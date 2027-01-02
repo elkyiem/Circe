@@ -10,6 +10,8 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { agentStreamRequest } from "../../shared/assistant";
 import type { AgentStreamRequest } from "../../shared/assistant";
+import { CardLookSchema } from "../../shared/card-pictures";
+import type { CardLook } from "../../shared/card-pictures";
 import { WebInferenceSchema } from "../../shared/enrichment-contracts";
 import type { WebInference } from "../../shared/enrichment-contracts";
 import { USER_ERROR_NAME } from "../../shared/user-error";
@@ -83,6 +85,7 @@ export interface WebHost {
     session: string,
   ) => Promise<Response>;
   removeUpload?: (token: string, libraryId: string) => Promise<void>;
+  cardLook?: (look: CardLook) => Promise<void>;
   inference?: (input: WebInference, libraryId: string) => Promise<Response>;
   library?: (
     input: ReturnType<typeof WebLibraryRequestSchema.parse>,
@@ -471,6 +474,11 @@ export function createWebApp(host: WebHost) {
     );
     c.header("x-iris-history", String(result.revision));
     return c.json({ ok: true });
+  });
+  app.post("/web/card-look", async (c) => {
+    if (!host.cardLook) return c.notFound();
+    await host.cardLook(CardLookSchema.parse(await c.req.json()));
+    return c.body(null, 204);
   });
   app.post("/web/command", async (c) =>
     host.command
