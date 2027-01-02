@@ -129,6 +129,23 @@ export function rememberFirstOutline(): void {
   });
 }
 
+/** Turns on the stylesheets that vite.browser.config.ts leaves waiting. They keep their place ahead of any loaded later. */
+export async function applyStylesheets(): Promise<void> {
+  const links = document.querySelectorAll<HTMLLinkElement>(
+    'link[rel="stylesheet"][media="not all"]',
+  );
+  await Promise.all(
+    Array.from(links, async (link) => {
+      if (!link.sheet)
+        await new Promise((resolve) => {
+          link.addEventListener("load", resolve);
+          link.addEventListener("error", resolve);
+        });
+      link.media = "all";
+    }),
+  );
+}
+
 export function forgetFirstOutline(): void {
   localStorage.removeItem(KEY);
 }

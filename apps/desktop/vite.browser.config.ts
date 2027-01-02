@@ -15,7 +15,7 @@ const others = {
   offline: page("offline.html"),
 };
 
-/** A stylesheet in the head holds back the first paint, so these load below the outline that browser.html draws. */
+/** An active stylesheet in the head holds back the first paint, so these wait for index.tsx and the outline in browser.html shows first. */
 function browserFirstOutline(): Plugin {
   return {
     name: "circe-first-outline",
@@ -24,13 +24,10 @@ function browserFirstOutline(): Plugin {
       order: "post",
       handler(html, { filename }) {
         if (!filename.endsWith("/browser.html")) return html;
-        const sheets =
-          html.match(/[ \t]*<link rel="stylesheet"[^>]*>\n?/g) ?? [];
-        const head = sheets.reduce(
-          (page, sheet) => page.replace(sheet, ""),
-          html,
+        return html.replaceAll(
+          '<link rel="stylesheet"',
+          '<link rel="stylesheet" media="not all" fetchpriority="high"',
         );
-        return head.replace("<!-- stylesheets -->", () => sheets.join(""));
       },
     },
   };

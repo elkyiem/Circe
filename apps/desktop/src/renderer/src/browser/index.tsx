@@ -10,6 +10,7 @@ import {
   BrowserConnectionHeader,
 } from "./connection-form";
 import {
+  applyStylesheets,
   firstOutlineShown,
   followFirstOutline,
   forgetFirstOutline,
@@ -236,6 +237,7 @@ function BrowserConnection() {
 
 const host = document.getElementById("browser-connection");
 if (!host) throw new Error("Browser connection mount missing.");
+await applyStylesheets();
 createRoot(host).render(
   <MotionConfig reducedMotion="user">
     <BrowserConnection />
