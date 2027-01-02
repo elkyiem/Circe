@@ -175,10 +175,10 @@ export function followFirstOutline(onEnd: () => void): () => void {
     const title = root.querySelector("[data-library-grid] h2")?.textContent;
     const loading = title === t("emptyLoadingTitle");
     /** card-shape.css holds a card's shape back for a moment, which here would blink between the outline and the card. */
-    for (const canvas of root.querySelectorAll<HTMLCanvasElement>(
-      "[data-library-card] canvas",
+    for (const picture of root.querySelectorAll<HTMLImageElement>(
+      "[data-library-card] canvas + img",
     ))
-      canvas.style.animation = "none";
+      picture.style.transition = "none";
     if (
       (title && !loading) ||
       document.querySelector(
