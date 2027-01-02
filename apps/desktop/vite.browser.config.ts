@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { defineConfig, mergeConfig } from "vite";
+import type { Plugin } from "vite";
 import { browserPwa } from "./browser-pwa";
 import desktop from "./electron.vite.config";
 import { startChunks } from "./start-chunk";
@@ -14,10 +15,28 @@ const others = {
   offline: page("offline.html"),
 };
 
+/** An active stylesheet in the head holds back the first paint, so these wait for index.tsx and the outline in browser.html shows first. */
+function browserFirstOutline(): Plugin {
+  return {
+    name: "circe-first-outline",
+    enforce: "post",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { filename }) {
+        if (!filename.endsWith("/browser.html")) return html;
+        return html.replaceAll(
+          '<link rel="stylesheet"',
+          '<link rel="stylesheet" media="not all" fetchpriority="high"',
+        );
+      },
+    },
+  };
+}
+
 /** Share Pond's build boundary while emitting only the browser entrypoint. */
 const shared = defineConfig({
   ...renderer,
-  plugins: [...(renderer.plugins ?? []), browserPwa()],
+  plugins: [...(renderer.plugins ?? []), browserPwa(), browserFirstOutline()],
   base: "/",
   build: {
     ...renderer.build,

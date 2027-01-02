@@ -2,18 +2,27 @@ import { Button } from "@pond/ui";
 import type { WebSessionSchema } from "@shared/web-contracts";
 import log from "electron-log/renderer";
 import { MotionConfig } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { installBrowserAdapter } from "./adapter";
 import {
   BrowserConnectionForm,
   BrowserConnectionHeader,
 } from "./connection-form";
+import {
+  applyStylesheets,
+  firstOutlineShown,
+  followFirstOutline,
+  forgetFirstOutline,
+  rememberFirstOutline,
+  removeFirstOutline,
+} from "./first-outline";
 import { BrowserFixtureControls } from "./fixture-controls";
 import { registerBrowserPwa } from "./pwa";
 import { connectBrowser, readBrowserSession } from "./session";
 import "../styles.css";
 import "../app/boot-shell";
+import "./card-shape.css";
 import styles from "./styles.module.css";
 
 /**
@@ -98,12 +107,22 @@ function BrowserConnection() {
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [outlined, setOutlined] = useState(firstOutlineShown);
   const connecting = useRef(false);
+  const fail = (message: string) => {
+    setError(message);
+    setOutlined(false);
+  };
+  useLayoutEffect(() => {
+    if (outlined) return followFirstOutline(() => setOutlined(false));
+    removeFirstOutline();
+    return undefined;
+  }, [outlined]);
   useEffect(() => {
     void registerBrowserPwa();
     let active = true;
     const onError = (event: Event) => {
-      if ("detail" in event) setError(String(event.detail));
+      if ("detail" in event) fail(String(event.detail));
     };
     const onConnection = (event: Event) => {
       if ("detail" in event) setStatus(String(event.detail));
@@ -114,12 +133,16 @@ function BrowserConnection() {
       .then((current) => {
         if (!active) return;
         if (current) setSession(current);
-        else setStatus("Connect to your private library");
+        else {
+          forgetFirstOutline();
+          setOutlined(false);
+          setStatus("Connect to your private library");
+        }
         setCheckingSession(false);
       })
       .catch(() => {
         if (active)
-          setError(
+          fail(
             "Your Mac is unavailable. Check that Circé and Tailscale are running, then reload.",
           );
       });
@@ -139,17 +162,20 @@ function BrowserConnection() {
       .then(() => Promise.all([import("../main"), import("./drawer-slide")]))
       .then(([, { slideDrawersAtClick }]) => {
         slideDrawersAtClick();
+        rememberFirstOutline();
         setReady(true);
       })
       .catch((cause: unknown) => {
         log.error("Circé browser startup failed", cause);
-        setError(
+        fail(
           cause instanceof Error
             ? cause.message
             : "The application could not start. Reload to retry.",
         );
       });
   }, [session]);
+  /** The outline already says the page is loading. */
+  if (outlined && !ready) return null;
   if (checkingSession && !session)
     return (
       <section
@@ -211,6 +237,7 @@ function BrowserConnection() {
 
 const host = document.getElementById("browser-connection");
 if (!host) throw new Error("Browser connection mount missing.");
+await applyStylesheets();
 createRoot(host).render(
   <MotionConfig reducedMotion="user">
     <BrowserConnection />
